@@ -129,7 +129,7 @@ The status line shows whether the graphics card or the processor is used and how
 
 ## Lead and rhythm guitar, lead and backing vocals
 
-<p align="center"><img src="docs/screenshot-split.png" width="760" alt="Stämma with the guitar split into Guitar L, Guitar C and Guitar R"></p>
+<p align="center"><img src="docs/screenshot-split.png" width="860" alt="Stämma with the vocals split into Lead vocal and Backing vocals, and the guitar into Guitar L, Guitar C and Guitar R"></p>
 
 No freely available AI model can tell a lead guitar from a rhythm guitar, so Stämma uses how the guitars are placed in the mix instead. After the AI has separated the guitar, **Split guitar L / C / R** divides it into:
 
