@@ -22,6 +22,7 @@ Use it to learn a bass line, hear what the keyboard player is doing under the gu
 - **Split guitar L / C / R** for bands with two guitarists: splits the guitar into left, centre and right by where it sits in the mix. The rhythm guitar is often double-tracked on the sides and the lead in the centre.
 - **Original** button to compare with the unprocessed music
 - **Works with any app** that plays sound: Spotify, YouTube in the browser, VLC, games
+- **Shows what's happening during the delay:** when you press play, a countdown shows when the separated music will be heard. When you pause, it shows how much is still playing.
 - **Smooth changes.** Parts fade in and out when you toggle them, with no clicks, and changes are heard at once.
 - **Easy to install.** One installer, no Python needed, no admin rights needed.
 - **Helps you set up:** tells you if VB-CABLE is missing and opens the Windows volume mixer for you
@@ -118,6 +119,8 @@ Use *Settings → Apps → Installed apps → Stämma*. VB-CABLE is uninstalled 
 | **Original** | Play the unprocessed music, for comparison |
 
 **Keyboard:** `1`–`6` toggle the parts in the order shown (`4` toggles all three guitar channels when split) · `A` all parts · `G` split guitar · `O` original · `Space` start/stop
+
+Because of the delay, music you start is heard a few seconds later, and keeps playing for a few seconds after you pause. A message over the mixer shows what's going on: *Music detected – separating…* with a countdown, *Music stopped* while the last seconds play, or *Waiting for music…*.
 
 The status line shows whether the graphics card or the processor is used and how hard it's working. If the load goes above about 90 %, choose a longer delay and press Start again.
 

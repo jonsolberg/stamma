@@ -87,6 +87,9 @@ def split_guitar(g):
     return out
 
 
+SOUND_THRESHOLD = 1e-4  # below this a block counts as silence
+SILENCE_GAP = 0.5        # seconds of silence that separate two stretches of music
+
 # label -> seconds of new audio processed per model run (the hop)
 LATENCY_PRESETS = {
     "Low (about 3 s)": 1.5,
@@ -244,6 +247,9 @@ class Engine:
         self.primed = False
         self.levels = np.zeros(self.ntracks, np.float32)
         self.last_input_sound = 0.0  # time.monotonic() when the input last had sound
+        self.input_onset = 0.0       # when the input last went from silence to sound
+        self.last_output_sound = 0.0  # when music was last played out
+        self.measured_latency = None  # seconds from input onset to output onset, once seen
         self.started_at = 0.0
         self.last_output = 0.0  # time.monotonic() of the last playback callback
 
@@ -311,6 +317,9 @@ class Engine:
         self.prev_gvec = self.gvec.copy()
         self.started_at = time.monotonic()
         self.last_input_sound = 0.0
+        self.input_onset = 0.0
+        self.last_output_sound = 0.0
+        self.measured_latency = None
         self.last_output = time.monotonic()
 
         in_ch = min(2, sd.query_devices(in_dev)["max_input_channels"])
@@ -330,6 +339,14 @@ class Engine:
             self.stop()
             raise
 
+    def expected_latency(self):
+        """Seconds from music reaching Stämma until it is heard."""
+        if self.measured_latency:
+            return self.measured_latency
+        hop = getattr(self, "hop", 3 * SR)
+        wait = (hop + getattr(self, "fade", 0) + getattr(self, "right", SR)) / SR
+        return wait + PREFILL + max(self.load, 0.3) * hop / SR + 0.3
+
     def stop(self):
         self.running = False
         for s in (self.in_stream, self.out_stream):
@@ -346,8 +363,11 @@ class Engine:
             self.worker = None
 
     def _in_cb(self, indata, frames, t, status):
-        if float(np.abs(indata).max()) > 1e-4:
-            self.last_input_sound = time.monotonic()
+        if float(np.abs(indata).max()) > SOUND_THRESHOLD:
+            now = time.monotonic()
+            if now - self.last_input_sound > SILENCE_GAP:
+                self.input_onset = now
+            self.last_input_sound = now
         if indata.shape[1] == 1:
             self.ring.write(np.repeat(indata, 2, axis=1))
         else:
@@ -369,6 +389,13 @@ class Engine:
             outdata.fill(0)
             return
         self.levels = np.sqrt(np.mean(blk * blk, axis=(0, 2)))
+        if float(np.abs(blk[:, -1]).max()) > SOUND_THRESHOLD:  # the original mix is playing out
+            now = time.monotonic()
+            if now - self.last_output_sound > SILENCE_GAP and self.input_onset:
+                lat = now - self.input_onset
+                if 0.5 < lat < 30:
+                    self.measured_latency = lat
+            self.last_output_sound = now
         g = self.gvec
         mix = np.tensordot(blk, g, axes=([1], [0]))  # (frames, 2)
         if not np.array_equal(g, self.prev_gvec):    # smooth gain changes

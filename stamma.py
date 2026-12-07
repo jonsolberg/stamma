@@ -72,6 +72,9 @@ QFrame#card {{ background: {CARD}; border-radius: 14px; }}
 QFrame#panel {{ background: {CARD}; border-radius: 14px; }}
 QFrame#banner {{ background: #2B2418; border: 1px solid #5A4520; border-radius: 12px; }}
 QLabel#bannerText {{ color: #F5D9A8; font-size: 12px; }}
+QFrame#notice {{ background: rgba(14, 16, 20, 235); border: 1px solid #3A404C; border-radius: 14px; }}
+QLabel#noticeTitle {{ font-size: 15px; font-weight: 600; background: transparent; }}
+QLabel#noticeText {{ color: {MUTED}; font-size: 12px; background: transparent; }}
 QPushButton {{
     background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px;
     padding: 7px 14px; font-size: 12px; font-weight: 600;
@@ -293,6 +296,82 @@ class DeviceCombo(QComboBox):
         super().showPopup()
 
 
+class Notice(QFrame):
+    """A message over the mixer while there is a gap in the sound, with a progress bar."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("notice")
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 16, 22, 16)
+        lay.setSpacing(6)
+        self.title = QLabel()
+        self.title.setObjectName("noticeTitle")
+        self.title.setAlignment(Qt.AlignCenter)
+        self.text = QLabel()
+        self.text.setObjectName("noticeText")
+        self.text.setAlignment(Qt.AlignCenter)
+        self.text.setWordWrap(True)
+        self.bar = ProgressBar()
+        lay.addWidget(self.title)
+        lay.addWidget(self.text)
+        lay.addSpacing(4)
+        lay.addWidget(self.bar)
+        self.setFixedWidth(420)
+        self.hide()
+
+    def show_message(self, title, text, progress=None):
+        """progress: 0..1, or None for a moving 'busy' bar."""
+        if self.title.text() != title:
+            self.title.setText(title)
+        if self.text.text() != text:
+            self.text.setText(text)
+            self.text.setVisible(bool(text))
+        self.bar.set_value(progress)
+        self.adjustSize()
+        self.reposition()
+        if not self.isVisible():
+            self.show()
+            self.raise_()
+
+    def reposition(self):
+        p = self.parentWidget()
+        if p:
+            self.move((p.width() - self.width()) // 2, int(p.height() * 0.30) - self.height() // 2)
+
+
+class ProgressBar(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(6)
+        self.value = None
+        self.phase = 0.0
+
+    def set_value(self, v):
+        self.value = v
+        self.phase = (self.phase + 0.025) % 1.0
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        track = QPainterPath()
+        track.addRoundedRect(r, 3, 3)
+        p.fillPath(track, QColor("#2A2E36"))
+        if self.value is None:  # busy: a segment sliding across
+            w = r.width() * 0.3
+            x = r.left() + (r.width() + w) * self.phase - w
+            seg = QRectF(max(x, r.left()), r.top(), min(x + w, r.right()) - max(x, r.left()), r.height())
+        else:
+            seg = QRectF(r.left(), r.top(), r.width() * min(max(self.value, 0.0), 1.0), r.height())
+        if seg.width() > 0:
+            bar = QPainterPath()
+            bar.addRoundedRect(seg, 3, 3)
+            p.fillPath(bar, QColor(ACCENT))
+
+
 class Bridge(QObject):
     status = Signal(str)
     started = Signal()
@@ -318,6 +397,7 @@ class MainWindow(QWidget):
         self.bridge.failed.connect(self._failed)
         self.settings = self._load_settings()
         self.loading = False
+        self._load_text = "Loading the AI model…"
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 16)
@@ -388,7 +468,12 @@ class MainWindow(QWidget):
             self.cards[n].setToolTip({"guitar_l": "Guitar on the left of the mix",
                                       "guitar_c": "Guitar in the centre of the mix – often the lead",
                                       "guitar_r": "Guitar on the right of the mix"}[n])
-        root.addLayout(grid, 1)
+        self.mixer_area = QWidget()
+        self.mixer_area.setLayout(grid)
+        grid.setContentsMargins(0, 0, 0, 0)
+        self.notice = Notice(self.mixer_area)
+        self.mixer_area.resizeEvent = lambda e: self.notice.reposition()
+        root.addWidget(self.mixer_area, 1)
 
         # -- quick buttons -----------------------------------------------------------
         quick = QHBoxLayout()
@@ -628,7 +713,43 @@ class MainWindow(QWidget):
         self.orig_btn.setChecked(False)
         self.update_gains()
 
+    def _update_notice(self):
+        import time
+        e = self.engine
+        if self.loading:
+            self.notice.show_message("Starting…", self._load_text, None)
+            return
+        if not e.running:
+            self.notice.hide()
+            return
+        now = time.monotonic()
+        lat = e.expected_latency()
+        sound_in = e.last_input_sound and now - e.last_input_sound < E.SILENCE_GAP
+        sound_out = e.last_output_sound and now - e.last_output_sound < E.SILENCE_GAP
+        if sound_in and not sound_out:
+            waited = now - e.input_onset
+            left = max(lat - waited, 0)
+            self.notice.show_message(
+                "Music detected – separating…",
+                f"You'll hear it in about {left:.0f} s." if left >= 0.5 else "Any moment now…",
+                min(waited / lat, 1.0) if lat else None)
+        elif sound_out and not sound_in:
+            gone = now - e.last_input_sound
+            left = max(lat - gone, 0)
+            self.notice.show_message(
+                "Music stopped",
+                f"The last {left:.0f} s are still playing." if left >= 0.5 else "",
+                max(1.0 - gone / lat, 0.0) if lat else None)
+        elif not sound_in and not sound_out:
+            self.notice.show_message(
+                "Waiting for music…",
+                "Press play in your music app.\nIts output must be set to “CABLE Input”.",
+                None)
+        else:
+            self.notice.hide()
+
     def _update_meters(self):
+        self._update_notice()
         lv = self.engine.levels
         for name, c in self.cards.items():
             i = TRACKS.index(name)
@@ -672,6 +793,8 @@ class MainWindow(QWidget):
         self._save_settings()
         hop = LATENCY_PRESETS[DELAY_LABELS[self.delay_box.currentText()]]
         self.loading = True
+        self._load_text = ("Opening the sound devices…" if self.engine.model is not None
+                           else "Loading the AI model…")
         self.start_btn.setEnabled(False)
         self.start_btn.setText("Starting…")
 
@@ -701,6 +824,8 @@ class MainWindow(QWidget):
 
     def _set_status(self, text):
         self.status.setText(text)
+        if self.loading:
+            self._load_text = text
 
     def _poll(self):
         e = self.engine
