@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -61,7 +61,7 @@ GUITAR_SPLIT = [("guitar_l", "Guitar L"), ("guitar_c", "Guitar C"), ("guitar_r",
 VOCAL_SPLIT = [("vocals_lead", "Lead vocal"), ("vocals_back", "Backing vocals")]
 # Track order in the engine: the stems, the guitar split, the vocal split, then the original mix
 TRACKS = ([name for name, _, _ in STEMS] + [name for name, _ in GUITAR_SPLIT]
-          + [name for name, _ in VOCAL_SPLIT] + ["original"])
+          + [name for name, _ in VOCAL_SPLIT] + ["click", "original"])
 SPLIT_N_FFT, SPLIT_HOP, SPLIT_SHARPNESS = 4096, 1024, 3.0
 
 
@@ -240,6 +240,8 @@ class StemFifo:
             return out
 
 
+from tempo import TempoTracker, render_clicks, make_tick  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # Recording
 # ---------------------------------------------------------------------------
@@ -414,6 +416,14 @@ class Engine:
         self.measured_latency = None  # seconds from input onset to output onset, once seen
         self.shifts = 0
         self.recorder = None
+        # click track: tempo from the drums ("auto") or set by hand ("manual")
+        self.click_mode = "auto"
+        self.manual_bpm = 120.0
+        self.tap_anchor = None    # absolute input position of a tapped beat
+        self.grid = None          # (anchor position, period in samples) used for the clicks
+        self.detected_bpm = None
+        self.seg_map = collections.deque(maxlen=64)  # (fifo write index, input position)
+        self.play_pos = None      # (time.monotonic(), input position) of the latest output block
         self.preroll = collections.deque(maxlen=int(0.5 * SR / BLOCK) + 1)
         self.started_at = 0.0
         self.last_output = 0.0  # time.monotonic() of the last playback callback
@@ -488,6 +498,14 @@ class Engine:
         self.last_output_sound = 0.0
         self.measured_latency = None
         self.last_output = time.monotonic()
+        self.out_latency = 0.0
+        self.tracker = TempoTracker(SR)
+        self.tick = make_tick(SR)
+        self.grid = None
+        self.tap_anchor = None
+        self.detected_bpm = None
+        self.seg_map.clear()
+        self.play_pos = None
 
         in_ch = min(2, sd.query_devices(in_dev)["max_input_channels"])
         self.running = True
@@ -502,6 +520,7 @@ class Engine:
                                               callback=self._out_cb)
             self.in_stream.start()
             self.out_stream.start()
+            self.out_latency = float(self.out_stream.latency or 0)
         except Exception:
             self.stop()
             raise
@@ -555,6 +574,7 @@ class Engine:
 
     def _out_cb(self, outdata, frames, t, status):
         self.last_output = time.monotonic()
+        r0 = self.fifo.r
         if not self.primed:
             if self.fifo.available() >= self.prefill + frames:
                 self.primed = True
@@ -569,6 +589,10 @@ class Engine:
             outdata.fill(0)
             return
         self.levels = np.sqrt(np.mean(blk * blk, axis=(0, 2)))
+        for w0, p0 in reversed(self.seg_map):  # which input position is being played now
+            if w0 <= r0:
+                self.play_pos = (time.monotonic() + self.out_latency, p0 + (r0 - w0))
+                break
         if float(np.abs(blk[:, -1]).max()) > SOUND_THRESHOLD:  # the original mix is playing out
             now = time.monotonic()
             if now - self.last_output_sound > SILENCE_GAP and self.input_onset:
@@ -590,6 +614,59 @@ class Engine:
             rec.feed(mix, blk)
         else:  # the last half second, so an automatic recording can include the very start
             self.preroll.append((mix.copy(), blk.copy()))
+
+    # -- click track ---------------------------------------------------------------
+    def tap(self, when):
+        """A tap at time.monotonic() `when`: sets the tempo and the beat by hand."""
+        pp = self.play_pos
+        if pp is None:
+            return
+        pos = pp[1] + (when - pp[0]) * SR
+        taps = [t for t in getattr(self, "_taps", []) if pos - t < 2.5 * SR] + [pos]
+        self._taps = taps[-8:]
+        if len(self._taps) >= 2:
+            period = float(np.mean(np.diff(self._taps)))
+            if 0.25 * SR <= period <= 1.5 * SR:
+                self.manual_bpm = 60 * SR / period
+                self.click_mode = "manual"
+        self.tap_anchor = pos
+
+    def current_bpm(self):
+        if self.click_mode == "manual":
+            return self.manual_bpm
+        return self.detected_bpm
+
+    def _click(self, stems, next_pos, L, length):
+        """Click audio for input positions [next_pos, next_pos + length)."""
+        di = [n for n, _, _ in STEMS].index("drums")
+        self.tracker.update(stems[:, di], next_pos - L)
+        if self.tracker.bpm:
+            self.detected_bpm = self.tracker.bpm
+        bpm = self.current_bpm()
+        if not bpm:
+            return np.zeros(length, np.float32)
+        period = 60 * SR / bpm
+        if self.click_mode == "manual" and self.tap_anchor is not None:
+            anchor = self.tap_anchor
+        else:
+            anchor = self.tracker.beat_anchor(period)
+            if anchor is None and self.grid:
+                anchor = self.grid[0]
+        if anchor is None:
+            return np.zeros(length, np.float32)
+        if self.grid and abs(self.grid[1] - period) / period < 0.03:
+            # keep the beat steady: move only part of the way towards the new estimate
+            old_a, old_p = self.grid
+            k = np.round((anchor - old_a) / old_p)
+            predicted = old_a + k * old_p
+            err = anchor - predicted
+            if self.click_mode == "manual" and self.tap_anchor is not None:
+                anchor = anchor  # a tap is exact
+            else:
+                anchor = predicted + 0.3 * err
+            period = 0.8 * old_p + 0.2 * period if self.click_mode == "auto" else period
+        self.grid = (anchor, period)
+        return render_clicks(next_pos, length, anchor, period, SR, self.tick)
 
     def _work(self):
         H, F, L, R = self.hop, self.fade, self.left, self.right
@@ -618,10 +695,12 @@ class Engine:
                 seg[:, ns:ns + 3] = split_guitar(stems[:, gi])[L:L + H + F]
                 vi = [n for n, _, _ in STEMS].index("vocals")
                 seg[:, ns + 3:ns + 5] = split_vocals(stems[:, vi])[L:L + H + F]
+                seg[:, -2] = self._click(stems, next_pos, L, H + F)[:, None]
                 seg[:, -1] = win[L:L + H + F]
                 if tail is not None:
                     seg[:F] = tail * (1 - fade_in) + seg[:F] * fade_in
                 tail = seg[H:].copy()
+                self.seg_map.append((self.fifo.w, next_pos))
                 self.fifo.push(seg[:H])
                 next_pos += H
         except Exception as e:

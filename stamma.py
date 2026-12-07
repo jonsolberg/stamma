@@ -28,7 +28,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QUrl, QRectF, QPointF, QSize, QStandardPaths
 from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPixmap,
                            QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath, QPolygonF)
-from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton,
+from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoubleSpinBox,
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
                                QMessageBox, QSizePolicy, QGraphicsDropShadowEffect)
 
@@ -48,6 +48,7 @@ STEM_COLORS = {
     "guitar_r": "#E6577F",
     "vocals_lead": "#F2A93B",
     "vocals_back": "#E9CF6A",
+    "click": "#D9DEE6",
 }
 BG = "#121418"
 BG2 = "#171A1F"
@@ -259,6 +260,12 @@ QPushButton#segL {{ border-top-right-radius: 0; border-bottom-right-radius: 0; b
 QPushButton#segR {{ border-top-left-radius: 0; border-bottom-left-radius: 0; }}
 QPushButton#rec:checked {{ background: {rgba(RED, 0.18)}; border-color: {rgba(RED, 0.7)}; color: {RED}; }}
 QComboBox#small {{ min-width: 0; padding: 6px 8px; }}
+QPushButton#mini {{ padding: 5px 4px; font-size: 11px; }}
+QDoubleSpinBox#bpm {{
+    background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px; padding: 3px 4px;
+    font-size: 20px; font-weight: 700;
+}}
+QDoubleSpinBox#bpm:focus {{ border-color: {ACCENT}; }}
 QPushButton#toggle:checked {{ background: {rgba(ACCENT, 0.16)}; border-color: {rgba(ACCENT, 0.6)}; color: {ACCENT}; }}
 QPushButton#start {{
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #F6B850, stop:1 #EE9F2C);
@@ -560,7 +567,8 @@ class StemCard(QFrame):
         """Show the number key that turns this channel on and off."""
         self.keychip.setText(key)
         self.keychip.setVisible(bool(key))
-        self.keychip.setToolTip(f"Press {key} to turn {self.label} on or off, Shift+{key} to solo it")
+        self.keychip.setToolTip(f"Press {key} to turn {self.label} on or off"
+                                + ("" if key == "C" else f", Shift+{key} to solo it"))
 
     def _style_toggle(self):
         on = self.toggle.isChecked()
@@ -688,6 +696,102 @@ class ProgressBar(QWidget):
             p.fillPath(bar, QColor(ACCENT))
 
 
+class ClickCard(StemCard):
+    """The click channel: like a part, plus tempo controls."""
+
+    def __init__(self, on_change, on_solo, engine):
+        super().__init__("click", "Click", "", on_change, on_solo)
+        self.engine = engine
+        self.solo_btn.hide()
+        lay = self.layout()
+        box = QVBoxLayout()
+        box.setSpacing(4)
+        self.bpm = QDoubleSpinBox()
+        self.bpm.setObjectName("bpm")
+        self.bpm.setRange(40, 240)
+        self.bpm.setDecimals(1)
+        self.bpm.setSingleStep(0.5)
+        self.bpm.setButtonSymbols(QDoubleSpinBox.NoButtons)
+        self.bpm.setAlignment(Qt.AlignCenter)
+        self.bpm.setKeyboardTracking(False)
+        self.bpm.setToolTip("Tempo – type a BPM to set it by hand")
+        self.bpm.setValue(engine.manual_bpm)
+        self.bpm.valueChanged.connect(self._typed)
+        self.mode = QLabel("BPM · auto")
+        self.mode.setObjectName("value")
+        self.mode.setAlignment(Qt.AlignCenter)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.half = QPushButton("½×")
+        self.tap_btn = QPushButton("Tap")
+        self.dbl = QPushButton("2×")
+        for b, tip in ((self.half, "Half the tempo"), (self.tap_btn, "Tap along with the beat you hear (T)"),
+                       (self.dbl, "Double the tempo")):
+            b.setObjectName("mini")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip)
+            row.addWidget(b, 2 if b is self.tap_btn else 1)
+        self.half.clicked.connect(lambda: self._scale(0.5))
+        self.dbl.clicked.connect(lambda: self._scale(2.0))
+        self.tap_btn.clicked.connect(self.tap)
+        self.auto = QPushButton("Auto tempo")
+        self.auto.setObjectName("toggle")
+        self.auto.setCheckable(True)
+        self.auto.setChecked(engine.click_mode == "auto")
+        self.auto.setCursor(Qt.PointingHandCursor)
+        self.auto.setToolTip("Find the tempo and the beat from the drums")
+        self.auto.toggled.connect(self._auto)
+        box.addWidget(self.bpm)
+        box.addWidget(self.mode)
+        box.addLayout(row)
+        box.addWidget(self.auto)
+        lay.insertLayout(3, box)
+        self.slider.setMinimumHeight(110)
+
+    def _typed(self, v):
+        if self.bpm.hasFocus():
+            self.engine.manual_bpm = float(v)
+            self.engine.tap_anchor = None  # line the beat up with the drums again
+            self.engine.click_mode = "manual"
+            self.auto.setChecked(False)
+
+    def _scale(self, f):
+        e = self.engine
+        bpm = e.current_bpm() or e.manual_bpm
+        e.manual_bpm = min(max(bpm * f, 40), 240)
+        e.tap_anchor = None
+        e.click_mode = "manual"
+        self.auto.setChecked(False)
+        self.refresh()
+
+    def tap(self):
+        import time
+        self.engine.tap(time.monotonic())
+        if self.engine.click_mode == "manual":
+            self.auto.setChecked(False)
+        self.refresh()
+
+    def _auto(self, on):
+        self.engine.click_mode = "auto" if on else "manual"
+        if on:
+            self.engine.tap_anchor = None
+        else:
+            self.engine.manual_bpm = self.engine.current_bpm() or self.engine.manual_bpm
+        self.refresh()
+
+    def refresh(self):
+        e = self.engine
+        bpm = e.manual_bpm if e.click_mode == "manual" else e.detected_bpm
+        if not self.bpm.hasFocus():
+            self.bpm.blockSignals(True)
+            self.bpm.setValue(bpm or e.manual_bpm)
+            self.bpm.blockSignals(False)
+        if e.click_mode == "auto":
+            self.mode.setText("BPM · auto" if bpm else "BPM · listening…")
+        else:
+            self.mode.setText("BPM · tapped" if e.tap_anchor is not None else "BPM · manual")
+
+
 class Bridge(QObject):
     saved = Signal(str)
     status = Signal(str)
@@ -794,6 +898,16 @@ class MainWindow(QWidget):
             c.slider.blockSignals(False)
             self.cards[name] = c
             grid.addWidget(c)
+        self.click_card = ClickCard(self.update_gains, self.solo, self.engine)
+        self.click_card.set_on(bool(saved_on.get("click", False)))
+        self.click_card.slider.blockSignals(True)
+        self.click_card.slider.setValue(int(saved_vol.get("click", 80)))
+        self.click_card.pct.setText(f"{self.click_card.slider.value()} %")
+        self.click_card.slider.blockSignals(False)
+        self.cards["click"] = self.click_card
+        grid.addWidget(self.click_card)
+        QShortcut(QKeySequence("T"), self, activated=self.click_card.tap)
+        QShortcut(QKeySequence("C"), self, activated=lambda: self._key_toggle("click"))
         for n, _ in GUITAR_SPLIT:
             self.cards[n].setToolTip({"guitar_l": "Guitar on the left of the mix",
                                       "guitar_c": "Guitar in the centre of the mix – often the lead",
@@ -1110,7 +1224,9 @@ class MainWindow(QWidget):
         vis = self.visible()
         for n, c in self.cards.items():
             c.setVisible(n in vis)
-            c.set_key(str(vis.index(n) + 1) if n in vis and vis.index(n) < 9 else "")
+            parts = [m for m in vis if m != "click"]
+            c.set_key("C" if n == "click" else
+                      str(parts.index(n) + 1) if n in parts and parts.index(n) < 9 else "")
         # more channels need a wider window
         need = 60 + len(vis) * 140
         self.setMinimumWidth(max(960, need - 80))
@@ -1136,10 +1252,11 @@ class MainWindow(QWidget):
         else:
             for name in self.visible():
                 g[TRACKS.index(name)] = self.cards[name].gain()
+        g[TRACKS.index("click")] = self.cards["click"].gain()  # the click plays with the original too
         self.engine.set_gains(g)
 
     def _key_channel(self, index, solo=False):
-        vis = self.visible()
+        vis = self.parts()
         if index < len(vis):
             if solo:
                 self.solo(vis[index])
@@ -1154,8 +1271,12 @@ class MainWindow(QWidget):
             self.cards[n].set_on(on)
         self.update_gains()
 
+    def parts(self):
+        """Visible music channels (not the click)."""
+        return [n for n in self.visible() if n != "click"]
+
     def solo(self, name):
-        vis = self.visible()
+        vis = self.parts()
         only_this = all(self.cards[n].is_on() == (n == name) for n in vis)
         for n in vis:
             self.cards[n].set_on(True if only_this else n == name)
@@ -1163,14 +1284,16 @@ class MainWindow(QWidget):
         self.update_gains()
 
     def all_on(self):
-        for c in self.cards.values():
-            c.set_on(True)
+        for n, c in self.cards.items():
+            if n != "click":
+                c.set_on(True)
         self.orig_btn.setChecked(False)
         self.update_gains()
 
     def all_off(self):
-        for c in self.cards.values():
-            c.set_on(False)
+        for n, c in self.cards.items():
+            if n != "click":
+                c.set_on(False)
         self.orig_btn.setChecked(False)
         self.update_gains()
 
@@ -1212,6 +1335,7 @@ class MainWindow(QWidget):
     def _update_meters(self):
         import time
         self._auto_record(time.monotonic())
+        self.click_card.refresh()
         self._update_notice()
         lv = self.engine.levels
         for name, c in self.cards.items():
@@ -1327,7 +1451,7 @@ class MainWindow(QWidget):
                 self._set_status(msg)
                 QMessageBox.warning(self, APP_NAME, msg)
                 return
-            if not self.orig_btn.isChecked() and not any(self.cards[n].is_on() for n in self.visible()):
+            if not self.orig_btn.isChecked() and not any(self.cards[n].is_on() for n in self.parts()):
                 self._set_status("All parts are off. Press All, or turn on the parts you want to hear.")
                 return
             silent = now - max(e.last_input_sound, e.started_at)
@@ -1396,7 +1520,8 @@ class MainWindow(QWidget):
             what = self.rec_what.currentText()
             parts = []
             if what != "Mix":
-                parts = [(TRACKS.index(n), self.cards[n].label, n) for n in self.visible()]
+                names = self.parts() + (["click"] if self.cards["click"].is_on() else [])
+                parts = [(TRACKS.index(n), self.cards[n].label, n) for n in names]
             try:
                 e.start_recording(self.rec_folder(), mix=what != "Each part", parts=parts,
                                   fmt=self.rec_fmt.currentText(),

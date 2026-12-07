@@ -15,6 +15,7 @@
 - A mixer channel for each part, with level meter, volume, on/off and solo
 - **Split vocals** into lead (centre) and backing vocals (sides)
 - **Split guitar** into left, centre and right – often rhythm guitars on the sides, the lead in the centre
+- **Click track** that follows the song: the tempo and beat are found from the drums, or set by typing a BPM or tapping
 - **Original** button to compare with the unprocessed music
 - **Record** the mix you hear, each part as its own file, or both – as WAV, FLAC or MP3, optionally with an **Ableton Live set**. **Auto** records each song by itself: it starts when the music starts and stops when it goes quiet.
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
@@ -39,12 +40,13 @@ To listen normally again, set the music app's output back to *Default*.
 | **On / Off**, **Solo**, fader | Turn a part on or off, hear only that part, set its volume (double-click: 100 %) |
 | **All / None** | Turn every part on or off |
 | **Split guitar / Split vocals** | Replace the channel with Guitar L, C, R or Lead vocal, Backing vocals |
+| **Click** | A click on every beat. *Auto tempo* follows the drums; type a BPM, **Tap** along (`T`), or use **½×** / **2×** to set it yourself |
 | **Original** | Play the unprocessed music |
 | **Record** | Save the *Mix*, *Each part* or *Mix + parts* as WAV, FLAC or MP3 in *Music\\Stämma* (**Recordings** opens the folder) |
 | **Delay** | Low (3 s), Normal (5 s) or Safe (8 s) – shorter needs a faster computer |
 | **Quality** | High runs the AI twice per block for a little less bleed – for the graphics card version |
 
-**Keyboard:** `1`–`9` turn channels on and off from left to right (the number is shown on each channel) · `Shift`+number solo · `A` all · `G` split guitar · `V` split vocals · `O` original · `R` record · `Space` start/stop
+**Keyboard:** `1`–`9` turn channels on and off from left to right (the number is shown on each channel) · `Shift`+number solo · `A` all · `G` split guitar · `V` split vocals · `C` click · `T` tap tempo · `O` original · `R` record · `Space` start/stop
 
 The splits use where the sound sits in the stereo mix, so they work best on mixes with the lead in the centre and other parts on the sides, and not at all on mono recordings. Guitar and keys are the hardest parts for the AI and can bleed into each other.
 
