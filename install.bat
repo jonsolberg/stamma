@@ -6,19 +6,19 @@ echo  Stamma setup
 echo  ============
 echo.
 
-set "PY="
-where py >nul 2>nul && set "PY=py -3"
-if not defined PY where python >nul 2>nul && set "PY=python"
+call :findpython
 if not defined PY (
-  echo Python was not found. Install Python 3.10 or newer from
-  echo https://www.python.org/downloads/ and tick "Add python.exe to PATH".
-  pause
-  exit /b 1
+  echo Python was not found. Installing Python 3.12 for your user with winget ...
+  where winget >nul 2>nul || goto :nopython
+  winget install --exact --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements
+  call :findpython
 )
+if not defined PY goto :nopython
+echo Using Python: %PY%
 
 if not exist ".venv\Scripts\python.exe" (
   echo Creating a private Python environment in .venv ...
-  %PY% -m venv .venv || goto :fail
+  "%PY%" -m venv .venv || goto :fail
 )
 set "VPY=.venv\Scripts\python.exe"
 "%VPY%" -m pip install --upgrade pip || goto :fail
@@ -47,6 +47,24 @@ echo Done. Start the app with Stamma.bat
 echo.
 pause
 exit /b 0
+
+:findpython
+rem A real Python - not the Microsoft Store shortcut, which only opens the Store
+set "PY="
+for %%P in ("%LOCALAPPDATA%\Programs\Python\Python313\python.exe" "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" "%ProgramFiles%\Python313\python.exe" "%ProgramFiles%\Python312\python.exe") do (
+  if not defined PY if exist "%%~P" set "PY=%%~P"
+)
+if not defined PY for /f "delims=" %%P in ('where python 2^>nul ^| findstr /v /i "WindowsApps"') do (
+  if not defined PY set "PY=%%P"
+)
+exit /b 0
+
+:nopython
+echo.
+echo Python could not be installed automatically. Install Python 3.12 from
+echo https://www.python.org/downloads/ - tick "Add python.exe to PATH" - and run this again.
+pause
+exit /b 1
 
 :fail
 echo.
