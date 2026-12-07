@@ -1,2 +1,2 @@
-*.bat text eol=crlf
+*.bat -text
 *.py text eol=lf
