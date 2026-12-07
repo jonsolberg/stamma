@@ -20,16 +20,17 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import json
 import os
 import sys
+import tempfile
 import threading
 import traceback
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, QObject, Signal, QUrl, QRectF
-from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont,
-                           QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath)
-from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QSlider,
+from PySide6.QtCore import Qt, QTimer, QObject, Signal, QUrl, QRectF, QPointF, QSize
+from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPixmap,
+                           QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath, QPolygonF)
+from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton,
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
-                               QMessageBox, QSizePolicy)
+                               QMessageBox, QSizePolicy, QGraphicsDropShadowEffect)
 
 import engine as E
 from engine import (Engine, STEMS, GUITAR_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
@@ -46,68 +47,224 @@ STEM_COLORS = {
     "guitar_c": "#F06A5D",
     "guitar_r": "#E6577F",
 }
-BG = "#14161A"
-CARD = "#1D2026"
-CARD_HI = "#252932"
-LINE = "#2E333C"
+BG = "#121418"
+BG2 = "#171A1F"
+CARD = "#1C1F25"
+CARD_HI = "#23272E"
+LINE = "#2B3038"
+LINE_HI = "#3A404B"
 TEXT = "#ECEEF2"
-MUTED = "#8B93A1"
+MUTED = "#8C94A2"
+DIM = "#5E6572"
 ACCENT = "#F2A93B"
+GREEN = "#4FC98A"
+RED = "#F06A5D"
 
 DELAY_LABELS = {  # short label -> preset key in engine
-    "Low · about 3 s": "Low (about 3 s)",
-    "Normal · about 5 s": "Normal (about 5 s)",
-    "Safe · about 8 s": "Safe (about 8 s)",
+    "Low · 3 s": "Low (about 3 s)",
+    "Normal · 5 s": "Normal (about 5 s)",
+    "Safe · 8 s": "Safe (about 8 s)",
 }
 
 VBCABLE_URL = "https://vb-audio.com/Cable/"
 MIXER_URI = "ms-settings:apps-volume"
+FONTS = '"Segoe UI Variable Text", "Segoe UI", "Inter", sans-serif'
 
-QSS = f"""
-* {{ font-family: "Segoe UI", "Inter", sans-serif; color: {TEXT}; }}
-QWidget#root {{ background: {BG}; }}
-QLabel#title {{ font-size: 22px; font-weight: 600; }}
-QLabel#subtitle, QLabel#hint, QLabel#field {{ color: {MUTED}; font-size: 12px; }}
+
+def rgba(color, alpha):
+    c = QColor(color)
+    return f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha})"
+
+
+# ---------------------------------------------------------------------------
+# Icons, drawn in code so they stay sharp at any scale
+# ---------------------------------------------------------------------------
+
+def _icon_path(kind):
+    """Return (path, filled) for an icon on a 24 x 24 grid."""
+    p = QPainterPath()
+    if kind == "play":
+        p.addPolygon(QPolygonF([QPointF(8, 5), QPointF(19, 12), QPointF(8, 19)]))
+        p.closeSubpath()
+        return p, True
+    if kind == "stop":
+        p.addRoundedRect(QRectF(6.5, 6.5, 11, 11), 2, 2)
+        return p, True
+    if kind in ("speaker", "mute"):
+        p.moveTo(4, 9.5)
+        p.lineTo(7.5, 9.5)
+        p.lineTo(12, 5.5)
+        p.lineTo(12, 18.5)
+        p.lineTo(7.5, 14.5)
+        p.lineTo(4, 14.5)
+        p.closeSubpath()
+        if kind == "speaker":
+            p.moveTo(15.5, 9)
+            p.quadTo(17.5, 12, 15.5, 15)
+            p.moveTo(18, 6.5)
+            p.quadTo(22, 12, 18, 17.5)
+        else:
+            p.moveTo(15.5, 9.5)
+            p.lineTo(20.5, 14.5)
+            p.moveTo(20.5, 9.5)
+            p.lineTo(15.5, 14.5)
+        return p, False
+    if kind == "headphones":
+        p.moveTo(4.5, 15)
+        p.lineTo(4.5, 12)
+        p.cubicTo(4.5, 3, 19.5, 3, 19.5, 12)
+        p.lineTo(19.5, 15)
+        p.addRoundedRect(QRectF(3.5, 13, 4.5, 7), 1.5, 1.5)
+        p.addRoundedRect(QRectF(16, 13, 4.5, 7), 1.5, 1.5)
+        return p, False
+    if kind == "cable":
+        p.moveTo(12, 21)
+        p.lineTo(12, 15.5)
+        p.addRoundedRect(QRectF(7, 9, 10, 6.5), 2, 2)
+        p.moveTo(9.5, 9)
+        p.lineTo(9.5, 4)
+        p.moveTo(14.5, 9)
+        p.lineTo(14.5, 4)
+        return p, False
+    if kind == "clock":
+        p.addEllipse(QRectF(4, 4, 16, 16))
+        p.moveTo(12, 7.5)
+        p.lineTo(12, 12)
+        p.lineTo(15, 14)
+        return p, False
+    if kind == "sparkle":
+        p.moveTo(12, 3.5)
+        p.quadTo(13, 11, 20.5, 12)
+        p.quadTo(13, 13, 12, 20.5)
+        p.quadTo(11, 13, 3.5, 12)
+        p.quadTo(11, 11, 12, 3.5)
+        return p, False
+    if kind == "sliders":
+        for x, y in ((6, 15), (12, 8), (18, 13)):
+            p.moveTo(x, 4)
+            p.lineTo(x, 20)
+            p.addRoundedRect(QRectF(x - 2.2, y - 1.6, 4.4, 3.2), 1, 1)
+        return p, False
+    if kind == "split":
+        p.moveTo(12, 20)
+        p.lineTo(12, 11)
+        p.moveTo(12, 11)
+        p.lineTo(5, 4.5)
+        p.moveTo(12, 11)
+        p.lineTo(19, 4.5)
+        p.moveTo(12, 11)
+        p.lineTo(12, 4)
+        return p, False
+    if kind == "wave":
+        for x, h in ((5, 4), (8.5, 10), (12, 14), (15.5, 8), (19, 5)):
+            p.moveTo(x, 12 - h / 2)
+            p.lineTo(x, 12 + h / 2)
+        return p, False
+    if kind == "all":
+        for x in (6, 10, 14, 18):
+            p.moveTo(x, 6)
+            p.lineTo(x, 18)
+        return p, False
+    if kind == "none":
+        for x in (6, 10, 14, 18):
+            p.moveTo(x, 11)
+            p.lineTo(x, 13)
+        return p, False
+    return p, False
+
+
+def make_icon(kind, color, size=18):
+    """A crisp icon drawn at 2x for high-DPI screens."""
+    scale = 2
+    pm = QPixmap(size * scale, size * scale)
+    pm.fill(Qt.transparent)
+    pm.setDevicePixelRatio(scale)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(size / 24, size / 24)
+    path, filled = _icon_path(kind)
+    c = QColor(color)
+    if filled:
+        p.fillPath(path, c)
+    else:
+        pen = QPen(c, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.drawPath(path)
+    p.end()
+    return QIcon(pm)
+
+
+def _chevron_file():
+    """A small down-chevron PNG for the combo boxes (QSS needs a file)."""
+    path = os.path.join(tempfile.gettempdir(), "stamma-chevron-v1.png")
+    if not os.path.exists(path):
+        pm = QPixmap(24, 24)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(MUTED), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline(QPolygonF([QPointF(7, 10), QPointF(12, 15), QPointF(17, 10)]))
+        p.end()
+        pm.save(path)
+    return path.replace("\\", "/")
+
+
+def build_qss():
+    chevron = _chevron_file()
+    return f"""
+* {{ font-family: {FONTS}; color: {TEXT}; }}
+QWidget#root {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {BG2}, stop:1 {BG}); }}
+QToolTip {{ background: {CARD_HI}; color: {TEXT}; border: 1px solid {LINE_HI}; padding: 6px 8px; border-radius: 6px; }}
+QLabel#title {{ font-size: 21px; font-weight: 700; letter-spacing: 0.2px; }}
+QLabel#subtitle {{ color: {MUTED}; font-size: 12px; }}
+QLabel#field {{ color: {MUTED}; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }}
 QLabel#status {{ color: {MUTED}; font-size: 12px; }}
-QFrame#card {{ background: {CARD}; border-radius: 14px; }}
-QFrame#panel {{ background: {CARD}; border-radius: 14px; }}
-QFrame#banner {{ background: #2B2418; border: 1px solid #5A4520; border-radius: 12px; }}
+QLabel#value {{ color: {MUTED}; font-size: 11px; font-weight: 600; }}
+QLabel#keychip {{ color: {DIM}; font-size: 10px; font-weight: 700; border: 1px solid {LINE}; border-radius: 4px; padding: 0 4px; }}
+QLabel#chip {{ color: {MUTED}; font-size: 11px; font-weight: 600; background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px; padding: 2px 9px; }}
+QLabel#pill {{ font-size: 12px; font-weight: 600; border-radius: 13px; padding: 4px 12px; background: {CARD_HI}; border: 1px solid {LINE}; }}
+QFrame#card {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 16px; }}
+QFrame#card:hover {{ border-color: {LINE_HI}; }}
+QFrame#panel {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 16px; }}
+QFrame#divider {{ background: {LINE}; }}
+QFrame#banner {{ background: #2A2317; border: 1px solid #5A4520; border-radius: 12px; }}
 QLabel#bannerText {{ color: #F5D9A8; font-size: 12px; }}
-QFrame#notice {{ background: rgba(14, 16, 20, 235); border: 1px solid #3A404C; border-radius: 14px; }}
-QLabel#noticeTitle {{ font-size: 15px; font-weight: 600; background: transparent; }}
+QFrame#notice {{ background: rgba(16, 18, 22, 240); border: 1px solid {LINE_HI}; border-radius: 16px; }}
+QLabel#noticeTitle {{ font-size: 15px; font-weight: 700; background: transparent; }}
 QLabel#noticeText {{ color: {MUTED}; font-size: 12px; background: transparent; }}
 QPushButton {{
     background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px;
-    padding: 7px 14px; font-size: 12px; font-weight: 600;
+    padding: 7px 14px; font-size: 12px; font-weight: 600; color: {TEXT};
 }}
-QPushButton:hover {{ background: #2E333D; }}
-QPushButton:pressed {{ background: #353B47; }}
-QPushButton:disabled {{ color: #5d6470; }}
+QPushButton:hover {{ background: #2A2F37; border-color: {LINE_HI}; }}
+QPushButton:pressed {{ background: #313641; }}
+QPushButton:disabled {{ color: {DIM}; }}
+QPushButton#seg {{ border-radius: 0; padding: 7px 14px; }}
+QPushButton#segL {{ border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: none; }}
+QPushButton#segR {{ border-top-left-radius: 0; border-bottom-left-radius: 0; }}
+QPushButton#toggle:checked {{ background: {rgba(ACCENT, 0.16)}; border-color: {rgba(ACCENT, 0.6)}; color: {ACCENT}; }}
 QPushButton#start {{
-    background: {ACCENT}; color: #1A1306; border: none; border-radius: 22px;
-    font-size: 15px; font-weight: 700; padding: 0 28px; min-height: 44px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #F6B850, stop:1 #EE9F2C);
+    color: #1A1306; border: none; border-radius: 22px;
+    font-size: 14px; font-weight: 700; padding: 0 22px 0 16px; min-height: 44px;
 }}
-QPushButton#start:hover {{ background: #F7B957; }}
-QPushButton#start[running="true"] {{ background: #3A3F4A; color: {TEXT}; }}
-QPushButton#start[running="true"]:hover {{ background: #454B57; }}
-QPushButton#link {{ background: transparent; border: none; color: {ACCENT}; padding: 2px 4px; }}
-QPushButton#link:hover {{ text-decoration: underline; }}
-QPushButton#original:checked {{ background: {TEXT}; color: {BG}; border-color: {TEXT}; }}
+QPushButton#start:hover {{ background: #F7BD5C; }}
+QPushButton#start[running="true"] {{ background: #2C313A; color: {TEXT}; border: 1px solid {LINE_HI}; }}
+QPushButton#start[running="true"]:hover {{ background: #353B46; }}
+QPushButton#link {{ background: transparent; border: none; color: {MUTED}; padding: 2px 4px; font-weight: 600; }}
+QPushButton#link:hover {{ color: {ACCENT}; }}
 QComboBox {{
     background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px;
-    padding: 6px 10px; font-size: 12px; min-width: 150px;
+    padding: 7px 10px; font-size: 12px; min-width: 120px;
 }}
-QComboBox:hover {{ border-color: #474E5B; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox:hover {{ border-color: {LINE_HI}; }}
+QComboBox:disabled {{ color: {DIM}; }}
+QComboBox::drop-down {{ border: none; width: 26px; }}
+QComboBox::down-arrow {{ image: url({chevron}); width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{
-    background: {CARD_HI}; border: 1px solid {LINE}; selection-background-color: #3A404C;
-    outline: none; padding: 4px;
+    background: {CARD_HI}; border: 1px solid {LINE_HI}; border-radius: 8px;
+    selection-background-color: #343A45; outline: none; padding: 4px;
 }}
-QSlider::groove:vertical {{ background: #2A2E36; width: 6px; border-radius: 3px; }}
-QSlider::handle:vertical {{
-    background: {TEXT}; height: 18px; width: 18px; margin: 0 -6px; border-radius: 9px;
-}}
-QSlider::handle:vertical:hover {{ background: #ffffff; }}
 QMessageBox {{ background: {CARD}; }}
 """
 
@@ -117,7 +274,8 @@ QMessageBox {{ background: {CARD}; }}
 # ---------------------------------------------------------------------------
 
 class Meter(QWidget):
-    """Vertical level meter in the stem's colour."""
+    """Segmented level meter in the stem's colour, with a peak hold."""
+    SEGMENTS = 30
 
     def __init__(self, color):
         super().__init__()
@@ -125,48 +283,151 @@ class Meter(QWidget):
         self.level = 0.0
         self.peak = 0.0
         self.active = True
-        self.setFixedWidth(10)
+        self.setFixedWidth(8)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
 
     def set_level(self, rms):
-        # map RMS to a 0..1 scale over roughly -54..0 dBFS
         db = 20 * np.log10(max(float(rms), 1e-6))
-        v = min(max((db + 54) / 54, 0.0), 1.0)
-        self.level = max(v, self.level * 0.82)
-        self.peak = max(v, self.peak - 0.012)
+        v = min(max((db + 54) / 54, 0.0), 1.0)  # -54..0 dBFS
+        self.level = max(v, self.level * 0.84)
+        self.peak = max(v, self.peak - 0.01)
         self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect())
-        path = QPainterPath()
-        path.addRoundedRect(r, 5, 5)
-        p.fillPath(path, QColor("#2A2E36"))
-        h = r.height() * self.level
-        if h > 1:
-            c = QColor(self.color)
-            if not self.active:
-                c.setAlpha(70)
-            g = QLinearGradient(0, r.bottom(), 0, r.top())
-            c2 = QColor(c)
-            c2.setAlpha(int(c.alpha() * 0.55))
-            g.setColorAt(0, c2)
-            g.setColorAt(1, c)
-            bar = QPainterPath()
-            bar.addRoundedRect(QRectF(r.left(), r.bottom() - h, r.width(), h), 5, 5)
-            p.fillPath(bar, g)
-        if self.peak > 0.02:
-            y = r.bottom() - r.height() * self.peak
-            c = QColor(self.color)
-            c.setAlpha(200 if self.active else 70)
-            p.fillRect(QRectF(r.left(), y, r.width(), 2), c)
+        r = QRectF(self.rect()).adjusted(0, 9, 0, -9)  # line up with the fader track
+        n = self.SEGMENTS
+        gap = 2.0
+        seg_h = (r.height() - gap * (n - 1)) / n
+        lit = int(round(self.level * n))
+        peak = int(round(self.peak * n))
+        off = QColor("#252930")
+        for i in range(n):
+            y = r.bottom() - (i + 1) * seg_h - i * gap
+            rect = QRectF(r.left(), y, r.width(), seg_h)
+            if i < lit:
+                c = QColor(self.color)
+                if i >= n * 0.85:
+                    c = c.lighter(135)
+                c.setAlpha(255 if self.active else 70)
+            elif i == peak - 1 and peak > 1:
+                c = QColor(self.color)
+                c.setAlpha(170 if self.active else 60)
+            else:
+                c = off
+            p.setPen(Qt.NoPen)
+            p.setBrush(c)
+            p.drawRoundedRect(rect, 1.5, 1.5)
+
+
+class Fader(QWidget):
+    """A mixing-desk style fader: 0–150 %, unity (100 %) marked."""
+    valueChanged = Signal(int)
+    MAX = 150
+    CAP_W, CAP_H = 34, 18
+
+    def __init__(self, color):
+        super().__init__()
+        self.color = QColor(color)
+        self._value = 100
+        self.active = True
+        self._drag = None
+        self.setFixedWidth(46)
+        self.setMinimumHeight(170)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self.setCursor(Qt.SizeVerCursor)
+        self.setToolTip("Volume – drag, scroll, or double-click for 100 %")
+
+    def value(self):
+        return self._value
+
+    def setValue(self, v):
+        v = int(min(max(v, 0), self.MAX))
+        if v != self._value:
+            self._value = v
+            self.update()
+            self.valueChanged.emit(v)
+
+    def set_active(self, on):
+        self.active = on
+        self.update()
+
+    # geometry
+    def _track(self):
+        top = self.CAP_H / 2 + 1
+        return top, self.height() - self.CAP_H / 2 - 1
+
+    def _y(self, v):
+        top, bottom = self._track()
+        return bottom - (bottom - top) * v / self.MAX
+
+    def _v(self, y):
+        top, bottom = self._track()
+        return round((bottom - y) / (bottom - top) * self.MAX)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        cx = self.width() / 2 - 4
+        top, bottom = self._track()
+        # scale ticks
+        for v in range(0, self.MAX + 1, 25):
+            y = self._y(v)
+            unity = v == 100
+            p.setPen(QPen(QColor(MUTED if unity else "#3A3F49"), 1.4 if unity else 1))
+            p.drawLine(QPointF(cx + 9, y), QPointF(cx + (17 if unity else 13), y))
+        # track
+        track = QRectF(cx - 2.5, top, 5, bottom - top)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#0E1013"))
+        p.drawRoundedRect(track, 2.5, 2.5)
+        y = self._y(self._value)
+        fill = QColor(self.color if self.active else QColor("#4A505B"))
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(cx - 2.5, y, 5, bottom - y), 2.5, 2.5)
+        # cap
+        cap = QRectF(cx - self.CAP_W / 2, y - self.CAP_H / 2, self.CAP_W, self.CAP_H)
+        p.setBrush(QColor(0, 0, 0, 90))
+        p.drawRoundedRect(cap.translated(0, 2), 5, 5)
+        g = QLinearGradient(cap.topLeft(), cap.bottomLeft())
+        g.setColorAt(0, QColor("#F7F8FA"))
+        g.setColorAt(1, QColor("#BFC4CC"))
+        p.setBrush(g)
+        p.setPen(QPen(QColor("#9DA3AD"), 0.8))
+        p.drawRoundedRect(cap, 5, 5)
+        p.setPen(QPen(fill if self.active else QColor("#5E6572"), 2))
+        p.drawLine(QPointF(cap.left() + 7, cap.center().y()), QPointF(cap.right() - 7, cap.center().y()))
+
+    # interaction
+    def mousePressEvent(self, e):
+        y = e.position().y()
+        cap_y = self._y(self._value)
+        if abs(y - cap_y) <= self.CAP_H / 2 + 2:
+            self._drag = y - cap_y
+        else:
+            self._drag = 0.0
+            self.setValue(self._v(y))
+
+    def mouseMoveEvent(self, e):
+        if self._drag is not None:
+            self.setValue(self._v(e.position().y() - self._drag))
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, e):
+        self.setValue(100)
+
+    def wheelEvent(self, e):
+        step = 5 if e.angleDelta().y() > 0 else -5
+        self.setValue(self._value + step)
 
 
 class Logo(QWidget):
     """Six coloured bars – one per instrument."""
 
-    def __init__(self, size=34):
+    def __init__(self, size=38):
         super().__init__()
         self.setFixedSize(size, size)
 
@@ -174,18 +435,49 @@ class Logo(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        heights = [0.55, 0.85, 0.65, 1.0, 0.7, 0.45]
-        bw = w / 6 * 0.68
-        gap = (w - 6 * bw) / 5
+        bg = QPainterPath()
+        bg.addRoundedRect(QRectF(0, 0, w, h), w * 0.26, w * 0.26)
+        p.fillPath(bg, QColor(CARD_HI))
+        heights = [0.42, 0.66, 0.5, 0.78, 0.56, 0.36]
+        pad = w * 0.2
+        inner = w - 2 * pad
+        bw = inner / 6 * 0.62
+        gap = (inner - 6 * bw) / 5
         for i, (name, _, _) in enumerate(STEMS):
             bh = h * heights[i]
             path = QPainterPath()
-            path.addRoundedRect(QRectF(i * (bw + gap), (h - bh) / 2, bw, bh), bw / 2, bw / 2)
+            path.addRoundedRect(QRectF(pad + i * (bw + gap), (h - bh) / 2, bw, bh), bw / 2, bw / 2)
             p.fillPath(path, QColor(STEM_COLORS[name]))
 
 
+class LoadBar(QWidget):
+    """A tiny bar showing how hard the computer is working."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(64, 6)
+        self.value = 0.0
+
+    def set_value(self, v):
+        self.value = v
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#2A2E36"))
+        p.drawRoundedRect(r, 3, 3)
+        v = min(max(self.value, 0.0), 1.0)
+        if v > 0:
+            c = QColor(GREEN if v < 0.7 else ACCENT if v < 0.9 else RED)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(r.left(), r.top(), r.width() * v, r.height()), 3, 3)
+
+
 class StemCard(QFrame):
-    """A mixer channel: name, meter, volume, on/off and solo."""
+    """A mixer channel: name, meter, fader, on/off and solo."""
 
     def __init__(self, name, label, key, on_change, on_solo):
         super().__init__()
@@ -195,53 +487,52 @@ class StemCard(QFrame):
         self.on_change = on_change
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 14, 12, 12)
-        lay.setSpacing(10)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
 
         head = QHBoxLayout()
-        dot = QLabel()
-        dot.setFixedSize(10, 10)
-        dot.setStyleSheet(f"background:{self.color}; border-radius:5px;")
+        head.setSpacing(6)
         self.title = QLabel(label)
-        self.title.setStyleSheet("font-size:14px; font-weight:600;")
         keyl = QLabel(key)
-        keyl.setObjectName("hint")
+        keyl.setObjectName("keychip")
+        keyl.setVisible(bool(key))
         keyl.setToolTip(f"Press {key} to turn {label} on or off")
-        head.addWidget(dot)
-        head.addSpacing(4)
         head.addWidget(self.title)
         head.addStretch()
         head.addWidget(keyl)
         lay.addLayout(head)
 
+        self.bar = QFrame()
+        self.bar.setFixedHeight(3)
+        lay.addWidget(self.bar)
+
+        self.pct = QLabel("100 %")
+        self.pct.setObjectName("value")
+        self.pct.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.pct)
+
         mid = QHBoxLayout()
-        mid.setSpacing(12)
+        mid.setSpacing(4)
         mid.addStretch()
         self.meter = Meter(self.color)
-        self.slider = QSlider(Qt.Vertical)
-        self.slider.setRange(0, 150)
-        self.slider.setValue(100)
-        self.slider.setMinimumHeight(170)
-        self.slider.setToolTip("Volume (double-click to reset to 100 %)")
+        self.slider = Fader(self.color)
         self.slider.valueChanged.connect(self._slider_moved)
-        self.slider.mouseDoubleClickEvent = lambda e: self.slider.setValue(100)
         mid.addWidget(self.meter)
         mid.addWidget(self.slider)
         mid.addStretch()
         lay.addLayout(mid, 1)
 
-        self.pct = QLabel("100 %")
-        self.pct.setAlignment(Qt.AlignCenter)
-        self.pct.setObjectName("hint")
-        lay.addWidget(self.pct)
-
-        self.toggle = QPushButton("On")
+        self.toggle = QPushButton()
         self.toggle.setCheckable(True)
         self.toggle.setChecked(True)
         self.toggle.setCursor(Qt.PointingHandCursor)
+        self.toggle.setToolTip(f"Turn {label} on or off")
         self.toggle.toggled.connect(self._toggled)
         self.solo_btn = QPushButton("Solo")
+        self.solo_btn.setIcon(make_icon("headphones", MUTED, 14))
+        self.solo_btn.setIconSize(QSize(14, 14))
         self.solo_btn.setCursor(Qt.PointingHandCursor)
+        self.solo_btn.setToolTip(f"Hear only {label}. Press again to hear everything.")
         self.solo_btn.clicked.connect(lambda: on_solo(name))
         lay.addWidget(self.toggle)
         lay.addWidget(self.solo_btn)
@@ -249,20 +540,20 @@ class StemCard(QFrame):
 
     def _style_toggle(self):
         on = self.toggle.isChecked()
+        c = self.color
         self.toggle.setText("On" if on else "Off")
+        self.toggle.setIcon(make_icon("speaker" if on else "mute", c if on else DIM, 15))
+        self.toggle.setIconSize(QSize(15, 15))
         if on:
             self.toggle.setStyleSheet(
-                f"QPushButton {{ background:{self.color}; color:#14161A; border:none; }}"
-                f"QPushButton:hover {{ background:{QColor(self.color).lighter(112).name()}; }}")
+                f"QPushButton {{ background: {rgba(c, 0.16)}; border: 1px solid {rgba(c, 0.55)}; color: {c}; }}"
+                f"QPushButton:hover {{ background: {rgba(c, 0.24)}; }}")
         else:
-            self.toggle.setStyleSheet("")
+            self.toggle.setStyleSheet(f"QPushButton {{ color: {DIM}; }}")
+        self.bar.setStyleSheet(f"background: {c if on else '#3A3F49'}; border-radius: 1px;")
+        self.title.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {TEXT if on else DIM};")
         self.meter.active = on
-        fill = self.color if on else "#4A505B"
-        self.slider.setStyleSheet(
-            f"QSlider::sub-page:vertical {{ background:#2A2E36; border-radius:3px; }}"
-            f"QSlider::add-page:vertical {{ background:{fill}; border-radius:3px; }}")
-        self.title.setStyleSheet("font-size:14px; font-weight:600;" +
-                                 ("" if on else f"color:{MUTED};"))
+        self.slider.set_active(on)
 
     def _toggled(self, _):
         self._style_toggle()
@@ -401,7 +692,7 @@ class MainWindow(QWidget):
         self._load_text = "Loading the AI model…"
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 18, 22, 16)
+        root.setContentsMargins(24, 20, 24, 14)
         root.setSpacing(14)
 
         # -- header -----------------------------------------------------------
@@ -409,7 +700,7 @@ class MainWindow(QWidget):
         head.setSpacing(12)
         head.addWidget(Logo())
         tbox = QVBoxLayout()
-        tbox.setSpacing(0)
+        tbox.setSpacing(1)
         t = QLabel(APP_NAME)
         t.setObjectName("title")
         st = QLabel("Hear each instrument in any song on your PC")
@@ -418,11 +709,22 @@ class MainWindow(QWidget):
         tbox.addWidget(st)
         head.addLayout(tbox)
         head.addStretch()
+        self.pill = QLabel()
+        self.pill.setObjectName("pill")
+        head.addWidget(self.pill)
+        head.addSpacing(6)
         self.start_btn = QPushButton("Start")
         self.start_btn.setObjectName("start")
         self.start_btn.setCursor(Qt.PointingHandCursor)
-        self.start_btn.setMinimumWidth(130)
+        self.start_btn.setMinimumWidth(120)
+        self.start_btn.setIconSize(QSize(18, 18))
+        self.start_btn.setToolTip("Start or stop listening (Space)")
         self.start_btn.clicked.connect(self.toggle)
+        shadow = QGraphicsDropShadowEffect(self.start_btn)
+        shadow.setBlurRadius(24)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(242, 169, 59, 70))
+        self.start_btn.setGraphicsEffect(shadow)
         head.addWidget(self.start_btn)
         root.addLayout(head)
 
@@ -478,16 +780,22 @@ class MainWindow(QWidget):
 
         # -- quick buttons -----------------------------------------------------------
         quick = QHBoxLayout()
-        quick.setSpacing(8)
-        for text, cmd, tip in (("All", self.all_on, "Hear every part (A)"),
-                               ("None", self.all_off, "Turn every part off")):
+        quick.setSpacing(0)
+        for text, cmd, tip, obj, ico in (("All", self.all_on, "Hear every part (A)", "segL", "all"),
+                                         ("None", self.all_off, "Turn every part off", "segR", "none")):
             b = QPushButton(text)
+            b.setObjectName(obj)
+            b.setIcon(make_icon(ico, MUTED, 14))
+            b.setIconSize(QSize(14, 14))
             b.setToolTip(tip)
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(cmd)
             quick.addWidget(b)
-        self.split_btn = QPushButton("Split guitar L / C / R")
-        self.split_btn.setObjectName("original")
+        quick.addSpacing(10)
+        self.split_btn = QPushButton("Split guitar  L · C · R")
+        self.split_btn.setObjectName("toggle")
+        self.split_btn.setIcon(make_icon("split", MUTED, 15))
+        self.split_btn.setIconSize(QSize(15, 15))
         self.split_btn.setCheckable(True)
         self.split_btn.setCursor(Qt.PointingHandCursor)
         self.split_btn.setToolTip("Split the guitar by where it sits in the mix: left, centre and right.\n"
@@ -495,11 +803,12 @@ class MainWindow(QWidget):
                                   "lead in the centre. (G)")
         self.split_btn.setChecked(bool(self.settings.get("split_guitar", False)))
         self.split_btn.toggled.connect(self._split_changed)
-        quick.addSpacing(8)
         quick.addWidget(self.split_btn)
         quick.addStretch()
         self.orig_btn = QPushButton("Original")
-        self.orig_btn.setObjectName("original")
+        self.orig_btn.setObjectName("toggle")
+        self.orig_btn.setIcon(make_icon("wave", MUTED, 15))
+        self.orig_btn.setIconSize(QSize(15, 15))
         self.orig_btn.setCheckable(True)
         self.orig_btn.setCursor(Qt.PointingHandCursor)
         self.orig_btn.setToolTip("Hear the unprocessed music for comparison (O)")
@@ -515,20 +824,27 @@ class MainWindow(QWidget):
         panel = QFrame()
         panel.setObjectName("panel")
         pl = QGridLayout(panel)
-        pl.setContentsMargins(16, 12, 16, 12)
-        pl.setHorizontalSpacing(14)
-        pl.setVerticalSpacing(4)
+        pl.setContentsMargins(16, 12, 16, 14)
+        pl.setHorizontalSpacing(12)
+        pl.setVerticalSpacing(6)
         self.in_box = DeviceCombo(self._refresh_devices)
         self.out_box = DeviceCombo(self._refresh_devices)
         self.delay_box = QComboBox()
         self.quality_box = QComboBox()
-        for col, (lbl, box) in enumerate((("Listen to", self.in_box),
-                                          ("Play on", self.out_box),
-                                          ("Delay", self.delay_box),
-                                          ("Quality", self.quality_box))):
+        for col, (lbl, box, ico) in enumerate((("LISTEN TO", self.in_box, "cable"),
+                                               ("PLAY ON", self.out_box, "headphones"),
+                                               ("DELAY", self.delay_box, "clock"),
+                                               ("QUALITY", self.quality_box, "sparkle"))):
+            cap = QHBoxLayout()
+            cap.setSpacing(5)
+            ic = QLabel()
+            ic.setPixmap(make_icon(ico, MUTED, 13).pixmap(13, 13))
             l = QLabel(lbl)
             l.setObjectName("field")
-            pl.addWidget(l, 0, col)
+            cap.addWidget(ic)
+            cap.addWidget(l)
+            cap.addStretch()
+            pl.addLayout(cap, 0, col)
             pl.addWidget(box, 1, col)
             box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.delay_box.addItems(list(DELAY_LABELS))
@@ -540,29 +856,42 @@ class MainWindow(QWidget):
         self.quality_box.setCurrentText(self.settings.get("quality", "Standard")
                                         if self.settings.get("quality") in QUALITY_PRESETS else "Standard")
         mixer = QPushButton("Volume mixer")
+        mixer.setIcon(make_icon("sliders", MUTED, 15))
+        mixer.setIconSize(QSize(15, 15))
         mixer.setToolTip("Open the Windows volume mixer to send an app's sound to CABLE Input")
         mixer.setCursor(Qt.PointingHandCursor)
         mixer.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(MIXER_URI)))
         pl.addWidget(mixer, 1, 4)
-        pl.setColumnStretch(0, 3)
-        pl.setColumnStretch(1, 3)
+        pl.setColumnStretch(0, 4)
+        pl.setColumnStretch(1, 4)
         pl.setColumnStretch(2, 2)
-        pl.setColumnStretch(3, 1)
+        pl.setColumnStretch(3, 2)
         root.addWidget(panel)
 
-        # -- status --------------------------------------------------------------------
+        # -- status bar ------------------------------------------------------------------
         sb = QHBoxLayout()
+        sb.setSpacing(10)
+        self.chip = QLabel("Idle")
+        self.chip.setObjectName("chip")
+        self.chip.setToolTip("What separates the music: the processor or the graphics card")
+        self.load_bar = LoadBar()
+        self.load_bar.setToolTip("How hard the computer is working")
         self.status = QLabel()
         self.status.setObjectName("status")
         self.status.setWordWrap(True)
-        about = QPushButton(f"v{APP_VERSION} · Help")
+        about = QPushButton(f"Stämma {APP_VERSION}  ·  Help")
         about.setObjectName("link")
         about.setCursor(Qt.PointingHandCursor)
         about.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl("https://github.com/jonsolberg/stamma#usage")))
+        sb.addWidget(self.chip)
+        sb.addWidget(self.load_bar)
+        sb.addSpacing(4)
         sb.addWidget(self.status, 1)
         sb.addWidget(about)
         root.addLayout(sb)
+        self._set_pill("Ready", MUTED)
+        self._set_running(False)
 
         self._fill_devices()
         saved_delay = self.settings.get("latency")
@@ -571,15 +900,15 @@ class MainWindow(QWidget):
                 self.delay_box.setCurrentText(short)
                 break
         else:
-            self.delay_box.setCurrentText("Normal · about 5 s")
+            self.delay_box.setCurrentText("Normal · 5 s")
 
         self.update_gains()
         self.meter_timer = QTimer(self, interval=33, timeout=self._update_meters)
         self.meter_timer.start()
         self.status_timer = QTimer(self, interval=500, timeout=self._poll)
         self.status_timer.start()
-        self.resize(920, 700)
-        self.setMinimumSize(800, 640)
+        self.resize(980, 720)
+        self.setMinimumSize(860, 660)
         self._show_split()
 
     # -- devices --------------------------------------------------------------------
@@ -673,9 +1002,9 @@ class MainWindow(QWidget):
         for n in self._split_names():
             self.cards[n].setVisible(split)
         # eight channels need a wider window than six
-        self.setMinimumWidth(1080 if split else 800)
-        if split and self.width() < 1140:
-            self.resize(1140, self.height())
+        self.setMinimumWidth(1100 if split else 860)
+        if split and self.width() < 1180:
+            self.resize(1180, self.height())
 
     def _split_changed(self, split):
         # carry the guitar's on/off over to the channels that take its place
@@ -767,7 +1096,17 @@ class MainWindow(QWidget):
             c.meter.set_level(lv[i] if i < len(lv) else 0.0)
 
     # -- start / stop ------------------------------------------------------------------------
+    def _set_pill(self, text, color):
+        self.pill.setText(f'<span style="color:{color}">●</span>&nbsp; {text}')
+
     def _set_running(self, running):
+        self.start_btn.setIcon(make_icon("stop" if running else "play", TEXT if running else "#1A1306", 18))
+        if running:
+            self._set_pill("Listening", GREEN)
+        elif not self.loading:
+            self._set_pill("Ready", MUTED)
+            self.chip.setText("Idle")
+            self.load_bar.set_value(0)
         self.start_btn.setText("Stop" if running else "Start")
         self.start_btn.setProperty("running", "true" if running else "false")
         self.start_btn.style().unpolish(self.start_btn)
@@ -809,6 +1148,7 @@ class MainWindow(QWidget):
                            else "Loading the AI model…")
         self.start_btn.setEnabled(False)
         self.start_btn.setText("Starting…")
+        self._set_pill("Starting", ACCENT)
 
         def run():
             try:
@@ -868,6 +1208,8 @@ class MainWindow(QWidget):
                 return
             dev = "graphics card" if e.device == "cuda" else "processor"
             load = int(e.load * 100)
+            self.chip.setText("Graphics card" if e.device == "cuda" else "Processor")
+            self.load_bar.set_value(e.load)
             msg = f"Separating on the {dev} · load {load} %"
             if e.shifts:
                 msg += " · high quality"
@@ -917,8 +1259,10 @@ def main():
             pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setStyleSheet(QSS)
-    app.setFont(QFont("Segoe UI", 10))
+    app.setStyleSheet(build_qss())
+    f = QFont("Segoe UI Variable Text")
+    f.setPointSizeF(9.5)
+    app.setFont(f)
     try:
         w = MainWindow()
     except Exception as e:
