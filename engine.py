@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.8.4"
+APP_VERSION = "1.8.5"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -659,9 +659,10 @@ class Engine:
             return None, False, 4, None, None
         pp = self.play_pos
         beat = g.beat_in_bar(self._pos_at(time.monotonic())) if pp else None
-        return self.current_bpm(), g.locked, g.meter, g.detected_meter, beat
+        return self.current_bpm(), g.locked and not g.unsure, g.meter, g.detected_meter, beat
 
-    def _click(self, stems, next_pos, L, length):
+    SILENT = 3e-4  # input level (RMS) treated as no music
+    def _click(self, stems, next_pos, L, length, music=None):
         """Click audio for input positions [next_pos, next_pos + length)."""
         di = [n for n, _, _ in STEMS].index("drums")
         g = self.beat_grid
@@ -673,14 +674,35 @@ class Engine:
         self.detected_bpm = g.tracker.bpm
         if not self.click_ready():
             return np.zeros(length, np.float32)  # stay quiet until the tempo has settled
-        return g.render(next_pos, length, self.tick, self.accent)
+        out = g.render(next_pos, length, self.tick, self.accent)
+        if music is not None:  # no click where the music has stopped
+            n = 1024
+            m = music[:length].mean(axis=1)
+            for i in range(0, length, n):
+                if float(np.sqrt(np.mean(m[i:i + n] ** 2))) < self.SILENT:
+                    out[i:i + n] = 0
+        return out
+
+    def _track_silence(self, music):
+        """A second of no music at all ends the song: Auto tempo starts over for the next one."""
+        m = music.mean(axis=1)
+        n = 1024
+        for i in range(0, len(m), n):
+            if float(np.sqrt(np.mean(m[i:i + n] ** 2))) < self.SILENT:
+                self._silent_len = getattr(self, "_silent_len", 0) + len(m[i:i + n])
+            else:
+                self._silent_len = 0
+        if self._silent_len > SR and self.click_mode == "auto":
+            g = getattr(self, "beat_grid", None)
+            if g is not None and (g.period is not None or g.tracker.bpm is not None):
+                g.reset()
 
     def click_ready(self):
         """True when the click plays: always when set by hand, with Auto tempo once it has locked."""
         g = getattr(self, "beat_grid", None)
         if g is None or g.anchor is None:
             return False
-        return self.click_mode != "auto" or (g.locked and bool(g.fit_pts))
+        return self.click_mode != "auto" or (g.locked and bool(g.fit_pts) and not g.unsure)
 
     def _work(self):
         H, F, L, R = self.hop, self.fade, self.left, self.right
@@ -709,7 +731,8 @@ class Engine:
                 seg[:, ns:ns + 3] = split_guitar(stems[:, gi])[L:L + H + F]
                 vi = [n for n, _, _ in STEMS].index("vocals")
                 seg[:, ns + 3:ns + 5] = split_vocals(stems[:, vi])[L:L + H + F]
-                seg[:, -2] = self._click(stems, next_pos, L, H + F)[:, None]
+                self._track_silence(win[L:L + H])
+                seg[:, -2] = self._click(stems, next_pos, L, H + F, music=win[L:L + H + F])[:, None]
                 seg[:, -1] = win[L:L + H + F]
                 if tail is not None:
                     click = seg[:F, -2].copy()

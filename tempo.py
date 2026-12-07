@@ -169,6 +169,7 @@ class BeatGrid:
         self.kick = {}          # beat number -> kick strength
         self.fit_pts = {}       # beat number -> where that beat is, while following the drums
         self.fit_period = None  # the period the fit started from
+        self.unsure = 0         # blocks in a row where the drums didn't match the beat
         self._misses = 0
 
     # -- positions ---------------------------------------------------------------
@@ -191,8 +192,12 @@ class BeatGrid:
         return float(min(max((pos - a) / (b - a), 0.0), 1.0)) if b > a else None
 
     def reset(self):
-        self.period = self.anchor, self.fit_pts = None, {}
+        """Forget the song: a new tempo is found from scratch."""
+        self.period = None
+        self.anchor = None
         self.anchor_k = 0
+        self.unsure = 0
+        self.tracker = TempoTracker(self.sr)
         self.locked = False
         self._recent, self._other = [], []
         self.kick = {}
@@ -310,6 +315,7 @@ class BeatGrid:
         period = self.period
         w = self.SEARCH * period / HOP
         hits = misses = 0
+        errs = []
         while True:
             expect = self.fit_pts[last] + period
             f = (expect - s0) / HOP - ONSET_FRAME
@@ -326,6 +332,7 @@ class BeatGrid:
                     d = a_ - 2 * b_ + c_
                     delta = 0.5 * (a_ - c_) / d if d != 0 else 0.0
                     err = s0 + (lo + i + delta + ONSET_FRAME) * HOP - expect
+                    errs.append(abs(err) / period)
                     pos = expect + self.PHASE_GAIN * err
                     if not fixed_period:
                         period = float(np.clip(period + self.TEMPO_GAIN * err,
@@ -338,12 +345,12 @@ class BeatGrid:
         for k in [k for k in self.fit_pts if k < last - 256]:
             del self.fit_pts[k]
         self.anchor, self.anchor_k, self.period = self.fit_pts[last], last, period
-        if hits == 0 and misses >= 4:
-            self._misses += 1
-            if self._misses >= 3:  # the beat has moved: start over from where the drums are now
-                self.anchor, self.fit_pts = None, {}
-        else:
-            self._misses = 0
+        if hits + misses >= 3:
+            # most beats without a drum hit: another song, or the beat has moved
+            off = hits < 0.4 * (hits + misses) or (len(errs) >= 3 and float(np.median(errs)) > 0.07)
+            self.unsure = self.unsure + 1 if off else 0
+            if self.unsure >= 2:
+                self.reset()
 
     # -- the bar -------------------------------------------------------------------
     def _learn_bar(self, mono, start, bass=None, harmony=None):
