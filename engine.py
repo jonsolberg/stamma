@@ -208,6 +208,7 @@ class Engine:
         self.levels = np.zeros(self.ntracks, np.float32)
         self.last_input_sound = 0.0  # time.monotonic() when the input last had sound
         self.started_at = 0.0
+        self.last_output = 0.0  # time.monotonic() of the last playback callback
 
     # -- model --------------------------------------------------------------
     def load_model(self, progress=lambda s: None):
@@ -273,6 +274,7 @@ class Engine:
         self.prev_gvec = self.gvec.copy()
         self.started_at = time.monotonic()
         self.last_input_sound = 0.0
+        self.last_output = time.monotonic()
 
         in_ch = min(2, sd.query_devices(in_dev)["max_input_channels"])
         self.running = True
@@ -315,6 +317,7 @@ class Engine:
             self.ring.write(indata[:, :2])
 
     def _out_cb(self, outdata, frames, t, status):
+        self.last_output = time.monotonic()
         if not self.primed:
             if self.fifo.available() >= self.prefill + frames:
                 self.primed = True
@@ -377,9 +380,19 @@ class Engine:
 # Devices
 # ---------------------------------------------------------------------------
 
-def list_devices():
-    """Return (inputs, outputs, default_out_name) as lists of (index, name)."""
+def list_devices(refresh=False):
+    """Return (inputs, outputs, default_out_name) as lists of (index, name).
+
+    refresh=True makes PortAudio look for devices again, so headphones that were
+    turned on or off since the app started are seen (device numbers can change).
+    Only call it while no stream is open."""
     import sounddevice as sd
+    if refresh:
+        try:
+            sd._terminate()
+            sd._initialize()
+        except Exception:
+            log(traceback.format_exc())
     devices = sd.query_devices()
     apis = sd.query_hostapis()
     # On Windows the MME API resamples for us, so 44.1 kHz always works.

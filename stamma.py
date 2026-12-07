@@ -278,6 +278,18 @@ class StemCard(QFrame):
         return self.slider.value() / 100.0 if self.is_on() else 0.0
 
 
+class DeviceCombo(QComboBox):
+    """A combo box that asks for a fresh device list each time it is opened."""
+
+    def __init__(self, on_open):
+        super().__init__()
+        self.on_open = on_open
+
+    def showPopup(self):
+        self.on_open()
+        super().showPopup()
+
+
 class Bridge(QObject):
     status = Signal(str)
     started = Signal()
@@ -395,7 +407,9 @@ class MainWindow(QWidget):
         pl.setContentsMargins(16, 12, 16, 12)
         pl.setHorizontalSpacing(14)
         pl.setVerticalSpacing(4)
-        self.in_box, self.out_box, self.delay_box = QComboBox(), QComboBox(), QComboBox()
+        self.in_box = DeviceCombo(self._refresh_devices)
+        self.out_box = DeviceCombo(self._refresh_devices)
+        self.delay_box = QComboBox()
         for col, (lbl, box) in enumerate((("Listen to", self.in_box),
                                           ("Play on", self.out_box),
                                           ("Delay", self.delay_box))):
@@ -448,6 +462,27 @@ class MainWindow(QWidget):
         self.setMinimumSize(800, 640)
 
     # -- devices --------------------------------------------------------------------
+    def _refresh_devices(self):
+        """Look for devices again, keeping the current choices where they still exist."""
+        if self.engine.running or self.loading:
+            return True
+        cur_in, cur_out = self.in_box.currentText(), self.out_box.currentText()
+        try:
+            self.inputs, self.outputs, _ = E.list_devices(refresh=True)
+        except Exception:
+            E.log(traceback.format_exc())
+            return False
+        for box, items, cur in ((self.in_box, self.inputs, cur_in), (self.out_box, self.outputs, cur_out)):
+            names = [n for _, n in items]
+            box.blockSignals(True)
+            box.clear()
+            box.addItems(names)
+            if cur in names:
+                box.setCurrentText(cur)
+            box.blockSignals(False)
+        self.banner.setVisible(not any("CABLE Output" in n for _, n in self.inputs))
+        return True
+
     def _fill_devices(self):
         try:
             self.inputs, self.outputs, default_out = E.list_devices()
@@ -555,6 +590,13 @@ class MainWindow(QWidget):
             self._set_running(False)
             self._set_status("Stopped.")
             return
+        want_in, want_out = self.in_box.currentText(), self.out_box.currentText()
+        self._refresh_devices()
+        if self.in_box.currentText() != want_in or self.out_box.currentText() != want_out:
+            missing = want_in if self.in_box.currentText() != want_in else want_out
+            QMessageBox.warning(self, APP_NAME, f"“{missing}” can't be found. Is it turned on "
+                                "and connected? Choose a device and press Start again.")
+            return
         in_idx = next((i for i, n in self.inputs if n == self.in_box.currentText()), None)
         out_idx = next((i for i, n in self.outputs if n == self.out_box.currentText()), None)
         if in_idx is None or out_idx is None:
@@ -608,7 +650,19 @@ class MainWindow(QWidget):
             self._set_status("Stopped because of an error: " + err)
         elif e.running and not self.loading:
             import time
-            silent = time.monotonic() - max(e.last_input_sound, e.started_at)
+            now = time.monotonic()
+            if now - e.last_output > 3:
+                e.stop()
+                self._set_running(False)
+                msg = (f"“{self.out_box.currentText()}” stopped playing – it may have been turned "
+                       "off or disconnected. Choose where to play and press Start again.")
+                self._set_status(msg)
+                QMessageBox.warning(self, APP_NAME, msg)
+                return
+            if not self.orig_btn.isChecked() and not any(c.is_on() for c in self.cards.values()):
+                self._set_status("All parts are off. Press All, or turn on the parts you want to hear.")
+                return
+            silent = now - max(e.last_input_sound, e.started_at)
             if silent > 3:
                 self._set_status("No sound is coming from “" + self.in_box.currentText() + "”. "
                                  "Play some music, and in the Volume mixer set your music app's "
