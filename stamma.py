@@ -68,6 +68,7 @@ DELAY_LABELS = {  # short label -> preset key in engine
     "Safe · 8 s": "Safe (about 8 s)",
 }
 
+AUTO_STOP_SILENCE = 2.0  # seconds of quiet before an automatic recording stops
 VBCABLE_URL = "https://vb-audio.com/Cable/"
 MIXER_URI = "ms-settings:apps-volume"
 FONTS = '"Segoe UI Variable Text", "Segoe UI", "Inter", sans-serif'
@@ -714,6 +715,7 @@ class MainWindow(QWidget):
         self.bridge.saved.connect(self._saved)
         self.settings = self._load_settings()
         self.loading = False
+        self._auto_recording = False
         self._load_text = "Loading the AI model…"
 
         root = QVBoxLayout(self)
@@ -853,6 +855,13 @@ class MainWindow(QWidget):
         self.rec_btn.setCursor(Qt.PointingHandCursor)
         self.rec_btn.setToolTip("Record to Music\\Stämma while Stämma is running (R)")
         self.rec_btn.toggled.connect(self._record)
+        self.auto_btn = QPushButton("Auto")
+        self.auto_btn.setObjectName("toggle")
+        self.auto_btn.setCheckable(True)
+        self.auto_btn.setCursor(Qt.PointingHandCursor)
+        self.auto_btn.setToolTip("Record automatically: starts when the music starts and stops when it\n"
+                                 "has been quiet for a couple of seconds – one file per song")
+        self.auto_btn.toggled.connect(lambda on: self._auto_changed(on))
         self.rec_what = QComboBox()
         self.rec_what.setObjectName("small")
         self.rec_what.addItems(["Mix", "Each part", "Mix + parts"])
@@ -869,6 +878,7 @@ class MainWindow(QWidget):
         self.rec_als.setToolTip("Also save an Ableton Live set (Live 11 or later): one audio track per\n"
                                 "recorded part, or one track with the mix, all starting at bar 1")
         self.rec_als.setChecked(bool(self.settings.get("rec_ableton", False)))
+        self.auto_btn.setChecked(bool(self.settings.get("rec_auto", False)))
         self.rec_als.toggled.connect(self._als_changed)
         if self.settings.get("rec_what") in ("Mix", "Each part", "Mix + parts"):
             self.rec_what.setCurrentText(self.settings["rec_what"])
@@ -877,7 +887,7 @@ class MainWindow(QWidget):
         self.rec_what.setMinimumWidth(112)
         self.rec_fmt.setMinimumWidth(74)
         self.rec_btn.setMinimumWidth(138)  # room for "Stop recording" without the row jumping
-        for w in (self.rec_btn, self.rec_what, self.rec_fmt, self.rec_als):
+        for w in (self.rec_btn, self.auto_btn, self.rec_what, self.rec_fmt, self.rec_als):
             quick.addWidget(w)
             quick.addSpacing(6)
         quick.addSpacing(10)
@@ -999,8 +1009,8 @@ class MainWindow(QWidget):
         self.meter_timer.start()
         self.status_timer = QTimer(self, interval=500, timeout=self._poll)
         self.status_timer.start()
-        self.resize(980, 720)
-        self.setMinimumSize(860, 660)
+        self.resize(1040, 720)
+        self.setMinimumSize(960, 660)
         self._show_split()
 
     # -- devices --------------------------------------------------------------------
@@ -1073,6 +1083,7 @@ class MainWindow(QWidget):
             "rec_what": self.rec_what.currentText(),
             "rec_format": self.rec_fmt.currentText(),
             "rec_ableton": self.rec_als.isChecked(),
+            "rec_auto": self.auto_btn.isChecked(),
             "quality": self.quality_box.currentText(),
         }
         try:
@@ -1102,7 +1113,7 @@ class MainWindow(QWidget):
             c.set_key(str(vis.index(n) + 1) if n in vis and vis.index(n) < 9 else "")
         # more channels need a wider window
         need = 60 + len(vis) * 140
-        self.setMinimumWidth(max(860, need - 80))
+        self.setMinimumWidth(max(960, need - 80))
         if self.width() < need:
             self.resize(need, self.height())
 
@@ -1199,6 +1210,8 @@ class MainWindow(QWidget):
             self.notice.hide()
 
     def _update_meters(self):
+        import time
+        self._auto_record(time.monotonic())
         self._update_notice()
         lv = self.engine.levels
         for name, c in self.cards.items():
@@ -1212,7 +1225,8 @@ class MainWindow(QWidget):
     def _set_running(self, running):
         self.start_btn.setIcon(make_icon("stop" if running else "play", TEXT if running else "#1A1306", 18))
         if running:
-            self._set_pill("Listening", GREEN)
+            self._set_pill("Waiting to record" if self.auto_btn.isChecked() else "Listening",
+                           ACCENT if self.auto_btn.isChecked() else GREEN)
         elif not self.loading:
             self._set_pill("Ready", MUTED)
             self.chip.setText("Idle")
@@ -1322,10 +1336,7 @@ class MainWindow(QWidget):
                                  "Play some music, and in the Volume mixer set your music app's "
                                  "output to “CABLE Input”.")
                 return
-            rec = e.recorder
-            if rec is not None:
-                secs = int(rec.frames / E.SR)
-                self._set_pill(f"Recording {secs // 60}:{secs % 60:02d}", RED)
+            self._update_pill()
             dev = "graphics card" if e.device == "cuda" else "processor"
             load = int(e.load * 100)
             self.chip.setText("Graphics card" if e.device == "cuda" else "Processor")
@@ -1346,6 +1357,36 @@ class MainWindow(QWidget):
         os.makedirs(self.rec_folder(), exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.rec_folder()))
 
+    def _auto_changed(self, on):
+        if not on and self._auto_recording and self.rec_btn.isChecked():
+            self.rec_btn.setChecked(False)
+        self._update_pill()
+
+    def _update_pill(self):
+        e = self.engine
+        if not e.running:
+            return
+        if e.recorder is not None:
+            secs = int(e.recorder.frames / E.SR)
+            self._set_pill(f"Recording {secs // 60}:{secs % 60:02d}", RED)
+        elif self.auto_btn.isChecked():
+            self._set_pill("Waiting to record", ACCENT)
+        else:
+            self._set_pill("Listening", GREEN)
+
+    def _auto_record(self, now):
+        """Start and stop recordings by themselves when Auto is on."""
+        e = self.engine
+        if not (self.auto_btn.isChecked() and e.running) or self.loading:
+            return
+        playing = e.last_output_sound and now - e.last_output_sound < 0.15
+        if e.recorder is None and playing and not self.rec_btn.isChecked():
+            self._auto_recording = True
+            self.rec_btn.setChecked(True)
+        elif (e.recorder is not None and self._auto_recording
+              and now - e.last_output_sound > AUTO_STOP_SILENCE):
+            self.rec_btn.setChecked(False)
+
     def _record(self, on):
         e = self.engine
         if on:
@@ -1359,7 +1400,8 @@ class MainWindow(QWidget):
             try:
                 e.start_recording(self.rec_folder(), mix=what != "Each part", parts=parts,
                                   fmt=self.rec_fmt.currentText(),
-                                  ableton=self.rec_als.isChecked())
+                                  ableton=self.rec_als.isChecked(),
+                                  preroll=self._auto_recording)
             except Exception as ex:
                 E.log(traceback.format_exc())
                 self.rec_btn.blockSignals(True)
@@ -1374,11 +1416,12 @@ class MainWindow(QWidget):
             self._set_pill("Recording 0:00", RED)
         else:
             rec, e.recorder = e.recorder, None
+            self._auto_recording = False
             self.rec_what.setEnabled(True)
             self.rec_fmt.setEnabled(True)
             self.rec_btn.setText("Record")
             self.rec_btn.setIcon(make_icon("rec", RED, 13))
-            self._set_pill("Listening", GREEN) if e.running else None
+            self._update_pill()
             if rec is None:
                 return
             import time

@@ -22,6 +22,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import collections
 import json
 import os
 import queue
@@ -34,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.6.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -292,6 +293,10 @@ class Recorder:
     def _pcm(x):
         return (np.clip(x, -1.0, 1.0) * 32767).astype("<i2").tobytes()
 
+    def feed_many(self, blocks):
+        for mix, blk in blocks:
+            self.feed(mix, blk)
+
     def feed(self, mix, blk):
         """Called from the audio callback: only queues copies."""
         parts = blk[:, [i for i, _, _ in self.parts]].copy() if self.parts else None
@@ -409,6 +414,7 @@ class Engine:
         self.measured_latency = None  # seconds from input onset to output onset, once seen
         self.shifts = 0
         self.recorder = None
+        self.preroll = collections.deque(maxlen=int(0.5 * SR / BLOCK) + 1)
         self.started_at = 0.0
         self.last_output = 0.0  # time.monotonic() of the last playback callback
 
@@ -508,8 +514,12 @@ class Engine:
         wait = (hop + getattr(self, "fade", 0) + getattr(self, "right", SR)) / SR
         return wait + PREFILL + max(self.load, 0.3) * hop / SR + 0.3
 
-    def start_recording(self, folder, mix=True, parts=(), fmt="WAV", ableton=False):
-        self.recorder = Recorder(folder, mix, parts, fmt, ableton)
+    def start_recording(self, folder, mix=True, parts=(), fmt="WAV", ableton=False, preroll=False):
+        rec = Recorder(folder, mix, parts, fmt, ableton)
+        if preroll:
+            rec.feed_many(list(self.preroll))
+        self.preroll.clear()
+        self.recorder = rec
         return self.recorder
 
     def stop_recording(self):
@@ -578,6 +588,8 @@ class Engine:
         rec = self.recorder
         if rec is not None:
             rec.feed(mix, blk)
+        else:  # the last half second, so an automatic recording can include the very start
+            self.preroll.append((mix.copy(), blk.copy()))
 
     def _work(self):
         H, F, L, R = self.hop, self.fade, self.left, self.right
