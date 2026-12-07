@@ -123,6 +123,8 @@ The status line shows whether the graphics card or the processor is used and how
 
 ## Lead and rhythm guitar
 
+<p align="center"><img src="docs/screenshot-split.png" width="760" alt="Stämma with the guitar split into Guitar L, Guitar C and Guitar R"></p>
+
 No freely available AI model can tell a lead guitar from a rhythm guitar, so Stämma uses how the guitars are placed in the mix instead. After the AI has separated the guitar, **Split guitar L / C / R** divides it into:
 
 - **Guitar C** – what is identical in both speakers, i.e. a guitar panned to the middle. Often the lead or a solo.
