@@ -5,3 +5,7 @@ build/
 dist/
 model/
 selftest.txt
+.venv-gpu/
+dist-gpu/
+build-gpu/
+selftest-gpu.txt

@@ -32,7 +32,8 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QSlid
                                QMessageBox, QSizePolicy)
 
 import engine as E
-from engine import Engine, STEMS, GUITAR_SPLIT, TRACKS, LATENCY_PRESETS, APP_NAME, APP_VERSION
+from engine import (Engine, STEMS, GUITAR_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
+                    APP_NAME, APP_VERSION)
 
 STEM_COLORS = {
     "vocals": "#F2A93B",
@@ -520,9 +521,11 @@ class MainWindow(QWidget):
         self.in_box = DeviceCombo(self._refresh_devices)
         self.out_box = DeviceCombo(self._refresh_devices)
         self.delay_box = QComboBox()
+        self.quality_box = QComboBox()
         for col, (lbl, box) in enumerate((("Listen to", self.in_box),
                                           ("Play on", self.out_box),
-                                          ("Delay", self.delay_box))):
+                                          ("Delay", self.delay_box),
+                                          ("Quality", self.quality_box))):
             l = QLabel(lbl)
             l.setObjectName("field")
             pl.addWidget(l, 0, col)
@@ -530,14 +533,21 @@ class MainWindow(QWidget):
             box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.delay_box.addItems(list(DELAY_LABELS))
         self.delay_box.setToolTip("Shorter delay needs a faster computer")
+        self.quality_box.addItems(list(QUALITY_PRESETS))
+        self.quality_box.setToolTip("High runs the AI twice on each block and averages the results:\n"
+                                    "a little less bleed between the parts, but twice the work.\n"
+                                    "Meant for computers with an NVIDIA graphics card.")
+        self.quality_box.setCurrentText(self.settings.get("quality", "Standard")
+                                        if self.settings.get("quality") in QUALITY_PRESETS else "Standard")
         mixer = QPushButton("Volume mixer")
         mixer.setToolTip("Open the Windows volume mixer to send an app's sound to CABLE Input")
         mixer.setCursor(Qt.PointingHandCursor)
         mixer.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(MIXER_URI)))
-        pl.addWidget(mixer, 1, 3)
+        pl.addWidget(mixer, 1, 4)
         pl.setColumnStretch(0, 3)
         pl.setColumnStretch(1, 3)
         pl.setColumnStretch(2, 2)
+        pl.setColumnStretch(3, 1)
         root.addWidget(panel)
 
         # -- status --------------------------------------------------------------------
@@ -638,6 +648,7 @@ class MainWindow(QWidget):
             "on": {n: c.is_on() for n, c in self.cards.items()},
             "volume": {n: c.slider.value() for n, c in self.cards.items()},
             "split_guitar": self.split_btn.isChecked(),
+            "quality": self.quality_box.currentText(),
         }
         try:
             os.makedirs(E.SETTINGS_DIR, exist_ok=True)
@@ -761,7 +772,7 @@ class MainWindow(QWidget):
         self.start_btn.setProperty("running", "true" if running else "false")
         self.start_btn.style().unpolish(self.start_btn)
         self.start_btn.style().polish(self.start_btn)
-        for w in (self.in_box, self.out_box, self.delay_box):
+        for w in (self.in_box, self.out_box, self.delay_box, self.quality_box):
             w.setEnabled(not running)
 
     def toggle(self):
@@ -792,6 +803,7 @@ class MainWindow(QWidget):
                 return
         self._save_settings()
         hop = LATENCY_PRESETS[DELAY_LABELS[self.delay_box.currentText()]]
+        shifts = QUALITY_PRESETS[self.quality_box.currentText()]
         self.loading = True
         self._load_text = ("Opening the sound devices…" if self.engine.model is not None
                            else "Loading the AI model…")
@@ -801,7 +813,7 @@ class MainWindow(QWidget):
         def run():
             try:
                 self.engine.load_model(self.bridge.status.emit)
-                self.engine.start(in_idx, out_idx, hop)
+                self.engine.start(in_idx, out_idx, hop, shifts)
                 self.bridge.started.emit()
             except Exception as e:
                 E.log(traceback.format_exc())
@@ -857,6 +869,8 @@ class MainWindow(QWidget):
             dev = "graphics card" if e.device == "cuda" else "processor"
             load = int(e.load * 100)
             msg = f"Separating on the {dev} · load {load} %"
+            if e.shifts:
+                msg += " · high quality"
             if load > 90 or e.skips:
                 msg += " · Too slow for this delay. Stop, choose a longer delay and start again."
             self._set_status(msg)
@@ -876,6 +890,10 @@ def selftest(out_file):
         eng.load_model()
         x = (np.random.default_rng(1).standard_normal((E.SR * 7, 2)) * 0.1).astype(np.float32)
         y = eng.separate(x)
+        eng.shifts = 2  # the High quality path, with a block that leaves room for the shifts
+        y2 = eng.separate(x[: int((eng.segment - E.MAX_SHIFT) * E.SR) - 16])
+        assert np.isfinite(y2).all()
+        eng.shifts = 0
         parts = E.split_guitar(y[:, 3])
         assert parts.shape == (E.SR * 7, 3, 2) and np.allclose(parts.sum(axis=1), y[:, 3], atol=1e-4)
         msg = (f"ok device={eng.device} shape={y.shape} finite={bool(np.isfinite(y).all())} "

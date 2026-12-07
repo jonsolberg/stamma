@@ -32,7 +32,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -89,6 +89,11 @@ def split_guitar(g):
 
 SOUND_THRESHOLD = 1e-4  # below this a block counts as silence
 SILENCE_GAP = 0.5        # seconds of silence that separate two stretches of music
+
+# Quality: how many times the model runs on slightly shifted copies of each block.
+# The results are averaged, which reduces bleed between the parts a little.
+QUALITY_PRESETS = {"Standard": 0, "High": 2}
+MAX_SHIFT = 0.5  # seconds; Demucs shifts each copy by up to this much
 
 # label -> seconds of new audio processed per model run (the hop)
 LATENCY_PRESETS = {
@@ -250,6 +255,7 @@ class Engine:
         self.input_onset = 0.0       # when the input last went from silence to sound
         self.last_output_sound = 0.0  # when music was last played out
         self.measured_latency = None  # seconds from input onset to output onset, once seen
+        self.shifts = 0
         self.started_at = 0.0
         self.last_output = 0.0  # time.monotonic() of the last playback callback
 
@@ -287,7 +293,7 @@ class Engine:
             return np.zeros((n, len(STEMS), 2), np.float32)
         x = torch.from_numpy(((win - mean) / std).T.copy())[None]  # (1, 2, n)
         with torch.inference_mode():
-            out = apply_model(self.model, x, shifts=0, split=False,
+            out = apply_model(self.model, x, shifts=self.shifts, split=False,
                               segment=self.segment, device=self.device,
                               progress=False)
         out = out[0].float().cpu().numpy() * std + mean  # (sources, 2, n)
@@ -299,12 +305,14 @@ class Engine:
         self.gvec = np.asarray(gvec, np.float32)
 
     # -- streaming -------------------------------------------------------------
-    def start(self, in_dev, out_dev, hop_seconds):
+    def start(self, in_dev, out_dev, hop_seconds, shifts=0):
         import sounddevice as sd
         self.hop = int(hop_seconds * SR)
         self.fade = int(FADE * SR)
         self.right = int(RIGHT_CTX * SR)
-        window = int(self.segment * SR) - 16
+        self.shifts = shifts
+        # shifted copies are up to MAX_SHIFT longer, and must still fit in the model's segment
+        window = int(self.segment * SR) - 16 - (int(MAX_SHIFT * SR) if shifts else 0)
         self.left = max(window - self.hop - self.fade - self.right, int(0.25 * SR))
         self.ring = InputRing(int(60 * SR))
         self.fifo = StemFifo(int(max(4 * hop_seconds, 12) * SR), self.ntracks)

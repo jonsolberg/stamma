@@ -109,6 +109,7 @@ Use *Settings → Apps → Installed apps → Stämma*. VB-CABLE is uninstalled 
 | **Listen to** | Where the music comes from. Choose **CABLE Output (VB-Audio Virtual …)**. |
 | **Play on** | Your speakers or headphones. Don't choose the cable here. |
 | **Delay** | *Low* about 3 s, *Normal* about 5 s, *Safe* about 8 s. Shorter needs a faster computer. |
+| **Quality** | *Standard*, or *High*: the AI runs twice on each block with slightly shifted copies, and the results are averaged. A little less bleed between the parts, but twice the work. Meant for the [graphics card version](#graphics-card-version-nvidia). |
 | **Volume mixer** | Opens the Windows volume mixer, where you choose which apps play to the cable |
 | **Start / Stop** | Starts or stops listening. The first start loads the AI model, which takes a few seconds. |
 | **On / Off** | Turn Vocals, Bass, Keys, Guitar, Drums or Other on or off |
@@ -160,19 +161,23 @@ It works best on rock and metal mixes with two guitarists on opposite sides, or 
 | "A device ID has been used that is out of range" when you press Start | A device was turned on or off after Stämma started. Close Stämma and open it again. Version 1.0.1 and later find the devices again by themselves. |
 | You hear the music twice | The music app still plays to your speakers as well. Set its output to **CABLE Input** only. |
 | Sound stutters or skips | Choose a longer *Delay*. Close other heavy programs. |
-| Load stays above 90 % even with the *Safe* delay | The computer is too slow for the processor version. With an NVIDIA graphics card, [run from source](#run-from-source-with-an-nvidia-graphics-card) to use the graphics card. |
+| Load stays above 90 % even with the *Safe* delay | The computer is too slow for the processor version. With an NVIDIA graphics card, [build the graphics card version](#graphics-card-version-nvidia) to use the graphics card. |
 | The app doesn't open, or shows an error | See the log in `%APPDATA%\Stamma\stamma.log`. |
 
 Settings are saved in `%APPDATA%\Stamma\settings.json`.
 
-## Run from source (with an NVIDIA graphics card)
+## Graphics card version (NVIDIA)
 
-The installer runs the AI model on the processor. On a computer with an NVIDIA graphics card, Stämma can run from source and use the graphics card, which is much faster and allows the *Low* delay.
+The installer runs the AI model on the processor. With an NVIDIA graphics card, Stämma can use the card instead. It separates just as well, but much faster, which allows the *Low* delay and the *High* quality setting. The graphics card version can't be offered as a download, because PyTorch with CUDA is over 3 GB, so you build it on your own computer:
 
-1. Install [Python](https://www.python.org/downloads/) 3.10 or newer (tick *Add python.exe to PATH*).
-2. Download this repo (*Code → Download ZIP*) and unzip it.
-3. Run `install.bat`. It installs PyTorch with CUDA support, Demucs, PySide6 and the audio libraries in a private `.venv` folder, and downloads the AI model.
-4. Start the app with `Stamma.bat`. The status line says *Separating on the graphics card*.
+1. Install [Python](https://www.python.org/downloads/) 3.10 or newer (tick *Add python.exe to PATH*) and the latest NVIDIA driver.
+2. Download this repo (*Code → Download ZIP*) and unzip it, or clone it.
+3. Run **`build-gpu.bat`**. It installs PyTorch with CUDA support, downloads the AI model, builds the app, tests it on the graphics card and installs it in `%LOCALAPPDATA%\Programs\Stamma GPU` with a **Stamma GPU** shortcut in the Start menu. The first build downloads about 3 GB and takes 10–20 minutes.
+4. Start **Stamma GPU**. The status line says *Separating on the graphics card*.
+
+To update, download the latest code and run `build-gpu.bat` again. It uses the same settings as the normal version.
+
+You can also run it straight from the source code: run `install.bat` once, then start the app with `Stamma.bat`.
 
 ## Building the installer
 
@@ -196,6 +201,7 @@ stamma.spec               PyInstaller build spec
 installer/                Inno Setup script and Windows version info
 tools/fetch_model.py      downloads the AI model for bundling
 .github/workflows/        installer build and release
+build-gpu.bat             builds and installs the NVIDIA graphics card version
 install.bat, Stamma.bat   run from source (with NVIDIA graphics card support)
 requirements.txt          Python packages
 docs/                     screenshot
