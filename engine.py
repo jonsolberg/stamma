@@ -34,7 +34,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -256,21 +256,23 @@ class Recorder:
 
     FORMATS = ("WAV", "FLAC", "MP3")
 
-    def __init__(self, folder, mix=True, parts=(), fmt="WAV"):
+    def __init__(self, folder, mix=True, parts=(), fmt="WAV", ableton=False):
         self.fmt = fmt
+        self.ableton = ableton
         stamp = time.strftime("%Y-%m-%d %H.%M.%S")
         os.makedirs(folder, exist_ok=True)
         self.paths = []
         self.mix_file = None
         if mix:
             self.mix_file = self._open(os.path.join(folder, f"Stämma {stamp}.wav"))
-        self.parts = list(parts)  # (track index, label)
+        self.parts = list(parts)  # (track index, label, track name)
         self.part_files = []
         if self.parts:
             sub = os.path.join(folder, f"Stämma {stamp} parts")
             os.makedirs(sub, exist_ok=True)
             self.part_files = [self._open(os.path.join(sub, f"{i + 1:02d} {_safe(label)}.wav"))
-                               for i, (_, label) in enumerate(self.parts)]
+                               for i, (_, label, _n) in enumerate(self.parts)]
+            self.parts_folder = sub
         self.folder = folder
         self.frames = 0
         self.q = queue.Queue()
@@ -292,7 +294,7 @@ class Recorder:
 
     def feed(self, mix, blk):
         """Called from the audio callback: only queues copies."""
-        parts = blk[:, [i for i, _ in self.parts]].copy() if self.parts else None
+        parts = blk[:, [i for i, _, _ in self.parts]].copy() if self.parts else None
         self.q.put((mix.copy(), parts))
         self.frames += len(mix)
 
@@ -321,8 +323,22 @@ class Recorder:
                 f.close()
             except Exception:
                 pass
-        if self.fmt == "WAV":
-            return self.paths
+        out = self.paths if self.fmt == "WAV" else self._convert()
+        if self.ableton and self.parts:
+            try:
+                import ableton
+                part_paths = out[-len(self.parts):]
+                als = os.path.join(self.parts_folder, "Stämma.als")
+                ableton.write_set(resource_path("assets", ableton.TEMPLATE), als,
+                                  [(n, label, p) for (_, label, n), p in zip(self.parts, part_paths)],
+                                  SR, self.frames)
+                out = out + [als]
+            except Exception as e:
+                log(traceback.format_exc())
+                self.error = f"Could not create the Ableton set: {e}"
+        return out
+
+    def _convert(self):
         out = []
         for path in self.paths:
             try:
@@ -490,8 +506,8 @@ class Engine:
         wait = (hop + getattr(self, "fade", 0) + getattr(self, "right", SR)) / SR
         return wait + PREFILL + max(self.load, 0.3) * hop / SR + 0.3
 
-    def start_recording(self, folder, mix=True, parts=(), fmt="WAV"):
-        self.recorder = Recorder(folder, mix, parts, fmt)
+    def start_recording(self, folder, mix=True, parts=(), fmt="WAV", ableton=False):
+        self.recorder = Recorder(folder, mix, parts, fmt, ableton)
         return self.recorder
 
     def stop_recording(self):

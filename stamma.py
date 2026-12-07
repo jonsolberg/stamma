@@ -862,11 +862,20 @@ class MainWindow(QWidget):
         self.rec_fmt.setObjectName("small")
         self.rec_fmt.addItems(list(E.Recorder.FORMATS))
         self.rec_fmt.setToolTip("WAV and FLAC are lossless, MP3 is smaller (320 kbit/s)")
+        self.rec_als = QPushButton("Ableton set")
+        self.rec_als.setObjectName("toggle")
+        self.rec_als.setCheckable(True)
+        self.rec_als.setCursor(Qt.PointingHandCursor)
+        self.rec_als.setToolTip("When parts are recorded, also save an Ableton Live set (Live 11 or later)\n"
+                                "with one audio track per part, all starting at bar 1")
+        self.rec_als.setChecked(bool(self.settings.get("rec_ableton", False)))
+        self.rec_what.currentTextChanged.connect(lambda t: self.rec_als.setEnabled(t != "Mix"))
         if self.settings.get("rec_what") in ("Mix", "Each part", "Mix + parts"):
             self.rec_what.setCurrentText(self.settings["rec_what"])
         if self.settings.get("rec_format") in E.Recorder.FORMATS:
             self.rec_fmt.setCurrentText(self.settings["rec_format"])
-        for w in (self.rec_btn, self.rec_what, self.rec_fmt):
+        self.rec_als.setEnabled(self.rec_what.currentText() != "Mix")
+        for w in (self.rec_btn, self.rec_what, self.rec_fmt, self.rec_als):
             quick.addWidget(w)
             quick.addSpacing(6)
         quick.addSpacing(10)
@@ -1061,6 +1070,7 @@ class MainWindow(QWidget):
             "split_vocals": self.vsplit_btn.isChecked(),
             "rec_what": self.rec_what.currentText(),
             "rec_format": self.rec_fmt.currentText(),
+            "rec_ableton": self.rec_als.isChecked(),
             "quality": self.quality_box.currentText(),
         }
         try:
@@ -1343,10 +1353,11 @@ class MainWindow(QWidget):
             what = self.rec_what.currentText()
             parts = []
             if what != "Mix":
-                parts = [(TRACKS.index(n), self.cards[n].label) for n in self.visible()]
+                parts = [(TRACKS.index(n), self.cards[n].label, n) for n in self.visible()]
             try:
                 e.start_recording(self.rec_folder(), mix=what != "Each part", parts=parts,
-                                  fmt=self.rec_fmt.currentText())
+                                  fmt=self.rec_fmt.currentText(),
+                                  ableton=self.rec_als.isChecked() and what != "Mix")
             except Exception as ex:
                 E.log(traceback.format_exc())
                 self.rec_btn.blockSignals(True)
@@ -1354,13 +1365,14 @@ class MainWindow(QWidget):
                 self.rec_btn.blockSignals(False)
                 QMessageBox.warning(self, APP_NAME, f"Could not start recording:\n\n{ex}")
                 return
-            self.rec_what.setEnabled(False)
-            self.rec_fmt.setEnabled(False)
+            for w in (self.rec_what, self.rec_fmt, self.rec_als):
+                w.setEnabled(False)
             self._set_pill("Recording 0:00", RED)
         else:
             rec, e.recorder = e.recorder, None
             self.rec_what.setEnabled(True)
             self.rec_fmt.setEnabled(True)
+            self.rec_als.setEnabled(self.rec_what.currentText() != "Mix")
             self._set_pill("Listening", GREEN) if e.running else None
             if rec is None:
                 return
