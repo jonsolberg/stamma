@@ -234,8 +234,7 @@ class BeatGrid:
                 else:
                     self._other = []
                 self._follow_phase()
-        if self.anchor is not None:
-            self._learn_bar(mono, start, bass, harmony)
+        # (finding the bar and accenting beat 1 was tried, but was not reliable enough)
 
     def _set_anchor(self, pos, exact=False):
         if self.anchor is None:
@@ -346,7 +345,7 @@ class BeatGrid:
             b = self.beat_pos(k)
             if b >= start + length:
                 break
-            t = accent if (k - self.downbeat_k) % self.meter == 0 else tick
+            t = tick
             i = int(round(b - start))
             a0, a1 = max(i, 0), min(i + len(t), length)
             if a1 > a0:
