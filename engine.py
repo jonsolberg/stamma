@@ -32,7 +32,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -49,6 +49,43 @@ STEMS = [
     ("drums", "Drums", "5"),
     ("other", "Other", "6"),
 ]
+
+# The guitar can also be split by where it sits in the stereo mix. Bands with two
+# guitarists often have the rhythm guitar double-tracked and panned hard left/right
+# and the lead in the centre.
+GUITAR_SPLIT = [("guitar_l", "Guitar L"), ("guitar_c", "Guitar C"), ("guitar_r", "Guitar R")]
+# Track order in the engine: the stems, the guitar split, then the original mix
+TRACKS = [name for name, _, _ in STEMS] + [name for name, _ in GUITAR_SPLIT] + ["original"]
+SPLIT_N_FFT, SPLIT_HOP, SPLIT_SHARPNESS = 4096, 1024, 3.0
+
+
+def split_guitar(g):
+    """Split a stereo guitar stem (n, 2) into left, centre and right parts (n, 3, 2).
+
+    Centre = what is equal and in phase in both channels (a guitar panned to the middle).
+    Left/right = the rest, kept in its own channel (hard-panned or double-tracked guitars).
+    The three parts add up exactly to the input."""
+    import torch
+    n = len(g)
+    x = torch.from_numpy(np.ascontiguousarray(g.T, dtype=np.float32))
+    win = torch.hann_window(SPLIT_N_FFT)
+    X = torch.stft(x, SPLIT_N_FFT, SPLIT_HOP, window=win, return_complex=True)
+    Lc, Rc = X[0], X[1]
+    aL, aR = Lc.abs(), Rc.abs()
+    similar = 2 * aL * aR / (aL * aL + aR * aR + 1e-12)               # 1 = same level
+    in_phase = torch.clamp((Lc * Rc.conj()).real / (aL * aR + 1e-12), min=0)  # 1 = same phase
+    centre = (similar * in_phase) ** SPLIT_SHARPNESS
+    side = 1 - centre
+
+    def back(Y):
+        return torch.istft(Y, SPLIT_N_FFT, SPLIT_HOP, window=win, length=n).numpy()
+
+    out = np.zeros((n, 3, 2), np.float32)
+    out[:, 0, 0] = back(Lc * side)
+    out[:, 1] = back(X * centre).T
+    out[:, 2, 1] = back(Rc * side)
+    return out
+
 
 # label -> seconds of new audio processed per model run (the hop)
 LATENCY_PRESETS = {
@@ -191,7 +228,7 @@ class Engine:
         self.device = "cpu"
         self.segment = 7.8
         self.order = None            # model source index for each entry in STEMS
-        self.ntracks = len(STEMS) + 1  # stems + original
+        self.ntracks = len(TRACKS)  # stems + guitar split + original
         self.gvec = np.ones(self.ntracks, np.float32)
         self.gvec[-1] = 0.0
         self.prev_gvec = self.gvec.copy()
@@ -363,7 +400,10 @@ class Engine:
                 stems = self.separate(win)
                 self.load = (time.perf_counter() - t0) / (H / SR)
                 seg = np.empty((H + F, self.ntracks, 2), np.float32)
-                seg[:, :-1] = stems[L:L + H + F]
+                ns = len(STEMS)
+                seg[:, :ns] = stems[L:L + H + F]
+                gi = [n for n, _, _ in STEMS].index("guitar")
+                seg[:, ns:ns + 3] = split_guitar(stems[:, gi])[L:L + H + F]
                 seg[:, -1] = win[L:L + H + F]
                 if tail is not None:
                     seg[:F] = tail * (1 - fade_in) + seg[:F] * fade_in

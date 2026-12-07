@@ -19,6 +19,7 @@ Use it to learn a bass line, hear what the keyboard player is doing under the gu
 - **Turn any part on or off** with one click, or with keys 1–6
 - **Solo** a single part. Press Solo again to bring all parts back.
 - **Volume fader for each part** (0–150 %), so you can bring the bass forward without losing the rest. Double-click a fader to reset it.
+- **Split guitar L / C / R** for bands with two guitarists: splits the guitar into left, centre and right by where it sits in the mix. The rhythm guitar is often double-tracked on the sides and the lead in the centre.
 - **Original** button to compare with the unprocessed music
 - **Works with any app** that plays sound: Spotify, YouTube in the browser, VLC, games
 - **Smooth changes.** Parts fade in and out when you toggle them, with no clicks, and changes are heard at once.
@@ -113,11 +114,27 @@ Use *Settings → Apps → Installed apps → Stämma*. VB-CABLE is uninstalled 
 | Faders | Volume of each part (100 % = as in the original). Double-click to reset. |
 | **Solo** | Hear only that part. Press again to hear everything. |
 | **All / None** | Turn every part on or off |
+| **Split guitar L / C / R** | Replaces the Guitar channel with three: **Guitar L**, **Guitar C** (centre) and **Guitar R**. See [Lead and rhythm guitar](#lead-and-rhythm-guitar). |
 | **Original** | Play the unprocessed music, for comparison |
 
-**Keyboard:** `1`–`6` toggle the parts in the order shown · `A` all parts · `O` original · `Space` start/stop
+**Keyboard:** `1`–`6` toggle the parts in the order shown (`4` toggles all three guitar channels when split) · `A` all parts · `G` split guitar · `O` original · `Space` start/stop
 
 The status line shows whether the graphics card or the processor is used and how hard it's working. If the load goes above about 90 %, choose a longer delay and press Start again.
+
+## Lead and rhythm guitar
+
+No freely available AI model can tell a lead guitar from a rhythm guitar, so Stämma uses how the guitars are placed in the mix instead. After the AI has separated the guitar, **Split guitar L / C / R** divides it into:
+
+- **Guitar C** – what is identical in both speakers, i.e. a guitar panned to the middle. Often the lead or a solo.
+- **Guitar L** and **Guitar R** – everything else, on its own side. Hard-panned guitars, and rhythm guitars recorded twice (double-tracked) and panned left and right.
+
+Try:
+
+- **Solo Guitar C** to hear the lead.
+- **Turn Guitar C off** to keep only the rhythm guitars and play the lead yourself.
+- **Solo Guitar L or R** to hear what each guitarist plays when they are panned to opposite sides.
+
+It works best on rock and metal mixes with two guitarists on opposite sides, or a rhythm guitar doubled left and right under a centred solo. It can't help when both guitars are in the middle, or on mono recordings. Anything the AI wrongly put in the guitar part (often keys) is split along with it.
 
 ## Tips
 

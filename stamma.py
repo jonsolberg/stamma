@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QSlid
                                QMessageBox, QSizePolicy)
 
 import engine as E
-from engine import Engine, STEMS, LATENCY_PRESETS, APP_NAME, APP_VERSION
+from engine import Engine, STEMS, GUITAR_SPLIT, TRACKS, LATENCY_PRESETS, APP_NAME, APP_VERSION
 
 STEM_COLORS = {
     "vocals": "#F2A93B",
@@ -41,6 +41,9 @@ STEM_COLORS = {
     "guitar": "#F06A5D",
     "drums": "#4FC98A",
     "other": "#9AA3AF",
+    "guitar_l": "#F5915F",
+    "guitar_c": "#F06A5D",
+    "guitar_r": "#E6577F",
 }
 BG = "#14161A"
 CARD = "#1D2026"
@@ -365,7 +368,12 @@ class MainWindow(QWidget):
         self.cards = {}
         saved_on = self.settings.get("on", {})
         saved_vol = self.settings.get("volume", {})
+        channels = []
         for name, label, key in STEMS:
+            channels.append((name, label, key))
+            if name == "guitar":  # the split guitar sits where the guitar is
+                channels += [(n, l, "") for n, l in GUITAR_SPLIT]
+        for name, label, key in channels:
             c = StemCard(name, label, key, self.update_gains, self.solo)
             c.set_on(bool(saved_on.get(name, True)))
             c.slider.blockSignals(True)
@@ -374,7 +382,12 @@ class MainWindow(QWidget):
             c.slider.blockSignals(False)
             self.cards[name] = c
             grid.addWidget(c)
-            QShortcut(QKeySequence(key), self, activated=lambda n=name: self._key_toggle(n))
+            if key:
+                QShortcut(QKeySequence(key), self, activated=lambda n=name: self._key_toggle(n))
+        for n, _ in GUITAR_SPLIT:
+            self.cards[n].setToolTip({"guitar_l": "Guitar on the left of the mix",
+                                      "guitar_c": "Guitar in the centre of the mix – often the lead",
+                                      "guitar_r": "Guitar on the right of the mix"}[n])
         root.addLayout(grid, 1)
 
         # -- quick buttons -----------------------------------------------------------
@@ -387,6 +400,17 @@ class MainWindow(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(cmd)
             quick.addWidget(b)
+        self.split_btn = QPushButton("Split guitar L / C / R")
+        self.split_btn.setObjectName("original")
+        self.split_btn.setCheckable(True)
+        self.split_btn.setCursor(Qt.PointingHandCursor)
+        self.split_btn.setToolTip("Split the guitar by where it sits in the mix: left, centre and right.\n"
+                                  "With two guitarists the rhythm guitar is often on the sides and the "
+                                  "lead in the centre. (G)")
+        self.split_btn.setChecked(bool(self.settings.get("split_guitar", False)))
+        self.split_btn.toggled.connect(self._split_changed)
+        quick.addSpacing(8)
+        quick.addWidget(self.split_btn)
         quick.addStretch()
         self.orig_btn = QPushButton("Original")
         self.orig_btn.setObjectName("original")
@@ -398,6 +422,7 @@ class MainWindow(QWidget):
         root.addLayout(quick)
         QShortcut(QKeySequence("A"), self, activated=self.all_on)
         QShortcut(QKeySequence("O"), self, activated=self.orig_btn.toggle)
+        QShortcut(QKeySequence("G"), self, activated=self.split_btn.toggle)
         QShortcut(QKeySequence("Space"), self, activated=self.toggle)
 
         # -- settings panel ----------------------------------------------------------
@@ -460,6 +485,7 @@ class MainWindow(QWidget):
         self.status_timer.start()
         self.resize(920, 700)
         self.setMinimumSize(800, 640)
+        self._show_split()
 
     # -- devices --------------------------------------------------------------------
     def _refresh_devices(self):
@@ -526,6 +552,7 @@ class MainWindow(QWidget):
             "latency": DELAY_LABELS.get(self.delay_box.currentText()),
             "on": {n: c.is_on() for n, c in self.cards.items()},
             "volume": {n: c.slider.value() for n, c in self.cards.items()},
+            "split_guitar": self.split_btn.isChecked(),
         }
         try:
             os.makedirs(E.SETTINGS_DIR, exist_ok=True)
@@ -535,24 +562,57 @@ class MainWindow(QWidget):
             pass
 
     # -- mixing ---------------------------------------------------------------------------
+    def _split_names(self):
+        return [n for n, _ in GUITAR_SPLIT]
+
+    def visible(self):
+        """The channels shown in the mixer right now."""
+        split = self.split_btn.isChecked()
+        hidden = ["guitar"] if split else self._split_names()
+        return [n for n in self.cards if n not in hidden]
+
+    def _show_split(self):
+        split = self.split_btn.isChecked()
+        self.cards["guitar"].setVisible(not split)
+        for n in self._split_names():
+            self.cards[n].setVisible(split)
+        # eight channels need a wider window than six
+        self.setMinimumWidth(1080 if split else 800)
+        if split and self.width() < 1140:
+            self.resize(1140, self.height())
+
+    def _split_changed(self, split):
+        # carry the guitar's on/off over to the channels that take its place
+        if split:
+            on = self.cards["guitar"].is_on()
+            for n in self._split_names():
+                self.cards[n].set_on(on)
+        else:
+            self.cards["guitar"].set_on(any(self.cards[n].is_on() for n in self._split_names()))
+        self._show_split()
+        self.update_gains()
+
     def update_gains(self):
-        g = np.zeros(len(STEMS) + 1, np.float32)
+        g = np.zeros(len(TRACKS), np.float32)
         if self.orig_btn.isChecked():
             g[-1] = 1.0
         else:
-            for i, (name, _, _) in enumerate(STEMS):
-                g[i] = self.cards[name].gain()
+            for name in self.visible():
+                g[TRACKS.index(name)] = self.cards[name].gain()
         self.engine.set_gains(g)
 
     def _key_toggle(self, name):
-        c = self.cards[name]
-        c.set_on(not c.is_on())
+        names = self._split_names() if name == "guitar" and self.split_btn.isChecked() else [name]
+        on = not any(self.cards[n].is_on() for n in names)
+        for n in names:
+            self.cards[n].set_on(on)
         self.update_gains()
 
     def solo(self, name):
-        only_this = all(c.is_on() == (n == name) for n, c in self.cards.items())
-        for n, c in self.cards.items():
-            c.set_on(True if only_this else n == name)
+        vis = self.visible()
+        only_this = all(self.cards[n].is_on() == (n == name) for n in vis)
+        for n in vis:
+            self.cards[n].set_on(True if only_this else n == name)
         self.orig_btn.setChecked(False)
         self.update_gains()
 
@@ -570,8 +630,9 @@ class MainWindow(QWidget):
 
     def _update_meters(self):
         lv = self.engine.levels
-        for i, (name, _, _) in enumerate(STEMS):
-            self.cards[name].meter.set_level(lv[i] if i < len(lv) else 0.0)
+        for name, c in self.cards.items():
+            i = TRACKS.index(name)
+            c.meter.set_level(lv[i] if i < len(lv) else 0.0)
 
     # -- start / stop ------------------------------------------------------------------------
     def _set_running(self, running):
@@ -659,7 +720,7 @@ class MainWindow(QWidget):
                 self._set_status(msg)
                 QMessageBox.warning(self, APP_NAME, msg)
                 return
-            if not self.orig_btn.isChecked() and not any(c.is_on() for c in self.cards.values()):
+            if not self.orig_btn.isChecked() and not any(self.cards[n].is_on() for n in self.visible()):
                 self._set_status("All parts are off. Press All, or turn on the parts you want to hear.")
                 return
             silent = now - max(e.last_input_sound, e.started_at)
@@ -690,6 +751,8 @@ def selftest(out_file):
         eng.load_model()
         x = (np.random.default_rng(1).standard_normal((E.SR * 7, 2)) * 0.1).astype(np.float32)
         y = eng.separate(x)
+        parts = E.split_guitar(y[:, 3])
+        assert parts.shape == (E.SR * 7, 3, 2) and np.allclose(parts.sum(axis=1), y[:, 3], atol=1e-4)
         msg = (f"ok device={eng.device} shape={y.shape} finite={bool(np.isfinite(y).all())} "
                f"seconds={time.time() - t0:.1f}")
         code = 0 if y.shape == (E.SR * 7, len(STEMS), 2) and np.isfinite(y).all() else 1
