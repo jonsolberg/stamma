@@ -16,7 +16,7 @@
 - **Split vocals** into lead (centre) and backing vocals (sides)
 - **Split guitar** into left, centre and right – often rhythm guitars on the sides, the lead in the centre
 - **Original** button to compare with the unprocessed music
-- **Record** the mix you hear, each part as its own file, or both – as WAV, FLAC or MP3, optionally with an **Ableton Live set** (one track per part)
+- **Record** the mix you hear, each part as its own file, or both – as WAV, FLAC or MP3, optionally with an **Ableton Live set**
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
 
 The AI ([Demucs](https://github.com/adefossez/demucs), model `htdemucs_6s`) needs to hear a little ahead, so **the sound is 3–8 seconds behind the music**. A message over the mixer shows when music is about to start or stop.

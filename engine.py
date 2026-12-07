@@ -34,7 +34,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -324,14 +324,16 @@ class Recorder:
             except Exception:
                 pass
         out = self.paths if self.fmt == "WAV" else self._convert()
-        if self.ableton and self.parts:
+        if self.ableton and out:
             try:
                 import ableton
-                part_paths = out[-len(self.parts):]
-                als = os.path.join(self.parts_folder, "Stämma.als")
-                ableton.write_set(resource_path("assets", ableton.TEMPLATE), als,
-                                  [(n, label, p) for (_, label, n), p in zip(self.parts, part_paths)],
-                                  SR, self.frames)
+                if self.parts:  # one track per part, the set in the parts folder
+                    tracks = [(n, label, p) for (_, label, n), p in zip(self.parts, out[-len(self.parts):])]
+                    als = os.path.join(self.parts_folder, "Stämma.als")
+                else:  # just the mix, the set next to it
+                    tracks = [("original", "Mix", out[0])]
+                    als = os.path.splitext(out[0])[0] + ".als"
+                ableton.write_set(resource_path("assets", ableton.TEMPLATE), als, tracks, SR, self.frames)
                 out = out + [als]
             except Exception as e:
                 log(traceback.format_exc())

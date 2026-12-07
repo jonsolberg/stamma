@@ -819,7 +819,7 @@ class MainWindow(QWidget):
             b.clicked.connect(cmd)
             quick.addWidget(b)
         quick.addSpacing(10)
-        self.split_btn = QPushButton("Split guitar  L · C · R")
+        self.split_btn = QPushButton("Split guitar")
         self.split_btn.setObjectName("toggle")
         self.split_btn.setIcon(make_icon("split", MUTED, 15))
         self.split_btn.setIconSize(QSize(15, 15))
@@ -832,7 +832,7 @@ class MainWindow(QWidget):
         self.split_btn.toggled.connect(lambda on: self._split_changed("guitar", on))
         quick.addWidget(self.split_btn)
         quick.addSpacing(8)
-        self.vsplit_btn = QPushButton("Split vocals  Lead · Backing")
+        self.vsplit_btn = QPushButton("Split vocals")
         self.vsplit_btn.setObjectName("toggle")
         self.vsplit_btn.setIcon(make_icon("split", MUTED, 15))
         self.vsplit_btn.setIconSize(QSize(15, 15))
@@ -866,15 +866,17 @@ class MainWindow(QWidget):
         self.rec_als.setObjectName("toggle")
         self.rec_als.setCheckable(True)
         self.rec_als.setCursor(Qt.PointingHandCursor)
-        self.rec_als.setToolTip("When parts are recorded, also save an Ableton Live set (Live 11 or later)\n"
-                                "with one audio track per part, all starting at bar 1")
+        self.rec_als.setToolTip("Also save an Ableton Live set (Live 11 or later): one audio track per\n"
+                                "recorded part, or one track with the mix, all starting at bar 1")
         self.rec_als.setChecked(bool(self.settings.get("rec_ableton", False)))
-        self.rec_what.currentTextChanged.connect(lambda t: self.rec_als.setEnabled(t != "Mix"))
+        self.rec_als.toggled.connect(self._als_changed)
         if self.settings.get("rec_what") in ("Mix", "Each part", "Mix + parts"):
             self.rec_what.setCurrentText(self.settings["rec_what"])
         if self.settings.get("rec_format") in E.Recorder.FORMATS:
             self.rec_fmt.setCurrentText(self.settings["rec_format"])
-        self.rec_als.setEnabled(self.rec_what.currentText() != "Mix")
+        self.rec_what.setMinimumWidth(112)
+        self.rec_fmt.setMinimumWidth(74)
+        self.rec_btn.setMinimumWidth(138)  # room for "Stop recording" without the row jumping
         for w in (self.rec_btn, self.rec_what, self.rec_fmt, self.rec_als):
             quick.addWidget(w)
             quick.addSpacing(6)
@@ -1357,7 +1359,7 @@ class MainWindow(QWidget):
             try:
                 e.start_recording(self.rec_folder(), mix=what != "Each part", parts=parts,
                                   fmt=self.rec_fmt.currentText(),
-                                  ableton=self.rec_als.isChecked() and what != "Mix")
+                                  ableton=self.rec_als.isChecked())
             except Exception as ex:
                 E.log(traceback.format_exc())
                 self.rec_btn.blockSignals(True)
@@ -1365,14 +1367,17 @@ class MainWindow(QWidget):
                 self.rec_btn.blockSignals(False)
                 QMessageBox.warning(self, APP_NAME, f"Could not start recording:\n\n{ex}")
                 return
-            for w in (self.rec_what, self.rec_fmt, self.rec_als):
+            for w in (self.rec_what, self.rec_fmt):
                 w.setEnabled(False)
+            self.rec_btn.setText("Stop recording")
+            self.rec_btn.setIcon(make_icon("stop", RED, 13))
             self._set_pill("Recording 0:00", RED)
         else:
             rec, e.recorder = e.recorder, None
             self.rec_what.setEnabled(True)
             self.rec_fmt.setEnabled(True)
-            self.rec_als.setEnabled(self.rec_what.currentText() != "Mix")
+            self.rec_btn.setText("Record")
+            self.rec_btn.setIcon(make_icon("rec", RED, 13))
             self._set_pill("Listening", GREEN) if e.running else None
             if rec is None:
                 return
@@ -1390,6 +1395,11 @@ class MainWindow(QWidget):
                 self.bridge.saved.emit(msg)
 
             threading.Thread(target=finish, daemon=True).start()
+
+    def _als_changed(self, on):
+        rec = self.engine.recorder
+        if rec is not None:  # can be changed while recording; used when the recording stops
+            rec.ableton = on
 
     def _saved(self, msg):
         import time
