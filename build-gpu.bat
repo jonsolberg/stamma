@@ -56,7 +56,11 @@ findstr "device=cuda" selftest-gpu.txt >nul || echo WARNING: the app did not use
 echo.
 echo Installing ...
 set "DEST=%LOCALAPPDATA%\Programs\Stamma GPU"
-robocopy "dist-gpu\Stamma" "%DEST%" /MIR /NFL /NDL /NJH /NJS /NP >nul
+tasklist /fi "imagename eq Stamma.exe" | find /i "Stamma.exe" >nul && (
+  echo Stamma is open. Close it, then press a key to continue.
+  pause >nul
+)
+robocopy "dist-gpu\Stamma" "%DEST%" /MIR /R:5 /W:3 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto :fail
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs')+'\Stamma GPU.lnk'); $s.TargetPath='%DEST%\Stamma.exe'; $s.WorkingDirectory='%DEST%'; $s.Description='Stamma for NVIDIA graphics cards'; $s.Save()" || goto :fail
 
