@@ -1,0 +1,69 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt pyinstaller
+
+      - name: Download the AI model
+        run: python tools/fetch_model.py model
+
+      - name: Build app
+        run: pyinstaller --noconfirm stamma.spec
+
+      - name: Self-test the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Stamma\Stamma.exe -ArgumentList "--selftest", "$pwd\selftest.txt" -Wait -PassThru
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "0.0.0-dev" }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$version" installer\stamma.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stamma-Setup
+          path: dist/Stamma-Setup-*.exe
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $notes = @"
+          Stämma $env:VERSION for Windows 10 and 11 (64-bit).
+
+          **Download Stamma-Setup-$env:VERSION.exe below** and run it. Python and the AI model are included, so there is nothing else to install except the free [VB-CABLE](https://vb-audio.com/Cable/) virtual audio cable.
+
+          Windows may warn that the app is from an unknown publisher. Click *More info* and then *Run anyway*.
+          "@
+          gh release create $env:GITHUB_REF_NAME (Get-Item dist\Stamma-Setup-*.exe).FullName --title "Stämma $env:VERSION" --notes $notes

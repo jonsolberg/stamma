@@ -1,3 +1,4 @@
 demucs>=4.1.0
 sounddevice>=0.4.6
 numpy
+PySide6-Essentials>=6.6

@@ -1,10 +1,5 @@
 """
-Stämma – hear the individual instruments in any music played on your PC.
-
-Audio played to a virtual audio cable (e.g. Spotify or YouTube routed to
-"CABLE Input") is captured, split in near real time into vocals, bass,
-keys, guitar, drums and other with the Demucs htdemucs_6s model, and the
-parts you choose are played on your speakers or headphones.
+Stämma – hear each instrument in any song on your PC.
 
 Copyright (C) 2026 Jon Solberg
 
@@ -26,603 +21,650 @@ import json
 import os
 import sys
 import threading
-import time
 import traceback
-import tkinter as tk
-from tkinter import ttk, messagebox
 
 import numpy as np
+from PySide6.QtCore import Qt, QTimer, QObject, Signal, QUrl, QRectF
+from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont,
+                           QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath)
+from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QSlider,
+                               QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
+                               QMessageBox, QSizePolicy)
 
-APP_NAME = "Stämma"
-APP_VERSION = "1.0.0"
-SR = 44100                 # Demucs sample rate
-MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
-RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
-FADE = 0.05                # seconds of crossfade between blocks
-PREFILL = 0.25             # seconds buffered before playback starts
-BLOCK = 1024               # audio callback block size
+import engine as E
+from engine import Engine, STEMS, LATENCY_PRESETS, APP_NAME, APP_VERSION
 
-# (model source name, label shown in the app, keyboard key)
-STEMS = [
-    ("vocals", "Vocals", "1"),
-    ("bass", "Bass", "2"),
-    ("piano", "Keys", "3"),
-    ("guitar", "Guitar", "4"),
-    ("drums", "Drums", "5"),
-    ("other", "Other", "6"),
-]
+STEM_COLORS = {
+    "vocals": "#F2A93B",
+    "bass": "#4DA3F0",
+    "piano": "#A47CF2",
+    "guitar": "#F06A5D",
+    "drums": "#4FC98A",
+    "other": "#9AA3AF",
+}
+BG = "#14161A"
+CARD = "#1D2026"
+CARD_HI = "#252932"
+LINE = "#2E333C"
+TEXT = "#ECEEF2"
+MUTED = "#8B93A1"
+ACCENT = "#F2A93B"
 
-# label -> seconds of new audio processed per model run (the hop)
-LATENCY_PRESETS = {
-    "Low (about 3 s)": 1.5,
-    "Normal (about 5 s)": 3.0,
-    "Safe (about 8 s)": 6.0,
+DELAY_LABELS = {  # short label -> preset key in engine
+    "Low · about 3 s": "Low (about 3 s)",
+    "Normal · about 5 s": "Normal (about 5 s)",
+    "Safe · about 8 s": "Safe (about 8 s)",
 }
 
-SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "Stamma")
-SETTINGS_FILE = os.path.join(SETTINGS_DIR, "settings.json")
-LOG_FILE = os.path.join(SETTINGS_DIR, "stamma.log")
+VBCABLE_URL = "https://vb-audio.com/Cable/"
+MIXER_URI = "ms-settings:apps-volume"
 
-
-def log(msg):
-    try:
-        os.makedirs(SETTINGS_DIR, exist_ok=True)
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
-    except OSError:
-        pass
-
-
-# ---------------------------------------------------------------------------
-# Buffers
-# ---------------------------------------------------------------------------
-
-class InputRing:
-    """Ring buffer of stereo input addressed by absolute sample position."""
-
-    def __init__(self, capacity):
-        self.cap = capacity
-        self.buf = np.zeros((capacity, 2), np.float32)
-        self.written = 0
-        self.lock = threading.Lock()
-
-    def write(self, data):
-        n = len(data)
-        if n > self.cap:
-            data = data[-self.cap:]
-            self.written += n - self.cap
-            n = self.cap
-        with self.lock:
-            start = self.written % self.cap
-            k = min(n, self.cap - start)
-            self.buf[start:start + k] = data[:k]
-            if k < n:
-                self.buf[:n - k] = data[k:]
-            self.written += n
-
-    def read(self, pos, n):
-        """Read n frames starting at absolute position pos (zeros before 0)."""
-        out = np.zeros((n, 2), np.float32)
-        with self.lock:
-            lo = max(pos, 0, self.written - self.cap)
-            hi = min(pos + n, self.written)
-            if hi > lo:
-                m = hi - lo
-                start = lo % self.cap
-                k = min(m, self.cap - start)
-                o = lo - pos
-                out[o:o + k] = self.buf[start:start + k]
-                if k < m:
-                    out[o + k:o + m] = self.buf[:m - k]
-        return out
-
-
-class StemFifo:
-    """FIFO of separated audio, shape (frames, tracks, 2)."""
-
-    def __init__(self, capacity, tracks):
-        self.cap = capacity
-        self.buf = np.zeros((capacity, tracks, 2), np.float32)
-        self.w = 0
-        self.r = 0
-        self.lock = threading.Lock()
-
-    def available(self):
-        with self.lock:
-            return self.w - self.r
-
-    def clear(self):
-        with self.lock:
-            self.r = self.w
-
-    def push(self, block):
-        n = len(block)
-        with self.lock:
-            if self.w + n - self.r > self.cap:  # drop oldest if overfull
-                self.r = self.w + n - self.cap
-            start = self.w % self.cap
-            k = min(n, self.cap - start)
-            self.buf[start:start + k] = block[:k]
-            if k < n:
-                self.buf[:n - k] = block[k:]
-            self.w += n
-
-    def pop(self, n):
-        with self.lock:
-            if self.w - self.r < n:
-                return None
-            start = self.r % self.cap
-            k = min(n, self.cap - start)
-            if k == n:
-                out = self.buf[start:start + n].copy()
-            else:
-                out = np.concatenate([self.buf[start:], self.buf[:n - k]])
-            self.r += n
-            return out
+QSS = f"""
+* {{ font-family: "Segoe UI", "Inter", sans-serif; color: {TEXT}; }}
+QWidget#root {{ background: {BG}; }}
+QLabel#title {{ font-size: 22px; font-weight: 600; }}
+QLabel#subtitle, QLabel#hint, QLabel#field {{ color: {MUTED}; font-size: 12px; }}
+QLabel#status {{ color: {MUTED}; font-size: 12px; }}
+QFrame#card {{ background: {CARD}; border-radius: 14px; }}
+QFrame#panel {{ background: {CARD}; border-radius: 14px; }}
+QFrame#banner {{ background: #2B2418; border: 1px solid #5A4520; border-radius: 12px; }}
+QLabel#bannerText {{ color: #F5D9A8; font-size: 12px; }}
+QPushButton {{
+    background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px;
+    padding: 7px 14px; font-size: 12px; font-weight: 600;
+}}
+QPushButton:hover {{ background: #2E333D; }}
+QPushButton:pressed {{ background: #353B47; }}
+QPushButton:disabled {{ color: #5d6470; }}
+QPushButton#start {{
+    background: {ACCENT}; color: #1A1306; border: none; border-radius: 22px;
+    font-size: 15px; font-weight: 700; padding: 0 28px; min-height: 44px;
+}}
+QPushButton#start:hover {{ background: #F7B957; }}
+QPushButton#start[running="true"] {{ background: #3A3F4A; color: {TEXT}; }}
+QPushButton#start[running="true"]:hover {{ background: #454B57; }}
+QPushButton#link {{ background: transparent; border: none; color: {ACCENT}; padding: 2px 4px; }}
+QPushButton#link:hover {{ text-decoration: underline; }}
+QPushButton#original:checked {{ background: {TEXT}; color: {BG}; border-color: {TEXT}; }}
+QComboBox {{
+    background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px;
+    padding: 6px 10px; font-size: 12px; min-width: 150px;
+}}
+QComboBox:hover {{ border-color: #474E5B; }}
+QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox QAbstractItemView {{
+    background: {CARD_HI}; border: 1px solid {LINE}; selection-background-color: #3A404C;
+    outline: none; padding: 4px;
+}}
+QSlider::groove:vertical {{ background: #2A2E36; width: 6px; border-radius: 3px; }}
+QSlider::handle:vertical {{
+    background: {TEXT}; height: 18px; width: 18px; margin: 0 -6px; border-radius: 9px;
+}}
+QSlider::handle:vertical:hover {{ background: #ffffff; }}
+QMessageBox {{ background: {CARD}; }}
+"""
 
 
 # ---------------------------------------------------------------------------
-# Separation engine
+# Widgets
 # ---------------------------------------------------------------------------
 
-class Engine:
-    def __init__(self):
-        self.model = None
-        self.torch = None
-        self.device = "cpu"
-        self.segment = 7.8
-        self.order = None            # model source index for each entry in STEMS
-        self.ntracks = len(STEMS) + 1  # stems + original
-        self.gvec = np.ones(self.ntracks, np.float32)
-        self.gvec[-1] = 0.0
-        self.prev_gvec = self.gvec.copy()
-        self.running = False
-        self.in_stream = None
-        self.out_stream = None
-        self.worker = None
-        self.error = None
-        # stats
-        self.load = 0.0
-        self.underruns = 0
-        self.skips = 0
-        self.primed = False
+class Meter(QWidget):
+    """Vertical level meter in the stem's colour."""
 
-    # -- model --------------------------------------------------------------
-    def load_model(self, progress=lambda s: None):
-        if self.model is not None:
-            return
-        progress("Loading AI model (the first time downloads it, under 100 MB)…")
-        import torch
-        from demucs.pretrained import get_model
-        self.torch = torch
-        self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        model = get_model(MODEL_NAME)
-        model.eval()
-        sub = model.models[0] if hasattr(model, "models") else model
-        self.segment = float(getattr(sub, "segment", 7.8))
-        sources = list(model.sources)
-        self.order = [sources.index(name) for name, _, _ in STEMS]
-        self.model = model
-        progress("Warming up…")
-        noise = np.random.default_rng(0).standard_normal((int(SR * 2), 2)).astype(np.float32) * 0.1
-        self.separate(noise)
+    def __init__(self, color):
+        super().__init__()
+        self.color = QColor(color)
+        self.level = 0.0
+        self.peak = 0.0
+        self.active = True
+        self.setFixedWidth(10)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
 
-    def separate(self, win):
-        """win: (n, 2) float32 -> (n, len(STEMS), 2) in STEMS order."""
-        from demucs.apply import apply_model
-        torch = self.torch
-        n = len(win)
-        mono = win.mean(axis=1)
-        mean, std = float(mono.mean()), float(mono.std())
-        if std < 1e-5:  # silence
-            return np.zeros((n, len(STEMS), 2), np.float32)
-        x = torch.from_numpy(((win - mean) / std).T.copy())[None]  # (1, 2, n)
-        with torch.no_grad():
-            out = apply_model(self.model, x, shifts=0, split=False,
-                              segment=self.segment, device=self.device,
-                              progress=False)
-        out = out[0].float().cpu().numpy() * std + mean  # (sources, 2, n)
-        out = out[self.order]                             # (stems, 2, n)
-        return np.ascontiguousarray(out.transpose(2, 0, 1), dtype=np.float32)
+    def set_level(self, rms):
+        # map RMS to a 0..1 scale over roughly -54..0 dBFS
+        db = 20 * np.log10(max(float(rms), 1e-6))
+        v = min(max((db + 54) / 54, 0.0), 1.0)
+        self.level = max(v, self.level * 0.82)
+        self.peak = max(v, self.peak - 0.012)
+        self.update()
 
-    # -- gains ----------------------------------------------------------------
-    def set_gains(self, gvec):
-        self.gvec = np.asarray(gvec, np.float32)
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        path = QPainterPath()
+        path.addRoundedRect(r, 5, 5)
+        p.fillPath(path, QColor("#2A2E36"))
+        h = r.height() * self.level
+        if h > 1:
+            c = QColor(self.color)
+            if not self.active:
+                c.setAlpha(70)
+            g = QLinearGradient(0, r.bottom(), 0, r.top())
+            c2 = QColor(c)
+            c2.setAlpha(int(c.alpha() * 0.55))
+            g.setColorAt(0, c2)
+            g.setColorAt(1, c)
+            bar = QPainterPath()
+            bar.addRoundedRect(QRectF(r.left(), r.bottom() - h, r.width(), h), 5, 5)
+            p.fillPath(bar, g)
+        if self.peak > 0.02:
+            y = r.bottom() - r.height() * self.peak
+            c = QColor(self.color)
+            c.setAlpha(200 if self.active else 70)
+            p.fillRect(QRectF(r.left(), y, r.width(), 2), c)
 
-    # -- streaming -------------------------------------------------------------
-    def start(self, in_dev, out_dev, hop_seconds):
-        import sounddevice as sd
-        self.hop = int(hop_seconds * SR)
-        self.fade = int(FADE * SR)
-        self.right = int(RIGHT_CTX * SR)
-        window = int(self.segment * SR) - 16
-        self.left = max(window - self.hop - self.fade - self.right, int(0.25 * SR))
-        self.ring = InputRing(int(60 * SR))
-        self.fifo = StemFifo(int(max(4 * hop_seconds, 12) * SR), self.ntracks)
-        self.prefill = int(PREFILL * SR)
-        self.primed = False
-        self.underruns = 0
-        self.skips = 0
-        self.load = 0.0
-        self.error = None
-        self.prev_gvec = self.gvec.copy()
 
-        in_ch = min(2, sd.query_devices(in_dev)["max_input_channels"])
-        self.running = True
-        self.worker = threading.Thread(target=self._work, daemon=True)
-        self.worker.start()
-        try:
-            self.in_stream = sd.InputStream(device=in_dev, samplerate=SR, channels=in_ch,
-                                            dtype="float32", blocksize=BLOCK,
-                                            callback=self._in_cb)
-            self.out_stream = sd.OutputStream(device=out_dev, samplerate=SR, channels=2,
-                                              dtype="float32", blocksize=BLOCK,
-                                              callback=self._out_cb)
-            self.in_stream.start()
-            self.out_stream.start()
-        except Exception:
-            self.stop()
-            raise
+class Logo(QWidget):
+    """Six coloured bars – one per instrument."""
 
-    def stop(self):
-        self.running = False
-        for s in (self.in_stream, self.out_stream):
-            if s is not None:
-                try:
-                    s.stop()
-                    s.close()
-                except Exception:
-                    pass
-        self.in_stream = self.out_stream = None
-        if self.worker is not None:
-            self.worker.join(timeout=10)
-            self.worker = None
+    def __init__(self, size=34):
+        super().__init__()
+        self.setFixedSize(size, size)
 
-    def _in_cb(self, indata, frames, t, status):
-        if indata.shape[1] == 1:
-            self.ring.write(np.repeat(indata, 2, axis=1))
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        heights = [0.55, 0.85, 0.65, 1.0, 0.7, 0.45]
+        bw = w / 6 * 0.68
+        gap = (w - 6 * bw) / 5
+        for i, (name, _, _) in enumerate(STEMS):
+            bh = h * heights[i]
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(i * (bw + gap), (h - bh) / 2, bw, bh), bw / 2, bw / 2)
+            p.fillPath(path, QColor(STEM_COLORS[name]))
+
+
+class StemCard(QFrame):
+    """A mixer channel: name, meter, volume, on/off and solo."""
+
+    def __init__(self, name, label, key, on_change, on_solo):
+        super().__init__()
+        self.setObjectName("card")
+        self.name = name
+        self.color = STEM_COLORS[name]
+        self.on_change = on_change
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 14, 12, 12)
+        lay.setSpacing(10)
+
+        head = QHBoxLayout()
+        dot = QLabel()
+        dot.setFixedSize(10, 10)
+        dot.setStyleSheet(f"background:{self.color}; border-radius:5px;")
+        self.title = QLabel(label)
+        self.title.setStyleSheet("font-size:14px; font-weight:600;")
+        keyl = QLabel(key)
+        keyl.setObjectName("hint")
+        keyl.setToolTip(f"Press {key} to turn {label} on or off")
+        head.addWidget(dot)
+        head.addSpacing(4)
+        head.addWidget(self.title)
+        head.addStretch()
+        head.addWidget(keyl)
+        lay.addLayout(head)
+
+        mid = QHBoxLayout()
+        mid.setSpacing(12)
+        mid.addStretch()
+        self.meter = Meter(self.color)
+        self.slider = QSlider(Qt.Vertical)
+        self.slider.setRange(0, 150)
+        self.slider.setValue(100)
+        self.slider.setMinimumHeight(170)
+        self.slider.setToolTip("Volume (double-click to reset to 100 %)")
+        self.slider.valueChanged.connect(self._slider_moved)
+        self.slider.mouseDoubleClickEvent = lambda e: self.slider.setValue(100)
+        mid.addWidget(self.meter)
+        mid.addWidget(self.slider)
+        mid.addStretch()
+        lay.addLayout(mid, 1)
+
+        self.pct = QLabel("100 %")
+        self.pct.setAlignment(Qt.AlignCenter)
+        self.pct.setObjectName("hint")
+        lay.addWidget(self.pct)
+
+        self.toggle = QPushButton("On")
+        self.toggle.setCheckable(True)
+        self.toggle.setChecked(True)
+        self.toggle.setCursor(Qt.PointingHandCursor)
+        self.toggle.toggled.connect(self._toggled)
+        self.solo_btn = QPushButton("Solo")
+        self.solo_btn.setCursor(Qt.PointingHandCursor)
+        self.solo_btn.clicked.connect(lambda: on_solo(name))
+        lay.addWidget(self.toggle)
+        lay.addWidget(self.solo_btn)
+        self._style_toggle()
+
+    def _style_toggle(self):
+        on = self.toggle.isChecked()
+        self.toggle.setText("On" if on else "Off")
+        if on:
+            self.toggle.setStyleSheet(
+                f"QPushButton {{ background:{self.color}; color:#14161A; border:none; }}"
+                f"QPushButton:hover {{ background:{QColor(self.color).lighter(112).name()}; }}")
         else:
-            self.ring.write(indata[:, :2])
+            self.toggle.setStyleSheet("")
+        self.meter.active = on
+        fill = self.color if on else "#4A505B"
+        self.slider.setStyleSheet(
+            f"QSlider::sub-page:vertical {{ background:#2A2E36; border-radius:3px; }}"
+            f"QSlider::add-page:vertical {{ background:{fill}; border-radius:3px; }}")
+        self.title.setStyleSheet("font-size:14px; font-weight:600;" +
+                                 ("" if on else f"color:{MUTED};"))
 
-    def _out_cb(self, outdata, frames, t, status):
-        if not self.primed:
-            if self.fifo.available() >= self.prefill + frames:
-                self.primed = True
-            else:
-                outdata.fill(0)
-                return
-        blk = self.fifo.pop(frames)
-        if blk is None:
-            self.underruns += 1
-            self.primed = False
-            outdata.fill(0)
-            return
-        g = self.gvec
-        mix = np.tensordot(blk, g, axes=([1], [0]))  # (frames, 2)
-        if not np.array_equal(g, self.prev_gvec):    # smooth gain changes
-            old = np.tensordot(blk, self.prev_gvec, axes=([1], [0]))
-            w = np.linspace(0.0, 1.0, frames, dtype=np.float32)[:, None]
-            mix = old * (1 - w) + mix * w
-            self.prev_gvec = g
-        np.clip(mix, -1.0, 1.0, out=mix)
-        outdata[:] = mix
+    def _toggled(self, _):
+        self._style_toggle()
+        self.on_change()
 
-    def _work(self):
-        H, F, L, R = self.hop, self.fade, self.left, self.right
-        need = H + F + R
-        next_pos = 0
-        tail = None
-        fade_in = np.linspace(0, 1, F, dtype=np.float32)[:, None, None]
-        try:
-            while self.running:
-                written = self.ring.written
-                if written < next_pos + need:
-                    time.sleep(0.01)
-                    continue
-                if written - (next_pos + need) > H + SR:  # fell behind: jump ahead
-                    next_pos = written - need
-                    tail = None
-                    self.skips += 1
-                win = self.ring.read(next_pos - L, L + H + F + R)
-                t0 = time.perf_counter()
-                stems = self.separate(win)
-                self.load = (time.perf_counter() - t0) / (H / SR)
-                seg = np.empty((H + F, self.ntracks, 2), np.float32)
-                seg[:, :-1] = stems[L:L + H + F]
-                seg[:, -1] = win[L:L + H + F]
-                if tail is not None:
-                    seg[:F] = tail * (1 - fade_in) + seg[:F] * fade_in
-                tail = seg[H:].copy()
-                self.fifo.push(seg[:H])
-                next_pos += H
-        except Exception as e:
-            log(traceback.format_exc())
-            self.error = f"{type(e).__name__}: {e}"
-            self.running = False
+    def _slider_moved(self, v):
+        self.pct.setText(f"{v} %")
+        self.on_change()
+
+    def is_on(self):
+        return self.toggle.isChecked()
+
+    def set_on(self, on):
+        self.toggle.blockSignals(True)
+        self.toggle.setChecked(on)
+        self.toggle.blockSignals(False)
+        self._style_toggle()
+
+    def gain(self):
+        return self.slider.value() / 100.0 if self.is_on() else 0.0
+
+
+class Bridge(QObject):
+    status = Signal(str)
+    started = Signal()
+    failed = Signal(str)
 
 
 # ---------------------------------------------------------------------------
-# Devices
+# Main window
 # ---------------------------------------------------------------------------
 
-def list_devices():
-    """Return (inputs, outputs, default_out_name) as lists of (index, name)."""
-    import sounddevice as sd
-    devices = sd.query_devices()
-    apis = sd.query_hostapis()
-    # On Windows the MME API resamples for us, so 44.1 kHz always works.
-    api = next((i for i, a in enumerate(apis) if a["name"] == "MME"), None)
-    ins, outs = [], []
-    for i, d in enumerate(devices):
-        if api is not None and d["hostapi"] != api:
-            continue
-        if d["max_input_channels"] > 0:
-            ins.append((i, d["name"]))
-        if d["max_output_channels"] > 0:
-            outs.append((i, d["name"]))
-    default_out = None
-    try:
-        idx = apis[api]["default_output_device"] if api is not None else sd.default.device[1]
-        default_out = devices[idx]["name"]
-    except Exception:
-        pass
-    return ins, outs, default_out
-
-
-# ---------------------------------------------------------------------------
-# User interface
-# ---------------------------------------------------------------------------
-
-BG = "#1e2126"
-PANEL = "#272b31"
-FG = "#e6e6e6"
-MUTED = "#8a9099"
-ACCENT = "#e0a43a"
-OFF = "#3a3f47"
-
-
-class App:
-    def __init__(self, root):
-        self.root = root
+class MainWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("root")
+        self.setWindowTitle(APP_NAME)
+        icon = E.resource_path("assets", "stamma.ico")
+        if os.path.exists(icon):
+            self.setWindowIcon(QIcon(icon))
         self.engine = Engine()
+        self.bridge = Bridge()
+        self.bridge.status.connect(self._set_status)
+        self.bridge.started.connect(self._started)
+        self.bridge.failed.connect(self._failed)
         self.settings = self._load_settings()
-        root.title(f"{APP_NAME}")
-        root.configure(bg=BG)
-        root.resizable(False, False)
+        self.loading = False
 
-        style = ttk.Style(root)
-        try:
-            style.theme_use("clam")
-        except tk.TclError:
-            pass
-        style.configure("TCombobox", fieldbackground=PANEL, background=PANEL,
-                        foreground=FG, arrowcolor=FG)
-        style.map("TCombobox", fieldbackground=[("readonly", PANEL)],
-                  foreground=[("readonly", FG)])
-        style.configure("Horizontal.TScale", background=BG, troughcolor=OFF)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 18, 22, 16)
+        root.setSpacing(14)
 
-        pad = dict(padx=10, pady=4)
-        top = tk.Frame(root, bg=BG)
-        top.pack(fill="x", padx=8, pady=(10, 4))
+        # -- header -----------------------------------------------------------
+        head = QHBoxLayout()
+        head.setSpacing(12)
+        head.addWidget(Logo())
+        tbox = QVBoxLayout()
+        tbox.setSpacing(0)
+        t = QLabel(APP_NAME)
+        t.setObjectName("title")
+        st = QLabel("Hear each instrument in any song on your PC")
+        st.setObjectName("subtitle")
+        tbox.addWidget(t)
+        tbox.addWidget(st)
+        head.addLayout(tbox)
+        head.addStretch()
+        self.start_btn = QPushButton("Start")
+        self.start_btn.setObjectName("start")
+        self.start_btn.setCursor(Qt.PointingHandCursor)
+        self.start_btn.setMinimumWidth(130)
+        self.start_btn.clicked.connect(self.toggle)
+        head.addWidget(self.start_btn)
+        root.addLayout(head)
 
-        self.inputs, self.outputs, default_out = list_devices()
-        tk.Label(top, text="Listen to", bg=BG, fg=MUTED).grid(row=0, column=0, sticky="w", **pad)
-        tk.Label(top, text="Play on", bg=BG, fg=MUTED).grid(row=1, column=0, sticky="w", **pad)
-        tk.Label(top, text="Delay", bg=BG, fg=MUTED).grid(row=2, column=0, sticky="w", **pad)
-        self.in_var = tk.StringVar()
-        self.out_var = tk.StringVar()
-        self.lat_var = tk.StringVar()
-        self.in_box = ttk.Combobox(top, textvariable=self.in_var, state="readonly", width=42,
-                                   values=[n for _, n in self.inputs])
-        self.out_box = ttk.Combobox(top, textvariable=self.out_var, state="readonly", width=42,
-                                    values=[n for _, n in self.outputs])
-        self.lat_box = ttk.Combobox(top, textvariable=self.lat_var, state="readonly", width=42,
-                                    values=list(LATENCY_PRESETS))
-        self.in_box.grid(row=0, column=1, **pad)
-        self.out_box.grid(row=1, column=1, **pad)
-        self.lat_box.grid(row=2, column=1, **pad)
+        # -- setup banner (only when no virtual cable is found) -----------------
+        self.banner = QFrame()
+        self.banner.setObjectName("banner")
+        bl = QHBoxLayout(self.banner)
+        bl.setContentsMargins(14, 10, 10, 10)
+        btxt = QLabel("Stämma listens to your music through the free VB-CABLE virtual audio "
+                      "cable, which isn't installed yet. Install it, restart Windows and "
+                      "open Stämma again.")
+        btxt.setObjectName("bannerText")
+        btxt.setWordWrap(True)
+        bget = QPushButton("Get VB-CABLE")
+        bget.setCursor(Qt.PointingHandCursor)
+        bget.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(VBCABLE_URL)))
+        bl.addWidget(btxt, 1)
+        bl.addWidget(bget)
+        root.addWidget(self.banner)
 
-        in_names = [n for _, n in self.inputs]
-        out_names = [n for _, n in self.outputs]
-        s_in = self.settings.get("input")
-        s_out = self.settings.get("output")
-        self.in_var.set(s_in if s_in in in_names else
-                        next((n for n in in_names if "CABLE Output" in n),
-                             in_names[0] if in_names else ""))
-        self.out_var.set(s_out if s_out in out_names else
-                         (default_out if default_out in out_names else
-                          (out_names[0] if out_names else "")))
-        self.lat_var.set(self.settings.get("latency") if self.settings.get("latency") in LATENCY_PRESETS
-                         else "Normal (about 5 s)")
-
-        self.start_btn = tk.Button(top, text="Start", width=10, command=self.toggle,
-                                   bg=ACCENT, fg="#111", activebackground="#f0b84e",
-                                   relief="flat", font=("Segoe UI", 11, "bold"))
-        self.start_btn.grid(row=0, column=2, rowspan=3, padx=10, sticky="ns", pady=4)
-
-        # Stem rows
-        mid = tk.Frame(root, bg=PANEL)
-        mid.pack(fill="x", padx=14, pady=8)
-        self.on_vars, self.vol_vars, self.toggles = {}, {}, {}
+        # -- mixer ---------------------------------------------------------------
+        grid = QHBoxLayout()
+        grid.setSpacing(10)
+        self.cards = {}
         saved_on = self.settings.get("on", {})
         saved_vol = self.settings.get("volume", {})
-        for r, (name, label, key) in enumerate(STEMS):
-            on = tk.BooleanVar(value=saved_on.get(name, True))
-            vol = tk.DoubleVar(value=saved_vol.get(name, 100.0))
-            self.on_vars[name], self.vol_vars[name] = on, vol
-            b = tk.Checkbutton(mid, text=f"{label}", variable=on, indicatoron=False,
-                               width=10, font=("Segoe UI", 11, "bold"), relief="flat",
-                               bg=OFF, fg=FG, selectcolor=ACCENT, activebackground=OFF,
-                               command=self.update_gains)
-            b.grid(row=r, column=0, padx=(10, 8), pady=5)
-            self.toggles[name] = b
-            ttk.Scale(mid, from_=0, to=150, variable=vol, length=240,
-                      command=lambda _v: self.update_gains()).grid(row=r, column=1, padx=6)
-            tk.Button(mid, text="Solo", width=5, relief="flat", bg=OFF, fg=FG,
-                      activebackground=ACCENT,
-                      command=lambda n=name: self.solo(n)).grid(row=r, column=2, padx=(6, 10))
-            tk.Label(mid, text=key, bg=PANEL, fg=MUTED).grid(row=r, column=3, padx=(0, 10))
-        mid.grid_columnconfigure(1, weight=1)
+        for name, label, key in STEMS:
+            c = StemCard(name, label, key, self.update_gains, self.solo)
+            c.set_on(bool(saved_on.get(name, True)))
+            c.slider.blockSignals(True)
+            c.slider.setValue(int(saved_vol.get(name, 100)))
+            c.pct.setText(f"{c.slider.value()} %")
+            c.slider.blockSignals(False)
+            self.cards[name] = c
+            grid.addWidget(c)
+            QShortcut(QKeySequence(key), self, activated=lambda n=name: self._key_toggle(n))
+        root.addLayout(grid, 1)
 
-        bottom = tk.Frame(root, bg=BG)
-        bottom.pack(fill="x", padx=14)
-        for text, cmd in (("All", self.all_on), ("None", self.all_off)):
-            tk.Button(bottom, text=text, width=8, relief="flat", bg=OFF, fg=FG,
-                      activebackground=ACCENT, command=cmd).pack(side="left", padx=(0, 8))
-        self.orig_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(bottom, text="Original", variable=self.orig_var, indicatoron=False,
-                       width=10, relief="flat", bg=OFF, fg=FG, selectcolor=ACCENT,
-                       activebackground=OFF, command=self.update_gains).pack(side="right")
+        # -- quick buttons -----------------------------------------------------------
+        quick = QHBoxLayout()
+        quick.setSpacing(8)
+        for text, cmd, tip in (("All", self.all_on, "Hear every part (A)"),
+                               ("None", self.all_off, "Turn every part off")):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(cmd)
+            quick.addWidget(b)
+        quick.addStretch()
+        self.orig_btn = QPushButton("Original")
+        self.orig_btn.setObjectName("original")
+        self.orig_btn.setCheckable(True)
+        self.orig_btn.setCursor(Qt.PointingHandCursor)
+        self.orig_btn.setToolTip("Hear the unprocessed music for comparison (O)")
+        self.orig_btn.toggled.connect(lambda _: self.update_gains())
+        quick.addWidget(self.orig_btn)
+        root.addLayout(quick)
+        QShortcut(QKeySequence("A"), self, activated=self.all_on)
+        QShortcut(QKeySequence("O"), self, activated=self.orig_btn.toggle)
+        QShortcut(QKeySequence("Space"), self, activated=self.toggle)
 
-        self.status = tk.StringVar(value="Press Start. Play your music to “CABLE Input”.")
-        tk.Label(root, textvariable=self.status, bg=BG, fg=MUTED, anchor="w",
-                 justify="left", wraplength=520).pack(fill="x", padx=14, pady=(10, 12))
+        # -- settings panel ----------------------------------------------------------
+        panel = QFrame()
+        panel.setObjectName("panel")
+        pl = QGridLayout(panel)
+        pl.setContentsMargins(16, 12, 16, 12)
+        pl.setHorizontalSpacing(14)
+        pl.setVerticalSpacing(4)
+        self.in_box, self.out_box, self.delay_box = QComboBox(), QComboBox(), QComboBox()
+        for col, (lbl, box) in enumerate((("Listen to", self.in_box),
+                                          ("Play on", self.out_box),
+                                          ("Delay", self.delay_box))):
+            l = QLabel(lbl)
+            l.setObjectName("field")
+            pl.addWidget(l, 0, col)
+            pl.addWidget(box, 1, col)
+            box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.delay_box.addItems(list(DELAY_LABELS))
+        self.delay_box.setToolTip("Shorter delay needs a faster computer")
+        mixer = QPushButton("Volume mixer")
+        mixer.setToolTip("Open the Windows volume mixer to send an app's sound to CABLE Input")
+        mixer.setCursor(Qt.PointingHandCursor)
+        mixer.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(MIXER_URI)))
+        pl.addWidget(mixer, 1, 3)
+        pl.setColumnStretch(0, 3)
+        pl.setColumnStretch(1, 3)
+        pl.setColumnStretch(2, 2)
+        root.addWidget(panel)
 
-        for name, _, key in STEMS:
-            root.bind(key, lambda e, n=name: self._key_toggle(n))
-        root.bind("a", lambda e: self.all_on())
-        root.bind("o", lambda e: (self.orig_var.set(not self.orig_var.get()), self.update_gains()))
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        # -- status --------------------------------------------------------------------
+        sb = QHBoxLayout()
+        self.status = QLabel()
+        self.status.setObjectName("status")
+        self.status.setWordWrap(True)
+        about = QPushButton(f"v{APP_VERSION} · Help")
+        about.setObjectName("link")
+        about.setCursor(Qt.PointingHandCursor)
+        about.clicked.connect(lambda: QDesktopServices.openUrl(
+            QUrl("https://github.com/jonsolberg/stamma#usage")))
+        sb.addWidget(self.status, 1)
+        sb.addWidget(about)
+        root.addLayout(sb)
+
+        self._fill_devices()
+        saved_delay = self.settings.get("latency")
+        for short, key in DELAY_LABELS.items():
+            if key == saved_delay:
+                self.delay_box.setCurrentText(short)
+                break
+        else:
+            self.delay_box.setCurrentText("Normal · about 5 s")
 
         self.update_gains()
-        self.root.after(500, self.poll)
+        self.meter_timer = QTimer(self, interval=33, timeout=self._update_meters)
+        self.meter_timer.start()
+        self.status_timer = QTimer(self, interval=500, timeout=self._poll)
+        self.status_timer.start()
+        self.resize(920, 700)
+        self.setMinimumSize(800, 640)
 
-    # -- settings ---------------------------------------------------------------
+    # -- devices --------------------------------------------------------------------
+    def _fill_devices(self):
+        try:
+            self.inputs, self.outputs, default_out = E.list_devices()
+        except Exception as e:
+            E.log(traceback.format_exc())
+            self.inputs, self.outputs, default_out = [], [], None
+            self._set_status(f"Could not list sound devices: {e}")
+        in_names = [n for _, n in self.inputs]
+        out_names = [n for _, n in self.outputs]
+        self.in_box.addItems(in_names)
+        self.out_box.addItems(out_names)
+        cable = next((n for n in in_names if "CABLE Output" in n), None)
+        s_in, s_out = self.settings.get("input"), self.settings.get("output")
+        if s_in in in_names:
+            self.in_box.setCurrentText(s_in)
+        elif cable:
+            self.in_box.setCurrentText(cable)
+        if s_out in out_names:
+            self.out_box.setCurrentText(s_out)
+        elif default_out in out_names:
+            self.out_box.setCurrentText(default_out)
+        self.banner.setVisible(cable is None)
+        if cable:
+            self._set_status("Send your music to “CABLE Input” in the Windows volume mixer, "
+                             "then press Start.")
+        else:
+            self._set_status("Install VB-CABLE to get started.")
+
+    # -- settings -----------------------------------------------------------------------
     def _load_settings(self):
         try:
-            with open(SETTINGS_FILE, encoding="utf-8") as f:
+            with open(E.SETTINGS_FILE, encoding="utf-8") as f:
                 return json.load(f)
         except (OSError, ValueError):
             return {}
 
     def _save_settings(self):
         data = {
-            "input": self.in_var.get(),
-            "output": self.out_var.get(),
-            "latency": self.lat_var.get(),
-            "on": {n: v.get() for n, v in self.on_vars.items()},
-            "volume": {n: round(v.get(), 1) for n, v in self.vol_vars.items()},
+            "input": self.in_box.currentText(),
+            "output": self.out_box.currentText(),
+            "latency": DELAY_LABELS.get(self.delay_box.currentText()),
+            "on": {n: c.is_on() for n, c in self.cards.items()},
+            "volume": {n: c.slider.value() for n, c in self.cards.items()},
         }
         try:
-            os.makedirs(SETTINGS_DIR, exist_ok=True)
-            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            os.makedirs(E.SETTINGS_DIR, exist_ok=True)
+            with open(E.SETTINGS_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
         except OSError:
             pass
 
-    # -- stem controls -----------------------------------------------------------
+    # -- mixing ---------------------------------------------------------------------------
     def update_gains(self):
         g = np.zeros(len(STEMS) + 1, np.float32)
-        if self.orig_var.get():
+        if self.orig_btn.isChecked():
             g[-1] = 1.0
         else:
             for i, (name, _, _) in enumerate(STEMS):
-                if self.on_vars[name].get():
-                    g[i] = self.vol_vars[name].get() / 100.0
+                g[i] = self.cards[name].gain()
         self.engine.set_gains(g)
 
     def _key_toggle(self, name):
-        self.on_vars[name].set(not self.on_vars[name].get())
+        c = self.cards[name]
+        c.set_on(not c.is_on())
         self.update_gains()
 
     def solo(self, name):
-        only_this = all(v.get() == (n == name) for n, v in self.on_vars.items())
-        for n, v in self.on_vars.items():
-            v.set(True if only_this else n == name)
-        self.orig_var.set(False)
+        only_this = all(c.is_on() == (n == name) for n, c in self.cards.items())
+        for n, c in self.cards.items():
+            c.set_on(True if only_this else n == name)
+        self.orig_btn.setChecked(False)
         self.update_gains()
 
     def all_on(self):
-        for v in self.on_vars.values():
-            v.set(True)
-        self.orig_var.set(False)
+        for c in self.cards.values():
+            c.set_on(True)
+        self.orig_btn.setChecked(False)
         self.update_gains()
 
     def all_off(self):
-        for v in self.on_vars.values():
-            v.set(False)
-        self.orig_var.set(False)
+        for c in self.cards.values():
+            c.set_on(False)
+        self.orig_btn.setChecked(False)
         self.update_gains()
 
-    # -- start / stop -------------------------------------------------------------
+    def _update_meters(self):
+        lv = self.engine.levels
+        for i, (name, _, _) in enumerate(STEMS):
+            self.cards[name].meter.set_level(lv[i] if i < len(lv) else 0.0)
+
+    # -- start / stop ------------------------------------------------------------------------
+    def _set_running(self, running):
+        self.start_btn.setText("Stop" if running else "Start")
+        self.start_btn.setProperty("running", "true" if running else "false")
+        self.start_btn.style().unpolish(self.start_btn)
+        self.start_btn.style().polish(self.start_btn)
+        for w in (self.in_box, self.out_box, self.delay_box):
+            w.setEnabled(not running)
+
     def toggle(self):
+        if self.loading:
+            return
         if self.engine.running:
             self.engine.stop()
-            self.start_btn.config(text="Start")
-            self.status.set("Stopped.")
+            self._set_running(False)
+            self._set_status("Stopped.")
             return
-        in_idx = next((i for i, n in self.inputs if n == self.in_var.get()), None)
-        out_idx = next((i for i, n in self.outputs if n == self.out_var.get()), None)
+        in_idx = next((i for i, n in self.inputs if n == self.in_box.currentText()), None)
+        out_idx = next((i for i, n in self.outputs if n == self.out_box.currentText()), None)
         if in_idx is None or out_idx is None:
-            messagebox.showerror(APP_NAME, "Choose where to listen and where to play.")
+            QMessageBox.warning(self, APP_NAME, "Choose where to listen and where to play.")
             return
-        if "CABLE" in self.out_var.get():
-            if not messagebox.askyesno(APP_NAME, "“Play on” is the virtual cable, so you won't "
-                                       "hear anything (and it may feed back). Start anyway?"):
+        if "CABLE" in self.out_box.currentText():
+            r = QMessageBox.question(self, APP_NAME,
+                                     "“Play on” is the virtual cable, so you won't hear "
+                                     "anything. Start anyway?")
+            if r != QMessageBox.Yes:
                 return
         self._save_settings()
-        self.start_btn.config(state="disabled")
-        hop = LATENCY_PRESETS[self.lat_var.get()]
+        hop = LATENCY_PRESETS[DELAY_LABELS[self.delay_box.currentText()]]
+        self.loading = True
+        self.start_btn.setEnabled(False)
+        self.start_btn.setText("Starting…")
 
         def run():
             try:
-                self.engine.load_model(lambda s: self.root.after(0, self.status.set, s))
+                self.engine.load_model(self.bridge.status.emit)
                 self.engine.start(in_idx, out_idx, hop)
-                self.root.after(0, self._started)
+                self.bridge.started.emit()
             except Exception as e:
-                log(traceback.format_exc())
-                self.root.after(0, self._failed, f"{type(e).__name__}: {e}")
+                E.log(traceback.format_exc())
+                self.bridge.failed.emit(f"{type(e).__name__}: {e}")
 
         threading.Thread(target=run, daemon=True).start()
 
     def _started(self):
-        self.start_btn.config(state="normal", text="Stop")
-        self.status.set("Listening…")
+        self.loading = False
+        self.start_btn.setEnabled(True)
+        self._set_running(True)
+        self._set_status("Listening…")
 
     def _failed(self, msg):
-        self.start_btn.config(state="normal", text="Start")
-        self.status.set("Could not start: " + msg)
-        messagebox.showerror(APP_NAME, "Could not start:\n\n" + msg)
+        self.loading = False
+        self.start_btn.setEnabled(True)
+        self._set_running(False)
+        self._set_status("Could not start: " + msg)
+        QMessageBox.critical(self, APP_NAME, "Could not start:\n\n" + msg)
 
-    def poll(self):
+    def _set_status(self, text):
+        self.status.setText(text)
+
+    def _poll(self):
         e = self.engine
         if e.error:
             err, e.error = e.error, None
             e.stop()
-            self.start_btn.config(text="Start")
-            self.status.set("Stopped because of an error: " + err)
-        elif e.running and self.start_btn["text"] == "Stop":
+            self._set_running(False)
+            self._set_status("Stopped because of an error: " + err)
+        elif e.running and not self.loading:
             dev = "graphics card" if e.device == "cuda" else "processor"
             load = int(e.load * 100)
-            msg = f"Separating on the {dev} · load {load}%"
-            if not e.primed and e.fifo.available() < e.prefill:
-                msg += " · waiting for audio…"
+            msg = f"Separating on the {dev} · load {load} %"
             if load > 90 or e.skips:
-                msg += "\nToo slow for this delay – choose a longer Delay and press Start again."
-            self.status.set(msg)
-        self.root.after(500, self.poll)
+                msg += " · Too slow for this delay. Stop, choose a longer delay and start again."
+            self._set_status(msg)
 
-    def close(self):
+    def closeEvent(self, ev):
         self._save_settings()
         self.engine.stop()
-        self.root.destroy()
+        super().closeEvent(ev)
+
+
+def selftest(out_file):
+    """Used by the build: load the bundled model and separate a few seconds of noise."""
+    import time
+    try:
+        t0 = time.time()
+        eng = Engine()
+        eng.load_model()
+        x = (np.random.default_rng(1).standard_normal((E.SR * 7, 2)) * 0.1).astype(np.float32)
+        y = eng.separate(x)
+        msg = (f"ok device={eng.device} shape={y.shape} finite={bool(np.isfinite(y).all())} "
+               f"seconds={time.time() - t0:.1f}")
+        code = 0 if y.shape == (E.SR * 7, len(STEMS), 2) and np.isfinite(y).all() else 1
+    except Exception:
+        msg, code = "fail\n" + traceback.format_exc(), 1
+    with open(out_file, "w", encoding="utf-8") as f:
+        f.write(msg + "\n")
+    return code
 
 
 def main():
-    root = tk.Tk()
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        return selftest(sys.argv[2])
+    if sys.platform == "win32":
+        try:  # own taskbar icon instead of Python's
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JonSolberg.Stamma")
+        except Exception:
+            pass
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setStyleSheet(QSS)
+    app.setFont(QFont("Segoe UI", 10))
     try:
-        App(root)
+        w = MainWindow()
     except Exception as e:
-        log(traceback.format_exc())
-        messagebox.showerror(APP_NAME, f"{type(e).__name__}: {e}")
-        root.destroy()
-        return
-    root.mainloop()
+        E.log(traceback.format_exc())
+        QMessageBox.critical(None, APP_NAME, f"{type(e).__name__}: {e}")
+        return 1
+    w.show()
+    return app.exec()
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except Exception:
-        log(traceback.format_exc())
+        E.log(traceback.format_exc())
         raise
