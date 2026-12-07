@@ -107,13 +107,13 @@ The installer runs the AI model on the processor. On a computer with an NVIDIA g
 
 ## Building the installer
 
-The installer is built by GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) on every version tag (`v*`). The workflow:
+The installer is built by GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) on every push to `main` (as a downloadable build artifact) and when a release is published (attached to the release). To make a new release, create it on GitHub with a tag such as `v1.0.1`. The workflow:
 
 1. installs PyTorch (CPU), Demucs, PySide6 and PyInstaller
 2. downloads the `htdemucs_6s` model files (`tools/fetch_model.py`)
 3. bundles the app, Python and the model with PyInstaller (`stamma.spec`)
 4. runs a self-test of the built app (`Stamma.exe --selftest`)
-5. builds `Stamma-Setup-<version>.exe` with [Inno Setup](https://jrsoftware.org/isinfo.php) (`installer/stamma.iss`) and publishes it as a release
+5. builds `Stamma-Setup-<version>.exe` with [Inno Setup](https://jrsoftware.org/isinfo.php) (`installer/stamma.iss`), using the version from the release tag, and attaches it to the release
 
 To build locally on Windows, run the same steps from a command prompt with Inno Setup 6 installed.
 

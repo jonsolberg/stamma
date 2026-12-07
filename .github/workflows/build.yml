@@ -3,7 +3,8 @@ name: Build Windows installer
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -54,7 +55,7 @@ jobs:
           path: dist/Stamma-Setup-*.exe
 
       - name: Publish release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
@@ -66,4 +67,10 @@ jobs:
 
           Windows may warn that the app is from an unknown publisher. Click *More info* and then *Run anyway*.
           "@
-          gh release create $env:GITHUB_REF_NAME (Get-Item dist\Stamma-Setup-*.exe).FullName --title "Stämma $env:VERSION" --notes $notes
+          $setup = (Get-Item dist\Stamma-Setup-*.exe).FullName
+          gh release view $env:GITHUB_REF_NAME 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME $setup --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME $setup --title "Stämma $env:VERSION" --notes $notes
+          }
