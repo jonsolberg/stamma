@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton,
                                QMessageBox, QSizePolicy, QGraphicsDropShadowEffect)
 
 import engine as E
-from engine import (Engine, STEMS, GUITAR_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
+from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
                     APP_NAME, APP_VERSION)
 
 STEM_COLORS = {
@@ -46,6 +46,8 @@ STEM_COLORS = {
     "guitar_l": "#F5915F",
     "guitar_c": "#F06A5D",
     "guitar_r": "#E6577F",
+    "vocals_lead": "#F2A93B",
+    "vocals_back": "#E9CF6A",
 }
 BG = "#121418"
 BG2 = "#171A1F"
@@ -756,6 +758,8 @@ class MainWindow(QWidget):
             channels.append((name, label, key))
             if name == "guitar":  # the split guitar sits where the guitar is
                 channels += [(n, l, "") for n, l in GUITAR_SPLIT]
+            if name == "vocals":
+                channels += [(n, l, "") for n, l in VOCAL_SPLIT]
         for name, label, key in channels:
             c = StemCard(name, label, key, self.update_gains, self.solo)
             c.set_on(bool(saved_on.get(name, True)))
@@ -771,6 +775,8 @@ class MainWindow(QWidget):
             self.cards[n].setToolTip({"guitar_l": "Guitar on the left of the mix",
                                       "guitar_c": "Guitar in the centre of the mix – often the lead",
                                       "guitar_r": "Guitar on the right of the mix"}[n])
+        self.cards["vocals_lead"].setToolTip("The vocal in the centre of the mix – usually the lead singer")
+        self.cards["vocals_back"].setToolTip("Vocals on the sides of the mix – usually backing vocals and harmonies")
         self.mixer_area = QWidget()
         self.mixer_area.setLayout(grid)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -802,8 +808,20 @@ class MainWindow(QWidget):
                                   "With two guitarists the rhythm guitar is often on the sides and the "
                                   "lead in the centre. (G)")
         self.split_btn.setChecked(bool(self.settings.get("split_guitar", False)))
-        self.split_btn.toggled.connect(self._split_changed)
+        self.split_btn.toggled.connect(lambda on: self._split_changed("guitar", on))
         quick.addWidget(self.split_btn)
+        quick.addSpacing(8)
+        self.vsplit_btn = QPushButton("Split vocals  Lead · Backing")
+        self.vsplit_btn.setObjectName("toggle")
+        self.vsplit_btn.setIcon(make_icon("split", MUTED, 15))
+        self.vsplit_btn.setIconSize(QSize(15, 15))
+        self.vsplit_btn.setCheckable(True)
+        self.vsplit_btn.setCursor(Qt.PointingHandCursor)
+        self.vsplit_btn.setToolTip("Split the vocals by where they sit in the mix: the lead vocal is nearly\n"
+                                   "always in the centre, backing vocals and harmonies on the sides. (V)")
+        self.vsplit_btn.setChecked(bool(self.settings.get("split_vocals", False)))
+        self.vsplit_btn.toggled.connect(lambda on: self._split_changed("vocals", on))
+        quick.addWidget(self.vsplit_btn)
         quick.addStretch()
         self.orig_btn = QPushButton("Original")
         self.orig_btn.setObjectName("toggle")
@@ -818,6 +836,7 @@ class MainWindow(QWidget):
         QShortcut(QKeySequence("A"), self, activated=self.all_on)
         QShortcut(QKeySequence("O"), self, activated=self.orig_btn.toggle)
         QShortcut(QKeySequence("G"), self, activated=self.split_btn.toggle)
+        QShortcut(QKeySequence("V"), self, activated=self.vsplit_btn.toggle)
         QShortcut(QKeySequence("Space"), self, activated=self.toggle)
 
         # -- settings panel ----------------------------------------------------------
@@ -977,6 +996,7 @@ class MainWindow(QWidget):
             "on": {n: c.is_on() for n, c in self.cards.items()},
             "volume": {n: c.slider.value() for n, c in self.cards.items()},
             "split_guitar": self.split_btn.isChecked(),
+            "split_vocals": self.vsplit_btn.isChecked(),
             "quality": self.quality_box.currentText(),
         }
         try:
@@ -987,33 +1007,37 @@ class MainWindow(QWidget):
             pass
 
     # -- mixing ---------------------------------------------------------------------------
-    def _split_names(self):
-        return [n for n, _ in GUITAR_SPLIT]
+    def _groups(self):
+        """Stem -> (its split button, the channels that replace it when split)."""
+        return {"guitar": (self.split_btn, [n for n, _ in GUITAR_SPLIT]),
+                "vocals": (self.vsplit_btn, [n for n, _ in VOCAL_SPLIT])}
 
     def visible(self):
         """The channels shown in the mixer right now."""
-        split = self.split_btn.isChecked()
-        hidden = ["guitar"] if split else self._split_names()
+        hidden = []
+        for stem, (btn, parts) in self._groups().items():
+            hidden += [stem] if btn.isChecked() else parts
         return [n for n in self.cards if n not in hidden]
 
     def _show_split(self):
-        split = self.split_btn.isChecked()
-        self.cards["guitar"].setVisible(not split)
-        for n in self._split_names():
-            self.cards[n].setVisible(split)
-        # eight channels need a wider window than six
-        self.setMinimumWidth(1100 if split else 860)
-        if split and self.width() < 1180:
-            self.resize(1180, self.height())
+        vis = self.visible()
+        for n, c in self.cards.items():
+            c.setVisible(n in vis)
+        # more channels need a wider window
+        need = 60 + len(vis) * 140
+        self.setMinimumWidth(max(860, need - 80))
+        if self.width() < need:
+            self.resize(need, self.height())
 
-    def _split_changed(self, split):
-        # carry the guitar's on/off over to the channels that take its place
+    def _split_changed(self, stem, split):
+        # carry the on/off over to the channels that take the stem's place
+        parts = self._groups()[stem][1]
         if split:
-            on = self.cards["guitar"].is_on()
-            for n in self._split_names():
+            on = self.cards[stem].is_on()
+            for n in parts:
                 self.cards[n].set_on(on)
         else:
-            self.cards["guitar"].set_on(any(self.cards[n].is_on() for n in self._split_names()))
+            self.cards[stem].set_on(any(self.cards[n].is_on() for n in parts))
         self._show_split()
         self.update_gains()
 
@@ -1027,7 +1051,8 @@ class MainWindow(QWidget):
         self.engine.set_gains(g)
 
     def _key_toggle(self, name):
-        names = self._split_names() if name == "guitar" and self.split_btn.isChecked() else [name]
+        btn, parts = self._groups().get(name, (None, None))
+        names = parts if btn is not None and btn.isChecked() else [name]
         on = not any(self.cards[n].is_on() for n in names)
         for n in names:
             self.cards[n].set_on(on)
@@ -1236,6 +1261,8 @@ def selftest(out_file):
         y2 = eng.separate(x[: int((eng.segment - E.MAX_SHIFT) * E.SR) - 16])
         assert np.isfinite(y2).all()
         eng.shifts = 0
+        voc = E.split_vocals(y[:, 0])
+        assert np.allclose(voc.sum(axis=1), y[:, 0], atol=1e-4)
         parts = E.split_guitar(y[:, 3])
         assert parts.shape == (E.SR * 7, 3, 2) and np.allclose(parts.sum(axis=1), y[:, 3], atol=1e-4)
         msg = (f"ok device={eng.device} shape={y.shape} finite={bool(np.isfinite(y).all())} "

@@ -54,13 +54,25 @@ STEMS = [
 # guitarists often have the rhythm guitar double-tracked and panned hard left/right
 # and the lead in the centre.
 GUITAR_SPLIT = [("guitar_l", "Guitar L"), ("guitar_c", "Guitar C"), ("guitar_r", "Guitar R")]
-# Track order in the engine: the stems, the guitar split, then the original mix
-TRACKS = [name for name, _, _ in STEMS] + [name for name, _ in GUITAR_SPLIT] + ["original"]
+# The vocals the same way: the lead vocal is nearly always in the centre, backing vocals on the sides.
+VOCAL_SPLIT = [("vocals_lead", "Lead vocal"), ("vocals_back", "Backing vocals")]
+# Track order in the engine: the stems, the guitar split, the vocal split, then the original mix
+TRACKS = ([name for name, _, _ in STEMS] + [name for name, _ in GUITAR_SPLIT]
+          + [name for name, _ in VOCAL_SPLIT] + ["original"])
 SPLIT_N_FFT, SPLIT_HOP, SPLIT_SHARPNESS = 4096, 1024, 3.0
 
 
+def split_vocals(v):
+    """Split a stereo vocal stem (n, 2) into lead (centre) and backing (sides) parts (n, 2, 2)."""
+    lcr = split_guitar(v)
+    out = np.empty((len(v), 2, 2), np.float32)
+    out[:, 0] = lcr[:, 1]
+    out[:, 1] = lcr[:, 0] + lcr[:, 2]
+    return out
+
+
 def split_guitar(g):
-    """Split a stereo guitar stem (n, 2) into left, centre and right parts (n, 3, 2).
+    """Split a stereo stem (n, 2) into left, centre and right parts (n, 3, 2).
 
     Centre = what is equal and in phase in both channels (a guitar panned to the middle).
     Left/right = the rest, kept in its own channel (hard-panned or double-tracked guitars).
@@ -439,6 +451,8 @@ class Engine:
                 seg[:, :ns] = stems[L:L + H + F]
                 gi = [n for n, _, _ in STEMS].index("guitar")
                 seg[:, ns:ns + 3] = split_guitar(stems[:, gi])[L:L + H + F]
+                vi = [n for n, _, _ in STEMS].index("vocals")
+                seg[:, ns + 3:ns + 5] = split_vocals(stems[:, vi])[L:L + H + F]
                 seg[:, -1] = win[L:L + H + F]
                 if tail is not None:
                     seg[:F] = tail * (1 - fade_in) + seg[:F] * fade_in

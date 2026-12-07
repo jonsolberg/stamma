@@ -20,6 +20,7 @@ Use it to learn a bass line, hear what the keyboard player is doing under the gu
 - **Solo** a single part. Press Solo again to bring all parts back.
 - **Volume fader for each part** (0–150 %), so you can bring the bass forward without losing the rest. Double-click a fader to reset it.
 - **Split guitar L / C / R** for bands with two guitarists: splits the guitar into left, centre and right by where it sits in the mix. The rhythm guitar is often double-tracked on the sides and the lead in the centre.
+- **Split vocals Lead / Backing:** the lead vocal is nearly always in the centre of the mix and backing vocals on the sides, so the vocals can be split the same way
 - **Original** button to compare with the unprocessed music
 - **Works with any app** that plays sound: Spotify, YouTube in the browser, VLC, games
 - **Shows what's happening during the delay:** when you press play, a countdown shows when the separated music will be heard. When you pause, it shows how much is still playing.
@@ -116,16 +117,17 @@ Use *Settings → Apps → Installed apps → Stämma*. VB-CABLE is uninstalled 
 | Faders | Volume of each part (100 % = as in the original). Double-click to reset. |
 | **Solo** | Hear only that part. Press again to hear everything. |
 | **All / None** | Turn every part on or off |
-| **Split guitar L / C / R** | Replaces the Guitar channel with three: **Guitar L**, **Guitar C** (centre) and **Guitar R**. See [Lead and rhythm guitar](#lead-and-rhythm-guitar). |
+| **Split guitar L / C / R** | Replaces the Guitar channel with three: **Guitar L**, **Guitar C** (centre) and **Guitar R**. See [Lead and rhythm guitar, lead and backing vocals](#lead-and-rhythm-guitar-lead-and-backing-vocals). |
+| **Split vocals Lead / Backing** | Replaces the Vocals channel with **Lead vocal** (centre) and **Backing vocals** (sides). See [Lead and rhythm guitar, lead and backing vocals](#lead-and-rhythm-guitar-lead-and-backing-vocals). |
 | **Original** | Play the unprocessed music, for comparison |
 
-**Keyboard:** `1`–`6` toggle the parts in the order shown (`4` toggles all three guitar channels when split) · `A` all parts · `G` split guitar · `O` original · `Space` start/stop
+**Keyboard:** `1`–`6` toggle the parts in the order shown (`1` and `4` toggle all parts of a split channel) · `A` all parts · `G` split guitar · `V` split vocals · `O` original · `Space` start/stop
 
 Because of the delay, music you start is heard a few seconds later, and keeps playing for a few seconds after you pause. A message over the mixer shows what's going on: *Music detected – separating…* with a countdown, *Music stopped* while the last seconds play, or *Waiting for music…*.
 
 The status line shows whether the graphics card or the processor is used and how hard it's working. If the load goes above about 90 %, choose a longer delay and press Start again.
 
-## Lead and rhythm guitar
+## Lead and rhythm guitar, lead and backing vocals
 
 <p align="center"><img src="docs/screenshot-split.png" width="760" alt="Stämma with the guitar split into Guitar L, Guitar C and Guitar R"></p>
 
@@ -141,6 +143,15 @@ Try:
 - **Solo Guitar L or R** to hear what each guitarist plays when they are panned to opposite sides.
 
 It works best on rock and metal mixes with two guitarists on opposite sides, or a rhythm guitar doubled left and right under a centred solo. It can't help when both guitars are in the middle, or on mono recordings. Anything the AI wrongly put in the guitar part (often keys) is split along with it.
+
+### Lead and backing vocals
+
+**Split vocals Lead / Backing** works the same way on the vocals. The lead vocal is nearly always in the centre of the mix, while backing vocals, harmonies and doubled vocals are usually spread to the sides:
+
+- **Lead vocal** – the centre. Solo it to learn the melody, or turn it off to sing the lead over the backing vocals.
+- **Backing vocals** – the sides. Solo it to hear the harmonies clearly.
+
+Backing vocals that are mixed in the centre stay with the lead, and a wide reverb on the lead vocal partly ends up under Backing vocals.
 
 ## Tips
 
