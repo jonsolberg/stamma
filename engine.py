@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.8.3"
+APP_VERSION = "1.8.4"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -671,7 +671,16 @@ class Engine:
         g.update(stems[:, di], next_pos - L, self.click_mode, self.manual_bpm, self.tap_anchor,
                  bass=bass, harmony=harmony)
         self.detected_bpm = g.tracker.bpm
+        if not self.click_ready():
+            return np.zeros(length, np.float32)  # stay quiet until the tempo has settled
         return g.render(next_pos, length, self.tick, self.accent)
+
+    def click_ready(self):
+        """True when the click plays: always when set by hand, with Auto tempo once it has locked."""
+        g = getattr(self, "beat_grid", None)
+        if g is None or g.anchor is None:
+            return False
+        return self.click_mode != "auto" or (g.locked and bool(g.fit_pts))
 
     def _work(self):
         H, F, L, R = self.hop, self.fade, self.left, self.right

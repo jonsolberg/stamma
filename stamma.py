@@ -834,7 +834,7 @@ class ClickCard(StemCard):
         g = getattr(e, "beat_grid", None)
         pp = e.play_pos
         now = time.monotonic()
-        if g is None or pp is None or g.anchor is None or not g.period or now - pp[0] > 1.0:
+        if g is None or pp is None or not e.click_ready() or not g.period or now - pp[0] > 1.0:
             return 0.0
         frac = g.phase(e._pos_at(now))
         return 0.0 if frac is None else float(np.exp(-frac * 7.0))
