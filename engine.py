@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.8.5"
+APP_VERSION = "1.8.6"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -687,12 +687,14 @@ class Engine:
         """A second of no music at all ends the song: Auto tempo starts over for the next one."""
         m = music.mean(axis=1)
         n = 1024
+        ended = False
         for i in range(0, len(m), n):
             if float(np.sqrt(np.mean(m[i:i + n] ** 2))) < self.SILENT:
                 self._silent_len = getattr(self, "_silent_len", 0) + len(m[i:i + n])
+                ended = ended or self._silent_len > SR
             else:
                 self._silent_len = 0
-        if self._silent_len > SR and self.click_mode == "auto":
+        if ended and self.click_mode == "auto":
             g = getattr(self, "beat_grid", None)
             if g is not None and (g.period is not None or g.tracker.bpm is not None):
                 g.reset()

@@ -148,8 +148,7 @@ class BeatGrid:
     breaks, and keeps track of the bar (time signature and beat 1)."""
 
     LOCK_AFTER = 3          # agreeing estimates in a row before the tempo locks
-    CHANGE_AFTER = 5        # disagreeing confident estimates in a row before a locked tempo changes
-    NEW_SONG_SILENCE = 4.0  # seconds without drums that end the song (the lock is released)
+    CHANGE_AFTER = 2        # disagreeing tempo estimates in a row that start the tempo over
 
     def __init__(self, sr):
         self.sr = sr
@@ -169,7 +168,8 @@ class BeatGrid:
         self.kick = {}          # beat number -> kick strength
         self.fit_pts = {}       # beat number -> where that beat is, while following the drums
         self.fit_period = None  # the period the fit started from
-        self.unsure = 0         # blocks in a row where the drums didn't match the beat
+        self.unsure = 0         # 1 while the drums don't match the beat
+        self._off = []
         self._misses = 0
 
     # -- positions ---------------------------------------------------------------
@@ -197,6 +197,7 @@ class BeatGrid:
         self.anchor = None
         self.anchor_k = 0
         self.unsure = 0
+        self._off = []
         self.tracker = TempoTracker(self.sr)
         self.locked = False
         self._recent, self._other = [], []
@@ -216,9 +217,7 @@ class BeatGrid:
         if quiet:
             if self.silent_since is None:
                 self.silent_since = start + len(mono)
-            elif start + len(mono) - self.silent_since > self.NEW_SONG_SILENCE * sr and mode == "auto":
-                self.reset()
-            return  # nothing to learn from silence – the grid just carries on
+            return  # a break in the drums: the grid just carries on (silence in the music ends the song)
         self.silent_since = None
         self.tracker.update(drums, start)
         bpm = self.tracker.bpm if self.tracker.confidence > 0.08 else None
@@ -249,18 +248,17 @@ class BeatGrid:
                 if self.period:
                     self._follow_phase(strength=0.5)
             else:
-                locked_bpm = 60 * sr / self.period
+                locked_bpm = 60 * sr / self.fit_period if self.fit_period else 60 * sr / self.period
                 if bpm and min(abs(bpm / locked_bpm - r) for r in (0.5, 1, 2)) > 0.04:
-                    self._other = (self._other + [bpm])[-self.CHANGE_AFTER:]
-                    if (len(self._other) == self.CHANGE_AFTER
-                            and max(self._other) / min(self._other) < 1.03):
-                        self.period = 60 * sr / float(np.mean(self._other))
-                        self.anchor, self.fit_pts = None, {}
-                        self.kick = {}
-                        self._other = []
+                    self._other.append(bpm)  # the drums say another tempo
+                    if len(self._other) >= self.CHANGE_AFTER:
+                        self.reset()  # a new song or a new tempo: find it from scratch
+                        return
                 else:
                     self._other = []
                 self._track_locked()
+                if self._other:
+                    self.unsure = 1  # quiet until the drums agree again
         # (finding the bar and accenting beat 1 was tried, but was not reliable enough)
 
     def _set_anchor(self, pos, exact=False):
@@ -346,10 +344,12 @@ class BeatGrid:
             del self.fit_pts[k]
         self.anchor, self.anchor_k, self.period = self.fit_pts[last], last, period
         if hits + misses >= 3:
-            # most beats without a drum hit: another song, or the beat has moved
-            off = hits < 0.4 * (hits + misses) or (len(errs) >= 3 and float(np.median(errs)) > 0.07)
-            self.unsure = self.unsure + 1 if off else 0
-            if self.unsure >= 2:
+            # drums that don't fit the beat (another song); no drums at all is just a break
+            off = ((len(errs) >= 4 and float(np.median(errs)) > 0.07)
+                   or abs(period / self.fit_period - 1) > 0.035)
+            self._off = (self._off + [off])[-3:]
+            self.unsure = 1 if off else 0
+            if sum(self._off) >= 2:  # two of the last three blocks: a new song
                 self.reset()
 
     # -- the bar -------------------------------------------------------------------
