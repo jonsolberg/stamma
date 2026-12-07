@@ -16,6 +16,7 @@
 - **Split vocals** into lead (centre) and backing vocals (sides)
 - **Split guitar** into left, centre and right – often rhythm guitars on the sides, the lead in the centre
 - **Original** button to compare with the unprocessed music
+- **Record** the mix you hear, each part as its own file, or both – as WAV, FLAC or MP3
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
 
 The AI ([Demucs](https://github.com/adefossez/demucs), model `htdemucs_6s`) needs to hear a little ahead, so **the sound is 3–8 seconds behind the music**. A message over the mixer shows when music is about to start or stop.
@@ -39,10 +40,11 @@ To listen normally again, set the music app's output back to *Default*.
 | **All / None** | Turn every part on or off |
 | **Split guitar / Split vocals** | Replace the channel with Guitar L, C, R or Lead vocal, Backing vocals |
 | **Original** | Play the unprocessed music |
+| **Record** | Save the *Mix*, *Each part* or *Mix + parts* as WAV, FLAC or MP3 in *Music\\Stämma* (**Recordings** opens the folder) |
 | **Delay** | Low (3 s), Normal (5 s) or Safe (8 s) – shorter needs a faster computer |
 | **Quality** | High runs the AI twice per block for a little less bleed – for the graphics card version |
 
-**Keyboard:** `1`–`9` turn channels on and off from left to right (the number is shown on each channel) · `Shift`+number solo · `A` all · `G` split guitar · `V` split vocals · `O` original · `Space` start/stop
+**Keyboard:** `1`–`9` turn channels on and off from left to right (the number is shown on each channel) · `Shift`+number solo · `A` all · `G` split guitar · `V` split vocals · `O` original · `R` record · `Space` start/stop
 
 The splits use where the sound sits in the stereo mix, so they work best on mixes with the lead in the centre and other parts on the sides, and not at all on mono recordings. Guitar and keys are the hardest parts for the AI and can bleed into each other.
 

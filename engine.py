@@ -24,6 +24,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import json
 import os
+import queue
+import wave
 import sys
 import threading
 import time
@@ -32,7 +34,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.4.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -238,6 +240,126 @@ class StemFifo:
 
 
 # ---------------------------------------------------------------------------
+# Recording
+# ---------------------------------------------------------------------------
+
+def _safe(name):
+    return "".join(c for c in name if c.isalnum() or c in " ._-").strip() or "part"
+
+
+class Recorder:
+    """Writes what is played to WAV files, away from the audio thread.
+
+    mix:   one file with exactly what you hear
+    parts: one file per channel, at full volume whether it is on or not
+    """
+
+    FORMATS = ("WAV", "FLAC", "MP3")
+
+    def __init__(self, folder, mix=True, parts=(), fmt="WAV"):
+        self.fmt = fmt
+        stamp = time.strftime("%Y-%m-%d %H.%M.%S")
+        os.makedirs(folder, exist_ok=True)
+        self.paths = []
+        self.mix_file = None
+        if mix:
+            self.mix_file = self._open(os.path.join(folder, f"Stämma {stamp}.wav"))
+        self.parts = list(parts)  # (track index, label)
+        self.part_files = []
+        if self.parts:
+            sub = os.path.join(folder, f"Stämma {stamp} parts")
+            os.makedirs(sub, exist_ok=True)
+            self.part_files = [self._open(os.path.join(sub, f"{i + 1:02d} {_safe(label)}.wav"))
+                               for i, (_, label) in enumerate(self.parts)]
+        self.folder = folder
+        self.frames = 0
+        self.q = queue.Queue()
+        self.error = None
+        self.thread = threading.Thread(target=self._write, daemon=True)
+        self.thread.start()
+
+    def _open(self, path):
+        w = wave.open(path, "wb")
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        self.paths.append(path)
+        return w
+
+    @staticmethod
+    def _pcm(x):
+        return (np.clip(x, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+    def feed(self, mix, blk):
+        """Called from the audio callback: only queues copies."""
+        parts = blk[:, [i for i, _ in self.parts]].copy() if self.parts else None
+        self.q.put((mix.copy(), parts))
+        self.frames += len(mix)
+
+    def _write(self):
+        while True:
+            item = self.q.get()
+            if item is None:
+                break
+            mix, parts = item
+            try:
+                if self.mix_file:
+                    self.mix_file.writeframes(self._pcm(mix))
+                for k, f in enumerate(self.part_files):
+                    f.writeframes(self._pcm(parts[:, k]))
+            except Exception as e:
+                self.error = f"{type(e).__name__}: {e}"
+                log(traceback.format_exc())
+                break
+
+    def stop(self):
+        """Finish the files; FLAC and MP3 are converted from the WAV files. Returns the paths."""
+        self.q.put(None)
+        self.thread.join(timeout=10)
+        for f in ([self.mix_file] if self.mix_file else []) + self.part_files:
+            try:
+                f.close()
+            except Exception:
+                pass
+        if self.fmt == "WAV":
+            return self.paths
+        out = []
+        for path in self.paths:
+            try:
+                out.append(convert_wav(path, self.fmt))
+                os.remove(path)
+            except Exception as e:
+                log(traceback.format_exc())
+                self.error = f"Could not save as {self.fmt}, kept the WAV file: {e}"
+                out.append(path)
+        return out
+
+
+def convert_wav(path, fmt):
+    """Convert a 16-bit stereo WAV file to FLAC or MP3 next to it. Returns the new path."""
+    with wave.open(path, "rb") as w:
+        pcm = w.readframes(w.getnframes())
+    new = os.path.splitext(path)[0] + "." + fmt.lower()
+    if fmt == "FLAC":
+        import soundfile
+        data = np.frombuffer(pcm, "<i2").reshape(-1, 2)
+        soundfile.write(new, data, SR, format="FLAC", subtype="PCM_16")
+    elif fmt == "MP3":
+        import lameenc
+        enc = lameenc.Encoder()
+        enc.set_bit_rate(320)
+        enc.set_in_sample_rate(SR)
+        enc.set_channels(2)
+        enc.set_quality(2)
+        with open(new, "wb") as f:
+            f.write(enc.encode(pcm))
+            f.write(enc.flush())
+    else:
+        raise ValueError(fmt)
+    return new
+
+
+# ---------------------------------------------------------------------------
 # Separation engine
 # ---------------------------------------------------------------------------
 
@@ -268,6 +390,7 @@ class Engine:
         self.last_output_sound = 0.0  # when music was last played out
         self.measured_latency = None  # seconds from input onset to output onset, once seen
         self.shifts = 0
+        self.recorder = None
         self.started_at = 0.0
         self.last_output = 0.0  # time.monotonic() of the last playback callback
 
@@ -367,7 +490,16 @@ class Engine:
         wait = (hop + getattr(self, "fade", 0) + getattr(self, "right", SR)) / SR
         return wait + PREFILL + max(self.load, 0.3) * hop / SR + 0.3
 
+    def start_recording(self, folder, mix=True, parts=(), fmt="WAV"):
+        self.recorder = Recorder(folder, mix, parts, fmt)
+        return self.recorder
+
+    def stop_recording(self):
+        rec, self.recorder = self.recorder, None
+        return rec.stop() if rec else []
+
     def stop(self):
+        self.stop_recording()
         self.running = False
         for s in (self.in_stream, self.out_stream):
             if s is not None:
@@ -425,6 +557,9 @@ class Engine:
             self.prev_gvec = g
         np.clip(mix, -1.0, 1.0, out=mix)
         outdata[:] = mix
+        rec = self.recorder
+        if rec is not None:
+            rec.feed(mix, blk)
 
     def _work(self):
         H, F, L, R = self.hop, self.fade, self.left, self.right

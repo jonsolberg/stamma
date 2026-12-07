@@ -9,7 +9,7 @@ datas += collect_data_files("demucs")
 hiddenimports = [
     "demucs.apply", "demucs.hf", "demucs.htdemucs", "demucs.hdemucs", "demucs.demucs",
     "demucs.transformer", "demucs.spec", "demucs.states", "demucs.utils",
-    "safetensors", "safetensors.torch", "yaml",
+    "safetensors", "safetensors.torch", "yaml", "soundfile", "lameenc",
 ]
 
 a = Analysis(

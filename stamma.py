@@ -25,7 +25,7 @@ import threading
 import traceback
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, QObject, Signal, QUrl, QRectF, QPointF, QSize
+from PySide6.QtCore import Qt, QTimer, QObject, Signal, QUrl, QRectF, QPointF, QSize, QStandardPaths
 from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPixmap,
                            QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton,
@@ -157,6 +157,18 @@ def _icon_path(kind):
         p.moveTo(12, 11)
         p.lineTo(12, 4)
         return p, False
+    if kind == "rec":
+        p.addEllipse(QRectF(6, 6, 12, 12))
+        return p, True
+    if kind == "folder":
+        p.moveTo(3.5, 7)
+        p.lineTo(9.5, 7)
+        p.lineTo(11.5, 9)
+        p.lineTo(20.5, 9)
+        p.lineTo(20.5, 18.5)
+        p.lineTo(3.5, 18.5)
+        p.closeSubpath()
+        return p, False
     if kind == "wave":
         for x, h in ((5, 4), (8.5, 10), (12, 14), (15.5, 8), (19, 5)):
             p.moveTo(x, 12 - h / 2)
@@ -244,6 +256,8 @@ QPushButton:disabled {{ color: {DIM}; }}
 QPushButton#seg {{ border-radius: 0; padding: 7px 14px; }}
 QPushButton#segL {{ border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: none; }}
 QPushButton#segR {{ border-top-left-radius: 0; border-bottom-left-radius: 0; }}
+QPushButton#rec:checked {{ background: {rgba(RED, 0.18)}; border-color: {rgba(RED, 0.7)}; color: {RED}; }}
+QComboBox#small {{ min-width: 0; padding: 6px 8px; }}
 QPushButton#toggle:checked {{ background: {rgba(ACCENT, 0.16)}; border-color: {rgba(ACCENT, 0.6)}; color: {ACCENT}; }}
 QPushButton#start {{
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #F6B850, stop:1 #EE9F2C);
@@ -674,6 +688,7 @@ class ProgressBar(QWidget):
 
 
 class Bridge(QObject):
+    saved = Signal(str)
     status = Signal(str)
     started = Signal()
     failed = Signal(str)
@@ -696,6 +711,7 @@ class MainWindow(QWidget):
         self.bridge.status.connect(self._set_status)
         self.bridge.started.connect(self._started)
         self.bridge.failed.connect(self._failed)
+        self.bridge.saved.connect(self._saved)
         self.settings = self._load_settings()
         self.loading = False
         self._load_text = "Loading the AI model…"
@@ -828,6 +844,32 @@ class MainWindow(QWidget):
         self.vsplit_btn.toggled.connect(lambda on: self._split_changed("vocals", on))
         quick.addWidget(self.vsplit_btn)
         quick.addStretch()
+        self.rec_btn = QPushButton("Record")
+        self.rec_btn.setObjectName("rec")
+        self.rec_btn.setIcon(make_icon("rec", RED, 13))
+        self.rec_btn.setIconSize(QSize(13, 13))
+        self.rec_btn.setCheckable(True)
+        self.rec_btn.setEnabled(False)
+        self.rec_btn.setCursor(Qt.PointingHandCursor)
+        self.rec_btn.setToolTip("Record to Music\\Stämma while Stämma is running (R)")
+        self.rec_btn.toggled.connect(self._record)
+        self.rec_what = QComboBox()
+        self.rec_what.setObjectName("small")
+        self.rec_what.addItems(["Mix", "Each part", "Mix + parts"])
+        self.rec_what.setToolTip("Mix: exactly what you hear, in one file.\n"
+                                 "Each part: one file per channel at full volume, to mix yourself later.")
+        self.rec_fmt = QComboBox()
+        self.rec_fmt.setObjectName("small")
+        self.rec_fmt.addItems(list(E.Recorder.FORMATS))
+        self.rec_fmt.setToolTip("WAV and FLAC are lossless, MP3 is smaller (320 kbit/s)")
+        if self.settings.get("rec_what") in ("Mix", "Each part", "Mix + parts"):
+            self.rec_what.setCurrentText(self.settings["rec_what"])
+        if self.settings.get("rec_format") in E.Recorder.FORMATS:
+            self.rec_fmt.setCurrentText(self.settings["rec_format"])
+        for w in (self.rec_btn, self.rec_what, self.rec_fmt):
+            quick.addWidget(w)
+            quick.addSpacing(6)
+        quick.addSpacing(10)
         self.orig_btn = QPushButton("Original")
         self.orig_btn.setObjectName("toggle")
         self.orig_btn.setIcon(make_icon("wave", MUTED, 15))
@@ -845,6 +887,8 @@ class MainWindow(QWidget):
             QShortcut(QKeySequence(f"Shift+{i + 1}"), self, activated=lambda i=i: self._key_channel(i, True))
         QShortcut(QKeySequence("A"), self, activated=self.all_on)
         QShortcut(QKeySequence("O"), self, activated=self.orig_btn.toggle)
+        QShortcut(QKeySequence("R"), self,
+                  activated=lambda: self.rec_btn.isEnabled() and self.rec_btn.toggle())
         QShortcut(QKeySequence("G"), self, activated=self.split_btn.toggle)
         QShortcut(QKeySequence("V"), self, activated=self.vsplit_btn.toggle)
         QShortcut(QKeySequence("Space"), self, activated=self.toggle)
@@ -917,6 +961,14 @@ class MainWindow(QWidget):
         sb.addWidget(self.load_bar)
         sb.addSpacing(4)
         sb.addWidget(self.status, 1)
+        recs = QPushButton("Recordings")
+        recs.setObjectName("link")
+        recs.setIcon(make_icon("folder", MUTED, 14))
+        recs.setIconSize(QSize(14, 14))
+        recs.setCursor(Qt.PointingHandCursor)
+        recs.setToolTip(self.rec_folder())
+        recs.clicked.connect(self._open_recordings)
+        sb.addWidget(recs)
         sb.addWidget(about)
         root.addLayout(sb)
         self._set_pill("Ready", MUTED)
@@ -1007,6 +1059,8 @@ class MainWindow(QWidget):
             "volume": {n: c.slider.value() for n, c in self.cards.items()},
             "split_guitar": self.split_btn.isChecked(),
             "split_vocals": self.vsplit_btn.isChecked(),
+            "rec_what": self.rec_what.currentText(),
+            "rec_format": self.rec_fmt.currentText(),
             "quality": self.quality_box.currentText(),
         }
         try:
@@ -1152,6 +1206,9 @@ class MainWindow(QWidget):
             self.chip.setText("Idle")
             self.load_bar.set_value(0)
         self.start_btn.setText("Stop" if running else "Start")
+        if not running and self.rec_btn.isChecked():
+            self.rec_btn.setChecked(False)
+        self.rec_btn.setEnabled(running)
         self.start_btn.setProperty("running", "true" if running else "false")
         self.start_btn.style().unpolish(self.start_btn)
         self.start_btn.style().polish(self.start_btn)
@@ -1162,6 +1219,7 @@ class MainWindow(QWidget):
         if self.loading:
             return
         if self.engine.running:
+            self.rec_btn.setChecked(False)
             self.engine.stop()
             self._set_running(False)
             self._set_status("Stopped.")
@@ -1233,6 +1291,8 @@ class MainWindow(QWidget):
         elif e.running and not self.loading:
             import time
             now = time.monotonic()
+            if now < getattr(self, "_sticky_until", 0):
+                return
             if now - e.last_output > 3:
                 e.stop()
                 self._set_running(False)
@@ -1250,6 +1310,10 @@ class MainWindow(QWidget):
                                  "Play some music, and in the Volume mixer set your music app's "
                                  "output to “CABLE Input”.")
                 return
+            rec = e.recorder
+            if rec is not None:
+                secs = int(rec.frames / E.SR)
+                self._set_pill(f"Recording {secs // 60}:{secs % 60:02d}", RED)
             dev = "graphics card" if e.device == "cuda" else "processor"
             load = int(e.load * 100)
             self.chip.setText("Graphics card" if e.device == "cuda" else "Processor")
@@ -1261,7 +1325,69 @@ class MainWindow(QWidget):
                 msg += " · Too slow for this delay. Stop, choose a longer delay and start again."
             self._set_status(msg)
 
+    # -- recording ------------------------------------------------------------------------
+    def rec_folder(self):
+        music = QStandardPaths.writableLocation(QStandardPaths.MusicLocation) or os.path.expanduser("~")
+        return os.path.join(music, "Stämma")
+
+    def _open_recordings(self):
+        os.makedirs(self.rec_folder(), exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.rec_folder()))
+
+    def _record(self, on):
+        e = self.engine
+        if on:
+            if not e.running:
+                self.rec_btn.setChecked(False)
+                return
+            what = self.rec_what.currentText()
+            parts = []
+            if what != "Mix":
+                parts = [(TRACKS.index(n), self.cards[n].label) for n in self.visible()]
+            try:
+                e.start_recording(self.rec_folder(), mix=what != "Each part", parts=parts,
+                                  fmt=self.rec_fmt.currentText())
+            except Exception as ex:
+                E.log(traceback.format_exc())
+                self.rec_btn.blockSignals(True)
+                self.rec_btn.setChecked(False)
+                self.rec_btn.blockSignals(False)
+                QMessageBox.warning(self, APP_NAME, f"Could not start recording:\n\n{ex}")
+                return
+            self.rec_what.setEnabled(False)
+            self.rec_fmt.setEnabled(False)
+            self._set_pill("Recording 0:00", RED)
+        else:
+            rec, e.recorder = e.recorder, None
+            self.rec_what.setEnabled(True)
+            self.rec_fmt.setEnabled(True)
+            self._set_pill("Listening", GREEN) if e.running else None
+            if rec is None:
+                return
+            import time
+            self._sticky_until = time.monotonic() + 60
+            self._set_status("Saving the recording…")
+
+            def finish():
+                paths = rec.stop()
+                secs = int(rec.frames / E.SR)
+                msg = (f"Saved {len(paths)} file{'s' if len(paths) != 1 else ''} "
+                       f"({secs // 60}:{secs % 60:02d}) in {self.rec_folder()}")
+                if rec.error:
+                    msg += " · " + rec.error
+                self.bridge.saved.emit(msg)
+
+            threading.Thread(target=finish, daemon=True).start()
+
+    def _saved(self, msg):
+        import time
+        self._sticky_until = time.monotonic() + 10  # keep the message visible for a while
+        self._set_status(msg)
+
     def closeEvent(self, ev):
+        rec, self.engine.recorder = self.engine.recorder, None
+        if rec is not None:
+            rec.stop()
         self._save_settings()
         self.engine.stop()
         super().closeEvent(ev)
@@ -1280,6 +1406,11 @@ def selftest(out_file):
         y2 = eng.separate(x[: int((eng.segment - E.MAX_SHIFT) * E.SR) - 16])
         assert np.isfinite(y2).all()
         eng.shifts = 0
+        import tempfile
+        for fmt in ("MP3", "FLAC"):  # the encoders are bundled
+            rec = E.Recorder(tempfile.mkdtemp(), True, [], fmt)
+            rec.feed(x[:E.SR], np.zeros((E.SR, len(E.TRACKS), 2), np.float32))
+            assert rec.stop()[0].endswith("." + fmt.lower()) and not rec.error, rec.error
         voc = E.split_vocals(y[:, 0])
         assert np.allclose(voc.sum(axis=1), y[:, 0], atol=1e-4)
         parts = E.split_guitar(y[:, 3])
