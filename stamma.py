@@ -607,6 +607,13 @@ class MainWindow(QWidget):
             self._set_running(False)
             self._set_status("Stopped because of an error: " + err)
         elif e.running and not self.loading:
+            import time
+            silent = time.monotonic() - max(e.last_input_sound, e.started_at)
+            if silent > 3:
+                self._set_status("No sound is coming from “" + self.in_box.currentText() + "”. "
+                                 "Play some music, and in the Volume mixer set your music app's "
+                                 "output to “CABLE Input”.")
+                return
             dev = "graphics card" if e.device == "cuda" else "processor"
             load = int(e.load * 100)
             msg = f"Separating on the {dev} · load {load} %"

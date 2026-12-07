@@ -32,7 +32,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -206,6 +206,8 @@ class Engine:
         self.skips = 0
         self.primed = False
         self.levels = np.zeros(self.ntracks, np.float32)
+        self.last_input_sound = 0.0  # time.monotonic() when the input last had sound
+        self.started_at = 0.0
 
     # -- model --------------------------------------------------------------
     def load_model(self, progress=lambda s: None):
@@ -269,6 +271,8 @@ class Engine:
         self.load = 0.0
         self.error = None
         self.prev_gvec = self.gvec.copy()
+        self.started_at = time.monotonic()
+        self.last_input_sound = 0.0
 
         in_ch = min(2, sd.query_devices(in_dev)["max_input_channels"])
         self.running = True
@@ -303,6 +307,8 @@ class Engine:
             self.worker = None
 
     def _in_cb(self, indata, frames, t, status):
+        if float(np.abs(indata).max()) > 1e-4:
+            self.last_input_sound = time.monotonic()
         if indata.shape[1] == 1:
             self.ring.write(np.repeat(indata, 2, axis=1))
         else:
