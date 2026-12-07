@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -240,7 +240,7 @@ class StemFifo:
             return out
 
 
-from tempo import TempoTracker, render_clicks, make_tick  # noqa: E402
+from tempo import BeatGrid, make_tick, make_accent  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Recording
@@ -420,7 +420,6 @@ class Engine:
         self.click_mode = "auto"
         self.manual_bpm = 120.0
         self.tap_anchor = None    # absolute input position of a tapped beat
-        self.grid = None          # (anchor position, period in samples) used for the clicks
         self.detected_bpm = None
         self.seg_map = collections.deque(maxlen=64)  # (fifo write index, input position)
         self.play_pos = None      # (time.monotonic(), input position) of the latest output block
@@ -499,9 +498,10 @@ class Engine:
         self.measured_latency = None
         self.last_output = time.monotonic()
         self.out_latency = 0.0
-        self.tracker = TempoTracker(SR)
+        self.beat_grid = BeatGrid(SR)
+        self.beat_grid.set_meter(getattr(self, "meter_choice", "Auto"))
         self.tick = make_tick(SR)
-        self.grid = None
+        self.accent = make_accent(SR)
         self.tap_anchor = None
         self.detected_bpm = None
         self.seg_map.clear()
@@ -616,12 +616,16 @@ class Engine:
             self.preroll.append((mix.copy(), blk.copy()))
 
     # -- click track ---------------------------------------------------------------
+    def _pos_at(self, when):
+        """The input position being heard at time.monotonic() `when`."""
+        pp = self.play_pos
+        return None if pp is None else pp[1] + (when - pp[0]) * SR
+
     def tap(self, when):
         """A tap at time.monotonic() `when`: sets the tempo and the beat by hand."""
-        pp = self.play_pos
-        if pp is None:
+        pos = self._pos_at(when)
+        if pos is None:
             return
-        pos = pp[1] + (when - pp[0]) * SR
         taps = [t for t in getattr(self, "_taps", []) if pos - t < 2.5 * SR] + [pos]
         self._taps = taps[-8:]
         if len(self._taps) >= 2:
@@ -631,42 +635,39 @@ class Engine:
                 self.click_mode = "manual"
         self.tap_anchor = pos
 
+    def set_downbeat(self, when):
+        """The beat heard at time.monotonic() `when` is beat 1."""
+        pos = self._pos_at(when)
+        if pos is not None and getattr(self, "beat_grid", None):
+            self.beat_grid.set_downbeat(pos)
+
+    def set_meter(self, choice):
+        if getattr(self, "beat_grid", None):
+            self.beat_grid.set_meter(choice)
+        self.meter_choice = choice
+
     def current_bpm(self):
         if self.click_mode == "manual":
             return self.manual_bpm
-        return self.detected_bpm
+        g = getattr(self, "beat_grid", None)
+        return g.bpm if g else None
+
+    def click_state(self):
+        """(bpm, locked, meter, detected meter, beat in bar now) for the display."""
+        g = getattr(self, "beat_grid", None)
+        if g is None:
+            return None, False, 4, None, None
+        pp = self.play_pos
+        beat = g.beat_in_bar(self._pos_at(time.monotonic())) if pp else None
+        return self.current_bpm(), g.locked, g.meter, g.detected_meter, beat
 
     def _click(self, stems, next_pos, L, length):
         """Click audio for input positions [next_pos, next_pos + length)."""
         di = [n for n, _, _ in STEMS].index("drums")
-        self.tracker.update(stems[:, di], next_pos - L)
-        if self.tracker.bpm:
-            self.detected_bpm = self.tracker.bpm
-        bpm = self.current_bpm()
-        if not bpm:
-            return np.zeros(length, np.float32)
-        period = 60 * SR / bpm
-        if self.click_mode == "manual" and self.tap_anchor is not None:
-            anchor = self.tap_anchor
-        else:
-            anchor = self.tracker.beat_anchor(period)
-            if anchor is None and self.grid:
-                anchor = self.grid[0]
-        if anchor is None:
-            return np.zeros(length, np.float32)
-        if self.grid and abs(self.grid[1] - period) / period < 0.03:
-            # keep the beat steady: move only part of the way towards the new estimate
-            old_a, old_p = self.grid
-            k = np.round((anchor - old_a) / old_p)
-            predicted = old_a + k * old_p
-            err = anchor - predicted
-            if self.click_mode == "manual" and self.tap_anchor is not None:
-                anchor = anchor  # a tap is exact
-            else:
-                anchor = predicted + 0.3 * err
-            period = 0.8 * old_p + 0.2 * period if self.click_mode == "auto" else period
-        self.grid = (anchor, period)
-        return render_clicks(next_pos, length, anchor, period, SR, self.tick)
+        g = self.beat_grid
+        g.update(stems[:, di], next_pos - L, self.click_mode, self.manual_bpm, self.tap_anchor)
+        self.detected_bpm = g.tracker.bpm
+        return g.render(next_pos, length, self.tick, self.accent)
 
     def _work(self):
         H, F, L, R = self.hop, self.fade, self.left, self.right

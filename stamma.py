@@ -734,6 +734,21 @@ class ClickCard(StemCard):
         self.half.clicked.connect(lambda: self._scale(0.5))
         self.dbl.clicked.connect(lambda: self._scale(2.0))
         self.tap_btn.clicked.connect(self.tap)
+        sig = QHBoxLayout()
+        sig.setSpacing(4)
+        self.sig_box = QComboBox()
+        self.sig_box.setObjectName("small")
+        self.sig_box.addItems(["Auto", "2/4", "3/4", "4/4", "5/4", "6/8", "7/8"])
+        self.sig_box.setToolTip("Time signature: beat 1 of each bar gets a higher click")
+        self.sig_box.currentTextChanged.connect(engine.set_meter)
+        self.one = QPushButton("1")
+        self.one.setObjectName("mini")
+        self.one.setFixedWidth(30)
+        self.one.setCursor(Qt.PointingHandCursor)
+        self.one.setToolTip("Press on the first beat of a bar to set where bars start (B)")
+        self.one.clicked.connect(self.downbeat)
+        sig.addWidget(self.sig_box, 1)
+        sig.addWidget(self.one)
         self.auto = QPushButton("Auto tempo")
         self.auto.setObjectName("toggle")
         self.auto.setCheckable(True)
@@ -741,12 +756,18 @@ class ClickCard(StemCard):
         self.auto.setCursor(Qt.PointingHandCursor)
         self.auto.setToolTip("Find the tempo and the beat from the drums")
         self.auto.toggled.connect(self._auto)
+        self.beats = QLabel("")
+        self.beats.setAlignment(Qt.AlignCenter)
+        self.beats.setStyleSheet(f"color: {ACCENT}; font-size: 11px; letter-spacing: 3px;")
+        self.beats.setToolTip("Beat in the bar – the big dot is beat 1's click")
         box.addWidget(self.bpm)
         box.addWidget(self.mode)
+        box.addWidget(self.beats)
         box.addLayout(row)
+        box.addLayout(sig)
         box.addWidget(self.auto)
         lay.insertLayout(3, box)
-        self.slider.setMinimumHeight(110)
+        self.slider.setMinimumHeight(80)
 
     def _typed(self, v):
         if self.bpm.hasFocus():
@@ -771,6 +792,11 @@ class ClickCard(StemCard):
             self.auto.setChecked(False)
         self.refresh()
 
+    def downbeat(self):
+        import time
+        self.engine.set_downbeat(time.monotonic())
+        self.refresh()
+
     def _auto(self, on):
         self.engine.click_mode = "auto" if on else "manual"
         if on:
@@ -781,15 +807,21 @@ class ClickCard(StemCard):
 
     def refresh(self):
         e = self.engine
-        bpm = e.manual_bpm if e.click_mode == "manual" else e.detected_bpm
+        bpm, locked, meter, detected, beat = e.click_state()
         if not self.bpm.hasFocus():
             self.bpm.blockSignals(True)
             self.bpm.setValue(bpm or e.manual_bpm)
             self.bpm.blockSignals(False)
         if e.click_mode == "auto":
-            self.mode.setText("BPM · auto" if bpm else "BPM · listening…")
+            what = ("locked" if locked else "finding…") if bpm else "listening…"
         else:
-            self.mode.setText("BPM · tapped" if e.tap_anchor is not None else "BPM · manual")
+            what = "tapped" if e.tap_anchor is not None else "manual"
+        sig = f"{meter}/{8 if self.sig_box.currentText() in ('6/8', '7/8') else 4}"
+        if self.sig_box.currentText() == "Auto" and detected is None:
+            sig = "?/4"
+        self.mode.setText(f"{what} · {sig}")
+        self.beats.setText("".join("●" if i == beat else "○" for i in range(1, meter + 1))
+                           if beat and e.running else "")
 
 
 class Bridge(QObject):
@@ -907,6 +939,9 @@ class MainWindow(QWidget):
         self.cards["click"] = self.click_card
         grid.addWidget(self.click_card)
         QShortcut(QKeySequence("T"), self, activated=self.click_card.tap)
+        QShortcut(QKeySequence("B"), self, activated=self.click_card.downbeat)
+        if self.settings.get("meter") in ("Auto", "2/4", "3/4", "4/4", "5/4", "6/8", "7/8"):
+            self.click_card.sig_box.setCurrentText(self.settings["meter"])
         QShortcut(QKeySequence("C"), self, activated=lambda: self._key_toggle("click"))
         for n, _ in GUITAR_SPLIT:
             self.cards[n].setToolTip({"guitar_l": "Guitar on the left of the mix",
@@ -1198,6 +1233,7 @@ class MainWindow(QWidget):
             "rec_format": self.rec_fmt.currentText(),
             "rec_ableton": self.rec_als.isChecked(),
             "rec_auto": self.auto_btn.isChecked(),
+            "meter": self.click_card.sig_box.currentText(),
             "quality": self.quality_box.currentText(),
         }
         try:

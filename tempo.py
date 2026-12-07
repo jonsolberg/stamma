@@ -125,3 +125,222 @@ def render_clicks(start, length, anchor, period, sr, tick):
 def make_tick(sr):
     t = np.arange(int(0.03 * sr)) / sr
     return (0.6 * np.sin(2 * np.pi * 1600 * t) * np.exp(-t * 140)).astype(np.float32)
+
+
+def low_onset_envelope(x):
+    """Onset strength of the lowest frequencies (kick drum) per frame."""
+    if len(x) < N_FFT * 2:
+        return np.zeros(1, np.float32)
+    n = 1 + (len(x) - N_FFT) // HOP
+    idx = np.arange(N_FFT)[None, :] + HOP * np.arange(n)[:, None]
+    frames = x[idx] * np.hanning(N_FFT)[None, :]
+    low = (np.abs(np.fft.rfft(frames, axis=1))[:, 1:5] ** 2).sum(axis=1)  # energy at about 40–170 Hz
+    flux = np.maximum(np.diff(low, prepend=low[:1]), 0)
+    return np.sqrt(flux).astype(np.float32)
+
+
+class BeatGrid:
+    """A steady beat grid for the click: locks onto a tempo, keeps going through
+    breaks, and keeps track of the bar (time signature and beat 1)."""
+
+    LOCK_AFTER = 3          # agreeing estimates in a row before the tempo locks
+    CHANGE_AFTER = 5        # disagreeing confident estimates in a row before a locked tempo changes
+    NEW_SONG_SILENCE = 4.0  # seconds without drums that end the song (the lock is released)
+
+    def __init__(self, sr):
+        self.sr = sr
+        self.tracker = TempoTracker(sr)
+        self.period = None      # samples per beat
+        self.anchor = None      # position of beat number anchor_k
+        self.anchor_k = 0
+        self.locked = False
+        self._recent = []       # recent tempo estimates while not locked
+        self._other = []        # disagreeing estimates while locked
+        self.silent_since = None
+        self.meter_choice = "Auto"   # "Auto" or "3/4" etc.
+        self.meter = 4
+        self.detected_meter = None
+        self.downbeat_k = 0
+        self.downbeat_manual = False
+        self.kick = {}          # beat number -> kick strength
+
+    # -- positions ---------------------------------------------------------------
+    def beat_number(self, pos):
+        return self.anchor_k + int(np.round((pos - self.anchor) / self.period))
+
+    def beat_pos(self, k):
+        return self.anchor + (k - self.anchor_k) * self.period
+
+    def reset(self):
+        self.period = self.anchor = None
+        self.anchor_k = 0
+        self.locked = False
+        self._recent, self._other = [], []
+        self.kick = {}
+        self.downbeat_manual = False
+        self.detected_meter = None
+
+    # -- updates -------------------------------------------------------------------
+    def update(self, drums, start, mode, manual_bpm, tap_anchor):
+        """drums: (n, 2) drum part starting at absolute position `start`."""
+        sr = self.sr
+        mono = drums.mean(axis=1)
+        quiet = float(np.sqrt(np.mean(mono ** 2))) < 0.003
+        if quiet:
+            if self.silent_since is None:
+                self.silent_since = start + len(mono)
+            elif start + len(mono) - self.silent_since > self.NEW_SONG_SILENCE * sr and mode == "auto":
+                self.reset()
+            return  # nothing to learn from silence – the grid just carries on
+        self.silent_since = None
+        self.tracker.update(drums, start)
+        bpm = self.tracker.bpm if self.tracker.confidence > 0.08 else None
+
+        if mode == "manual":
+            period = 60 * sr / manual_bpm
+            if self.period is None or abs(self.period - period) > 0.5:
+                self.period = period
+                self.anchor = None
+            self.locked = True
+            if tap_anchor is not None:
+                self._set_anchor(tap_anchor, exact=True)
+            else:
+                self._follow_phase()
+        else:
+            if not self.locked:
+                if bpm:
+                    self._recent = (self._recent + [bpm])[-self.LOCK_AFTER:]
+                    if (len(self._recent) == self.LOCK_AFTER
+                            and max(self._recent) / min(self._recent) < 1.02):
+                        self.period = 60 * sr / float(np.mean(self._recent))
+                        self.anchor = None
+                        self.locked = True
+                    elif self.period is None or abs(60 * sr / bpm - self.period) / self.period > 0.02:
+                        self.period = 60 * sr / bpm  # a first guess until it locks
+                        self.anchor = None
+                if self.period:
+                    self._follow_phase(strength=0.5)
+            else:
+                locked_bpm = 60 * sr / self.period
+                if bpm and min(abs(bpm / locked_bpm - r) for r in (0.5, 1, 2)) > 0.04:
+                    self._other = (self._other + [bpm])[-self.CHANGE_AFTER:]
+                    if (len(self._other) == self.CHANGE_AFTER
+                            and max(self._other) / min(self._other) < 1.03):
+                        self.period = 60 * sr / float(np.mean(self._other))
+                        self.anchor = None
+                        self.kick = {}
+                        self._other = []
+                else:
+                    self._other = []
+                self._follow_phase()
+        if self.anchor is not None:
+            self._learn_bar(mono, start)
+
+    def _set_anchor(self, pos, exact=False):
+        if self.anchor is None:
+            self.anchor, self.anchor_k = pos, 0
+            return
+        k = self.beat_number(pos)
+        predicted = self.beat_pos(k)
+        err = pos - predicted
+        self.anchor = pos if exact else predicted + err
+        self.anchor_k = k
+
+    def _follow_phase(self, strength=0.2):
+        """Nudge the beats towards where the drums hit; ignore odd blocks (fills, breaks)."""
+        est = self.tracker.beat_anchor(self.period)
+        if est is None:
+            return
+        if self.anchor is None:  # a new grid: beat numbers start over
+            self.anchor, self.anchor_k = est, 0
+            self.kick = {}
+            return
+        k = self.beat_number(est)
+        err = est - self.beat_pos(k)
+        if abs(err) > 0.15 * self.period:
+            return
+        self.anchor = self.beat_pos(k) + strength * err
+        self.anchor_k = k
+
+    # -- the bar -------------------------------------------------------------------
+    def _learn_bar(self, mono, start):
+        env = low_onset_envelope(mono)
+        if len(env) < 4:
+            return
+        k0 = self.beat_number(start) + 1
+        k1 = self.beat_number(start + len(mono)) - 1
+        for k in range(k0, k1 + 1):
+            f = int((self.beat_pos(k) - start) / HOP) + 1
+            if 1 <= f < len(env) - 2:
+                self.kick[k] = float(env[f - 1:f + 3].max())
+        if len(self.kick) > 64:
+            for k in sorted(self.kick)[:-64]:
+                del self.kick[k]
+        self._decide_meter()
+
+    def _decide_meter(self):
+        ks = np.array(sorted(self.kick))
+        if len(ks) < 12:
+            return
+        vals = np.array([self.kick[k] for k in ks])
+        if vals.max() <= 0:
+            return
+        best = {}
+        for m in (3, 4):
+            means = np.array([vals[ks % m == p].mean() if np.any(ks % m == p) else 0 for p in range(m)])
+            contrast = (means.max() - means.mean()) / (means.mean() + 1e-9)
+            best[m] = (contrast, int(np.argmax(means)))
+        m = 3 if best[3][0] > best[4][0] * 1.3 else 4
+        self.detected_meter = m
+        if self.meter_choice == "Auto":
+            self.meter = m
+        if not self.downbeat_manual:
+            phase = best[self.meter][1] if self.meter in best else best[m][1]
+            if (self.downbeat_k - phase) % self.meter != 0:
+                self.downbeat_k = phase
+
+    def set_meter(self, choice):
+        self.meter_choice = choice
+        if choice != "Auto":
+            self.meter = int(choice.split("/")[0])
+        elif self.detected_meter:
+            self.meter = self.detected_meter
+
+    def set_downbeat(self, pos):
+        """The beat nearest to `pos` is beat 1."""
+        if self.anchor is None:
+            return
+        self.downbeat_k = self.beat_number(pos)
+        self.downbeat_manual = True
+
+    # -- sound ---------------------------------------------------------------------
+    def render(self, start, length, tick, accent):
+        out = np.zeros(length, np.float32)
+        if self.anchor is None or not self.period:
+            return out
+        k = self.beat_number(start - len(accent))
+        while True:
+            b = self.beat_pos(k)
+            if b >= start + length:
+                break
+            t = accent if (k - self.downbeat_k) % self.meter == 0 else tick
+            i = int(round(b - start))
+            a0, a1 = max(i, 0), min(i + len(t), length)
+            if a1 > a0:
+                out[a0:a1] += t[a0 - i:a1 - i]
+            k += 1
+        return out
+
+    @property
+    def bpm(self):
+        return 60 * self.sr / self.period if self.period else None
+
+    def beat_in_bar(self, pos):
+        if self.anchor is None:
+            return None
+        return (self.beat_number(pos) - self.downbeat_k) % self.meter + 1
+
+
+def make_accent(sr):
+    t = np.arange(int(0.035 * sr)) / sr
+    return (0.9 * np.sin(2 * np.pi * 2400 * t) * np.exp(-t * 110)).astype(np.float32)
