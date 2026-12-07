@@ -50,12 +50,55 @@ Because the model needs to hear a little ahead, **the sound is a few seconds beh
 
 ## Installation
 
-1. **Install VB-CABLE.** Download it from [vb-audio.com/Cable](https://vb-audio.com/Cable/), unzip it, right-click `VBCABLE_Setup_x64.exe`, choose *Run as administrator*, then *Install Driver*. Restart Windows.
-2. **Install Stämma.** Download [Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe) (always the latest version) and run it. Windows may warn that the app is from an unknown publisher. Click *More info* and then *Run anyway*.
-3. **Send your music to the cable.** Click **Volume mixer** in Stämma (or open *Settings → System → Sound → Volume mixer*). Start Spotify (or the browser) and set its *Output device* to **CABLE Input (VB-Audio Virtual Cable)**. Only that app goes through Stämma, and everything else keeps playing as normal.
-4. **Press Start** in Stämma.
+Stämma needs a few one-time settings in Windows, because the music has to go *through* Stämma instead of straight to your speakers. Follow the steps in order.
 
-To uninstall, use *Settings → Apps → Installed apps → Stämma*.
+### 1. Install VB-CABLE (once)
+
+Download VB-CABLE from [vb-audio.com/Cable](https://vb-audio.com/Cable/) and unzip it. Right-click `VBCABLE_Setup_x64.exe`, choose *Run as administrator*, then *Install Driver*. **Restart Windows.**
+
+This adds two new sound devices: **CABLE Input** (where your music app plays to) and **CABLE Output** (where Stämma listens).
+
+### 2. Install Stämma (once)
+
+Download [Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe) (always the latest version) and run it. Windows may warn that the app is from an unknown publisher. Click *More info* and then *Run anyway*.
+
+### 3. Send your music to the cable
+
+1. **Start the music** in Spotify (or YouTube in the browser). An app only shows up in the volume mixer while it plays sound.
+2. Click **Volume mixer** in Stämma, or open *Settings → System → Sound → Volume mixer*.
+3. Under *Apps*, open your music app (click the arrow on its row) and set its **Output device** to **CABLE Input (VB-Audio Virtual Cable)**.
+   - Choose *CABLE Input*, **not** *CABLE In 16ch*.
+   - Spotify can be listed more than once (for example *Spotify* and *Spotify – Musik och poddar*). Set every row to CABLE Input.
+4. **The music should now go silent.** That's correct: it now goes to the cable instead of your speakers. If you still hear it, close the music app and start it again.
+
+Windows remembers this setting. Only the apps you send to the cable go through Stämma, and everything else keeps playing as normal.
+
+### 4. Choose where Stämma plays
+
+In Stämma:
+
+- **Listen to:** **CABLE Output (VB-Audio Virtual …)**
+- **Play on:** your headphones or speakers. Never the cable.
+
+### 5. Start
+
+1. Press **Start**. The first time, loading the AI model takes a few seconds.
+2. After about 5 seconds the level meters start moving and the music comes back, a few seconds behind.
+3. Press **All** to hear everything, then use **Solo** and **On/Off** to choose the parts. If every part is *Off*, you hear nothing.
+
+### Bluetooth headphones: set another microphone
+
+If you use Bluetooth headphones with a built-in microphone, set **Windows' input device** to something else. Use *Settings → System → Sound → Input*, and choose for example **CABLE Output** or your audio interface.
+
+Otherwise the headphones switch to *call mode* whenever an app (Teams, for example) uses their microphone. In call mode the music goes silent and you hear your own microphone instead.
+
+### Going back to normal
+
+To listen without Stämma, set the music app's output back to **Standard** (*Default*) in the volume mixer.
+
+### Uninstalling
+
+Use *Settings → Apps → Installed apps → Stämma*. VB-CABLE is uninstalled by running its setup again and choosing *Remove Driver*.
 
 ## Usage
 
@@ -88,11 +131,15 @@ The status line shows whether the graphics card or the processor is used and how
 
 | Problem | Fix |
 |---|---|
-| No sound at all | Check that the music app's output is **CABLE Input**, *Listen to* is **CABLE Output** and *Play on* is your speakers. |
+| You still hear the music while Stämma is stopped | The music app isn't sending to the cable. Set its *Output device* to **CABLE Input** in the volume mixer (every row for that app), then restart the app. |
+| You hear nothing after Start | Check the status line and the level meters. If every part shows *Off*, press **All**. If the status says no sound comes from the cable, the music isn't playing or its output isn't **CABLE Input**. |
+| The level meters move but you hear nothing | *Play on* is the wrong device, or a device that is turned off. Press **Stop**, choose your headphones or speakers under *Play on* and press **Start**. |
+| Bluetooth headphones go quiet and you hear your own microphone | The headphones have switched to call mode. Set Windows' input device to something other than the headphones (see [Bluetooth headphones](#bluetooth-headphones-set-another-microphone)), and turn the headphones off and on. |
+| "A device ID has been used that is out of range" when you press Start | A device was turned on or off after Stämma started. Close Stämma and open it again. Version 1.0.1 and later find the devices again by themselves. |
+| You hear the music twice | The music app still plays to your speakers as well. Set its output to **CABLE Input** only. |
 | Sound stutters or skips | Choose a longer *Delay*. Close other heavy programs. |
 | Load stays above 90 % even with the *Safe* delay | The computer is too slow for the processor version. With an NVIDIA graphics card, [run from source](#run-from-source-with-an-nvidia-graphics-card) to use the graphics card. |
 | The app doesn't open, or shows an error | See the log in `%APPDATA%\Stamma\stamma.log`. |
-| You hear the music twice | The music app still plays to your speakers as well. Set its output to **CABLE Input** only. |
 
 Settings are saved in `%APPDATA%\Stamma\settings.json`.
 
