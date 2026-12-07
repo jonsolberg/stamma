@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -665,7 +665,11 @@ class Engine:
         """Click audio for input positions [next_pos, next_pos + length)."""
         di = [n for n, _, _ in STEMS].index("drums")
         g = self.beat_grid
-        g.update(stems[:, di], next_pos - L, self.click_mode, self.manual_bpm, self.tap_anchor)
+        names = [n for n, _, _ in STEMS]
+        bass = stems[:, names.index("bass")].mean(axis=1)
+        harmony = stems[:, [names.index(n) for n in ("piano", "guitar", "other")]].sum(axis=1).mean(axis=1)
+        g.update(stems[:, di], next_pos - L, self.click_mode, self.manual_bpm, self.tap_anchor,
+                 bass=bass, harmony=harmony)
         self.detected_bpm = g.tracker.bpm
         return g.render(next_pos, length, self.tick, self.accent)
 

@@ -181,8 +181,9 @@ class BeatGrid:
         self.detected_meter = None
 
     # -- updates -------------------------------------------------------------------
-    def update(self, drums, start, mode, manual_bpm, tap_anchor):
-        """drums: (n, 2) drum part starting at absolute position `start`."""
+    def update(self, drums, start, mode, manual_bpm, tap_anchor, bass=None, harmony=None):
+        """drums: (n, 2) drum part starting at absolute position `start`.
+        bass, harmony: mono bass part and the other pitched parts, for finding the bars."""
         sr = self.sr
         mono = drums.mean(axis=1)
         quiet = float(np.sqrt(np.mean(mono ** 2))) < 0.003
@@ -234,7 +235,7 @@ class BeatGrid:
                     self._other = []
                 self._follow_phase()
         if self.anchor is not None:
-            self._learn_bar(mono, start)
+            self._learn_bar(mono, start, bass, harmony)
 
     def _set_anchor(self, pos, exact=False):
         if self.anchor is None:
@@ -254,6 +255,7 @@ class BeatGrid:
         if self.anchor is None:  # a new grid: beat numbers start over
             self.anchor, self.anchor_k = est, 0
             self.kick = {}
+            self.downbeat_manual = False
             return
         k = self.beat_number(est)
         err = est - self.beat_pos(k)
@@ -263,18 +265,29 @@ class BeatGrid:
         self.anchor_k = k
 
     # -- the bar -------------------------------------------------------------------
-    def _learn_bar(self, mono, start):
-        env = low_onset_envelope(mono)
-        if len(env) < 4:
-            return
+    def _learn_bar(self, mono, start, bass=None, harmony=None):
+        """Measure, at each beat, the cues that mark beat 1: chord change, bass note, kick."""
+        kick_env = low_onset_envelope(mono)
+        bass_env = low_onset_envelope(bass) if bass is not None else None
+        chroma, cframes = chroma_frames(harmony) if harmony is not None else (None, None)
         k0 = self.beat_number(start) + 1
-        k1 = self.beat_number(start + len(mono)) - 1
+        k1 = self.beat_number(start + len(mono)) - 2
         for k in range(k0, k1 + 1):
-            f = int((self.beat_pos(k) - start) / HOP) + 1
-            if 1 <= f < len(env) - 2:
-                self.kick[k] = float(env[f - 1:f + 3].max())
-        if len(self.kick) > 64:
-            for k in sorted(self.kick)[:-64]:
+            b = self.beat_pos(k) - start
+            f = int(b / HOP) + 1
+            if not (1 <= f < len(kick_env) - 2):
+                continue
+            kick = float(kick_env[f - 1:f + 3].max())
+            bass_hit = float(bass_env[f - 1:f + 3].max()) if bass_env is not None and f + 3 <= len(bass_env) else 0.0
+            change = 0.0
+            if chroma is not None:
+                before = _chroma_mean(chroma, cframes, b - self.period, b)
+                after = _chroma_mean(chroma, cframes, b, b + self.period)
+                if before is not None and after is not None:
+                    change = 1.0 - float(before @ after / (np.linalg.norm(before) * np.linalg.norm(after) + 1e-9))
+            self.kick[k] = (kick, bass_hit, change)
+        if len(self.kick) > 96:
+            for k in sorted(self.kick)[:-96]:
                 del self.kick[k]
         self._decide_meter()
 
@@ -282,22 +295,32 @@ class BeatGrid:
         ks = np.array(sorted(self.kick))
         if len(ks) < 12:
             return
-        vals = np.array([self.kick[k] for k in ks])
-        if vals.max() <= 0:
-            return
+        feats = np.array([self.kick[k] for k in ks], dtype=float)  # kick, bass, chord change
+        # each cue relative to its own average, then weighted: chord changes say most about bars
+        norm = feats / (feats.mean(axis=0) + 1e-9)
+        score = norm @ np.array([0.4, 0.7, 1.0])
         best = {}
         for m in (3, 4):
-            means = np.array([vals[ks % m == p].mean() if np.any(ks % m == p) else 0 for p in range(m)])
+            means = np.array([score[ks % m == p].mean() if np.any(ks % m == p) else 0 for p in range(m)])
             contrast = (means.max() - means.mean()) / (means.mean() + 1e-9)
-            best[m] = (contrast, int(np.argmax(means)))
+            best[m] = (contrast, int(np.argmax(means)), means)
         m = 3 if best[3][0] > best[4][0] * 1.3 else 4
         self.detected_meter = m
         if self.meter_choice == "Auto":
             self.meter = m
         if not self.downbeat_manual:
-            phase = best[self.meter][1] if self.meter in best else best[m][1]
-            if (self.downbeat_k - phase) % self.meter != 0:
-                self.downbeat_k = phase
+            mm = self.meter if self.meter in best else m
+            if mm in best:
+                means = best[mm][2]
+                cur = self.downbeat_k % mm
+                new = best[mm][1]
+                # change the bar start only when another beat is clearly more "beat 1"
+                if new != cur and means[new] > means[cur] * 1.15:
+                    self.downbeat_k = new
+            else:  # 2, 5, 6, 7 beats: use the strongest cue with that period
+                means = np.array([score[ks % mm == p].mean() if np.any(ks % mm == p) else 0
+                                  for p in range(mm)])
+                self.downbeat_k = int(np.argmax(means))
 
     def set_meter(self, choice):
         self.meter_choice = choice
@@ -339,6 +362,32 @@ class BeatGrid:
         if self.anchor is None:
             return None
         return (self.beat_number(pos) - self.downbeat_k) % self.meter + 1
+
+
+def chroma_frames(x, sr=44100):
+    """Pitch-class profile (12 values) per frame of a mono signal, and the frames' centre positions."""
+    n_fft, hop = 4096, 2048
+    if x is None or len(x) < n_fft * 2:
+        return None, None
+    n = 1 + (len(x) - n_fft) // hop
+    idx = np.arange(n_fft)[None, :] + hop * np.arange(n)[:, None]
+    mag = np.abs(np.fft.rfft(x[idx] * np.hanning(n_fft)[None, :], axis=1))
+    freqs = np.fft.rfftfreq(n_fft, 1 / sr)
+    use = (freqs > 60) & (freqs < 2000)
+    pc = (np.round(12 * np.log2(freqs[use] / 440.0)) % 12).astype(int)
+    chroma = np.zeros((n, 12))
+    for c in range(12):
+        chroma[:, c] = mag[:, use][:, pc == c].sum(axis=1)
+    centres = hop * np.arange(n) + n_fft / 2
+    return chroma, centres
+
+
+def _chroma_mean(chroma, centres, a, b):
+    sel = (centres >= a) & (centres < b)
+    if not np.any(sel):
+        return None
+    v = chroma[sel].mean(axis=0)
+    return v if v.sum() > 0 else None
 
 
 def make_accent(sr):
