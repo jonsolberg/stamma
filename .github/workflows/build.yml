@@ -6,6 +6,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to rebuild the installer for (e.g. v1.0.0). Leave empty to only build."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -42,8 +47,10 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          $version = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "0.0.0-dev" }
+          $tag = if ("${{ github.event_name }}" -eq "release") { "${{ github.event.release.tag_name }}" } else { "${{ inputs.tag }}" }
+          $version = if ($tag) { $tag.TrimStart("v") } else { "0.0.0-dev" }
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc "/DAppVersion=$version" installer\stamma.iss
@@ -52,25 +59,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Stamma-Setup
-          path: dist/Stamma-Setup-*.exe
+          path: dist/Stamma-Setup.exe
 
-      - name: Publish release
-        if: github.event_name == 'release'
+      - name: Attach installer to the release
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $notes = @"
-          Stämma $env:VERSION for Windows 10 and 11 (64-bit).
-
-          **Download Stamma-Setup-$env:VERSION.exe below** and run it. Python and the AI model are included, so there is nothing else to install except the free [VB-CABLE](https://vb-audio.com/Cable/) virtual audio cable.
-
-          Windows may warn that the app is from an unknown publisher. Click *More info* and then *Run anyway*.
-          "@
-          $setup = (Get-Item dist\Stamma-Setup-*.exe).FullName
-          gh release view $env:GITHUB_REF_NAME 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:GITHUB_REF_NAME $setup --clobber
-          } else {
-            gh release create $env:GITHUB_REF_NAME $setup --title "Stämma $env:VERSION" --notes $notes
-          }
+          # Always the same file name, so releases/latest/download/Stamma-Setup.exe points to the newest version
+          gh release upload $env:TAG dist\Stamma-Setup.exe --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # remove installers with older, versioned names
+          $old = gh release view $env:TAG --json assets --jq '.assets[].name' | Where-Object { $_ -like 'Stamma-Setup-*.exe' }
+          foreach ($a in $old) { gh release delete-asset $env:TAG $a --yes }

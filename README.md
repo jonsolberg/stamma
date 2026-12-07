@@ -10,7 +10,7 @@ Use it to learn a bass line, hear what the keyboard player is doing under the gu
 
 <p align="center"><img src="docs/screenshot.png" width="720" alt="Stämma: six mixer channels for vocals, bass, keys, guitar, drums and other"></p>
 
-> **[Download the installer](https://github.com/jonsolberg/stamma/releases/latest)**: Python and the AI model are included, so there's nothing else to install apart from the free VB-CABLE virtual audio cable.
+> **[Download the installer](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)**: Python and the AI model are included, so there's nothing else to install apart from the free VB-CABLE virtual audio cable.
 
 ## Features
 
@@ -51,7 +51,7 @@ Because the model needs to hear a little ahead, **the sound is a few seconds beh
 ## Installation
 
 1. **Install VB-CABLE.** Download it from [vb-audio.com/Cable](https://vb-audio.com/Cable/), unzip it, right-click `VBCABLE_Setup_x64.exe`, choose *Run as administrator*, then *Install Driver*. Restart Windows.
-2. **Install Stämma.** Download `Stamma-Setup-<version>.exe` from [Releases](https://github.com/jonsolberg/stamma/releases/latest) and run it. Windows may warn that the app is from an unknown publisher. Click *More info* and then *Run anyway*.
+2. **Install Stämma.** Download [Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe) (always the latest version) and run it. Windows may warn that the app is from an unknown publisher. Click *More info* and then *Run anyway*.
 3. **Send your music to the cable.** Click **Volume mixer** in Stämma (or open *Settings → System → Sound → Volume mixer*). Start Spotify (or the browser) and set its *Output device* to **CABLE Input (VB-Audio Virtual Cable)**. Only that app goes through Stämma, and everything else keeps playing as normal.
 4. **Press Start** in Stämma.
 
@@ -113,7 +113,7 @@ The installer is built by GitHub Actions ([`.github/workflows/build.yml`](.githu
 2. downloads the `htdemucs_6s` model files (`tools/fetch_model.py`)
 3. bundles the app, Python and the model with PyInstaller (`stamma.spec`)
 4. runs a self-test of the built app (`Stamma.exe --selftest`)
-5. builds `Stamma-Setup-<version>.exe` with [Inno Setup](https://jrsoftware.org/isinfo.php) (`installer/stamma.iss`), using the version from the release tag, and attaches it to the release
+5. builds `Stamma-Setup.exe` with [Inno Setup](https://jrsoftware.org/isinfo.php) (`installer/stamma.iss`), using the version from the release tag, and attaches it to the release. The file name never changes, so [releases/latest/download/Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe) always gives the newest version.
 
 To build locally on Windows, run the same steps from a command prompt with Inno Setup 6 installed.
 
