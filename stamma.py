@@ -495,10 +495,11 @@ class StemCard(QFrame):
         head = QHBoxLayout()
         head.setSpacing(6)
         self.title = QLabel(label)
+        self.label = label
         keyl = QLabel(key)
         keyl.setObjectName("keychip")
-        keyl.setVisible(bool(key))
-        keyl.setToolTip(f"Press {key} to turn {label} on or off")
+        self.keychip = keyl
+        self.set_key(key)
         head.addWidget(self.title)
         head.addStretch()
         head.addWidget(keyl)
@@ -539,6 +540,12 @@ class StemCard(QFrame):
         lay.addWidget(self.toggle)
         lay.addWidget(self.solo_btn)
         self._style_toggle()
+
+    def set_key(self, key):
+        """Show the number key that turns this channel on and off."""
+        self.keychip.setText(key)
+        self.keychip.setVisible(bool(key))
+        self.keychip.setToolTip(f"Press {key} to turn {self.label} on or off, Shift+{key} to solo it")
 
     def _style_toggle(self):
         on = self.toggle.isChecked()
@@ -769,8 +776,6 @@ class MainWindow(QWidget):
             c.slider.blockSignals(False)
             self.cards[name] = c
             grid.addWidget(c)
-            if key:
-                QShortcut(QKeySequence(key), self, activated=lambda n=name: self._key_toggle(n))
         for n, _ in GUITAR_SPLIT:
             self.cards[n].setToolTip({"guitar_l": "Guitar on the left of the mix",
                                       "guitar_c": "Guitar in the centre of the mix – often the lead",
@@ -833,6 +838,11 @@ class MainWindow(QWidget):
         self.orig_btn.toggled.connect(lambda _: self.update_gains())
         quick.addWidget(self.orig_btn)
         root.addLayout(quick)
+        # 1–9 follow the channels from left to right, split channels included;
+        # Shift + the number solos that channel
+        for i in range(9):
+            QShortcut(QKeySequence(str(i + 1)), self, activated=lambda i=i: self._key_channel(i))
+            QShortcut(QKeySequence(f"Shift+{i + 1}"), self, activated=lambda i=i: self._key_channel(i, True))
         QShortcut(QKeySequence("A"), self, activated=self.all_on)
         QShortcut(QKeySequence("O"), self, activated=self.orig_btn.toggle)
         QShortcut(QKeySequence("G"), self, activated=self.split_btn.toggle)
@@ -1023,6 +1033,7 @@ class MainWindow(QWidget):
         vis = self.visible()
         for n, c in self.cards.items():
             c.setVisible(n in vis)
+            c.set_key(str(vis.index(n) + 1) if n in vis and vis.index(n) < 9 else "")
         # more channels need a wider window
         need = 60 + len(vis) * 140
         self.setMinimumWidth(max(860, need - 80))
@@ -1049,6 +1060,14 @@ class MainWindow(QWidget):
             for name in self.visible():
                 g[TRACKS.index(name)] = self.cards[name].gain()
         self.engine.set_gains(g)
+
+    def _key_channel(self, index, solo=False):
+        vis = self.visible()
+        if index < len(vis):
+            if solo:
+                self.solo(vis[index])
+            else:
+                self._key_toggle(vis[index])
 
     def _key_toggle(self, name):
         btn, parts = self._groups().get(name, (None, None))

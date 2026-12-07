@@ -121,7 +121,7 @@ Use *Settings → Apps → Installed apps → Stämma*. VB-CABLE is uninstalled 
 | **Split vocals Lead / Backing** | Replaces the Vocals channel with **Lead vocal** (centre) and **Backing vocals** (sides). See [Lead and rhythm guitar, lead and backing vocals](#lead-and-rhythm-guitar-lead-and-backing-vocals). |
 | **Original** | Play the unprocessed music, for comparison |
 
-**Keyboard:** `1`–`6` toggle the parts in the order shown (`1` and `4` toggle all parts of a split channel) · `A` all parts · `G` split guitar · `V` split vocals · `O` original · `Space` start/stop
+**Keyboard:** `1`–`9` turn the channels on and off from left to right – split channels get their own numbers, shown on each channel · `Shift`+`1`–`9` solo a channel · `A` all parts · `G` split guitar · `V` split vocals · `O` original · `Space` start/stop
 
 Because of the delay, music you start is heard a few seconds later, and keeps playing for a few seconds after you pause. A message over the mixer shows what's going on: *Music detected – separating…* with a countdown, *Music stopped* while the last seconds play, or *Waiting for music…*.
 
