@@ -1050,10 +1050,16 @@ class MainWindow(QWidget):
         self.rec_what.setMinimumWidth(112)
         self.rec_fmt.setMinimumWidth(74)
         self.rec_btn.setMinimumWidth(138)  # room for "Stop recording" without the row jumping
-        for w in (self.rec_btn, self.auto_btn, self.rec_what, self.rec_fmt, self.rec_als):
+        self.recs_btn = QPushButton("Recordings")
+        self.recs_btn.setIcon(make_icon("folder", MUTED, 14))
+        self.recs_btn.setIconSize(QSize(14, 14))
+        self.recs_btn.setCursor(Qt.PointingHandCursor)
+        self.recs_btn.setToolTip("Open the recordings folder: " + self.rec_folder())
+        self.recs_btn.clicked.connect(self._open_recordings)
+        for w in (self.rec_btn, self.auto_btn, self.rec_what, self.rec_fmt, self.rec_als, self.recs_btn):
             quick.addWidget(w)
             quick.addSpacing(6)
-        quick.addSpacing(10)
+        quick.addSpacing(4)
         self.orig_btn = QPushButton("Original")
         self.orig_btn.setObjectName("toggle")
         self.orig_btn.setIcon(make_icon("wave", MUTED, 15))
@@ -1145,14 +1151,6 @@ class MainWindow(QWidget):
         sb.addWidget(self.load_bar)
         sb.addSpacing(4)
         sb.addWidget(self.status, 1)
-        recs = QPushButton("Recordings")
-        recs.setObjectName("link")
-        recs.setIcon(make_icon("folder", MUTED, 14))
-        recs.setIconSize(QSize(14, 14))
-        recs.setCursor(Qt.PointingHandCursor)
-        recs.setToolTip(self.rec_folder())
-        recs.clicked.connect(self._open_recordings)
-        sb.addWidget(recs)
         sb.addWidget(about)
         root.addLayout(sb)
         self._set_pill("Ready", MUTED)
@@ -1172,8 +1170,8 @@ class MainWindow(QWidget):
         self.meter_timer.start()
         self.status_timer = QTimer(self, interval=500, timeout=self._poll)
         self.status_timer.start()
-        self.resize(1040, 720)
-        self.setMinimumSize(960, 660)
+        self.resize(1180, 720)
+        self.setMinimumSize(1160, 660)
         self._show_split()
 
     # -- devices --------------------------------------------------------------------
@@ -1279,7 +1277,7 @@ class MainWindow(QWidget):
                       str(parts.index(n) + 1) if n in parts and parts.index(n) < 9 else "")
         # more channels need a wider window
         need = 60 + len(vis) * 140
-        self.setMinimumWidth(max(960, need - 80))
+        self.setMinimumWidth(max(1160, need - 80))
         if self.width() < need:
             self.resize(need, self.height())
 
