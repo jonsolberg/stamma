@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.8.2"
+APP_VERSION = "1.8.3"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -703,7 +703,9 @@ class Engine:
                 seg[:, -2] = self._click(stems, next_pos, L, H + F)[:, None]
                 seg[:, -1] = win[L:L + H + F]
                 if tail is not None:
+                    click = seg[:F, -2].copy()
                     seg[:F] = tail * (1 - fade_in) + seg[:F] * fade_in
+                    seg[:F, -2] = click  # never crossfade the click: two grids would give double clicks
                 tail = seg[H:].copy()
                 self.seg_map.append((self.fifo.w, next_pos))
                 self.fifo.push(seg[:H])

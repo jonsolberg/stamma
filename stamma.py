@@ -22,6 +22,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import traceback
 
 import numpy as np
@@ -696,6 +697,34 @@ class ProgressBar(QWidget):
             p.fillPath(bar, QColor(ACCENT))
 
 
+class BeatLight(QWidget):
+    """A light that flashes on every beat of the click, in time with what you hear."""
+
+    def __init__(self, color):
+        super().__init__()
+        self.color = QColor(color)
+        self.glow = 0.0
+        self.setFixedSize(18, 18)
+
+    def set_glow(self, v):
+        v = float(min(max(v, 0.0), 1.0))
+        if abs(v - self.glow) > 0.01:
+            self.glow = v
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#252930"))
+        p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+        if self.glow > 0:
+            c = QColor(self.color)
+            c.setAlphaF(self.glow)
+            p.setBrush(c)
+            p.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+
+
 class ClickCard(StemCard):
     """The click channel: like a part, plus tempo controls."""
 
@@ -741,7 +770,13 @@ class ClickCard(StemCard):
         self.auto.setCursor(Qt.PointingHandCursor)
         self.auto.setToolTip("Find the tempo and the beat from the drums")
         self.auto.toggled.connect(self._auto)
-        box.addWidget(self.bpm)
+        self.meter.hide()  # a level meter lags; the light shows the beat instead
+        self.light = BeatLight(self.color)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        top.addWidget(self.light, 0, Qt.AlignVCenter)
+        top.addWidget(self.bpm, 1)
+        box.addLayout(top)
         box.addWidget(self.mode)
         box.addLayout(row)
         box.addWidget(self.auto)
@@ -791,6 +826,18 @@ class ClickCard(StemCard):
         else:
             what = "tapped" if e.tap_anchor is not None else "manual"
         self.mode.setText(f"BPM · {what}")
+        self.light.set_glow(self._glow() if self.is_on() else 0.0)
+
+    def _glow(self):
+        """1 right on a beat being heard now, fading out before the next."""
+        e = self.engine
+        g = getattr(e, "beat_grid", None)
+        pp = e.play_pos
+        now = time.monotonic()
+        if g is None or pp is None or g.anchor is None or not g.period or now - pp[0] > 1.0:
+            return 0.0
+        frac = g.phase(e._pos_at(now))
+        return 0.0 if frac is None else float(np.exp(-frac * 7.0))
 
 
 class Bridge(QObject):

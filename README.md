@@ -40,7 +40,7 @@ To listen normally again, set the music app's output back to *Default*.
 | **On / Off**, **Solo**, fader | Turn a part on or off, hear only that part, set its volume (double-click: 100 %) |
 | **All / None** | Turn every part on or off |
 | **Split guitar / Split vocals** | Replace the channel with Guitar L, C, R or Lead vocal, Backing vocals |
-| **Click** | A click on every beat. *Auto tempo* finds and locks the tempo from the drums; type a BPM, **Tap** along (`T`) or use **½×** / **2×** |
+| **Click** | A click on every beat, with a light that flashes on the beat. *Auto tempo* finds the tempo from the drums and follows them; type a BPM, **Tap** along (`T`) or use **½×** / **2×** |
 | **Original** | Play the unprocessed music |
 | **Record** | Save the *Mix*, *Each part* or *Mix + parts* as WAV, FLAC or MP3 in *Music\\Stämma* (**Recordings** opens the folder) |
 | **Delay** | Low (3 s), Normal (5 s) or Safe (8 s) – shorter needs a faster computer |

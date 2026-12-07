@@ -37,6 +37,10 @@ def onset_envelope(x):
     return (env / peak).astype(np.float32) if peak > 0 else env.astype(np.float32)
 
 
+# an attack starts about 1.25 frames after the envelope frame where it peaks (measured)
+ONSET_FRAME = 1.25
+
+
 class TempoTracker:
     def __init__(self, sr):
         self.sr = sr
@@ -103,7 +107,7 @@ class TempoTracker:
             score = env[pos].sum() / max(len(pos), 1)
             if score > best:
                 best, best_off = score, off
-        return self.env_start + (best_off - 1) * HOP  # an attack peaks about one frame after it starts
+        return self.env_start + (best_off + ONSET_FRAME) * HOP
 
 
 def render_clicks(start, length, anchor, period, sr, tick):
@@ -151,7 +155,7 @@ class BeatGrid:
         self.sr = sr
         self.tracker = TempoTracker(sr)
         self.period = None      # samples per beat
-        self.anchor = None      # position of beat number anchor_k
+        self.anchor, self.fit_pts = None, {}      # position of beat number anchor_k
         self.anchor_k = 0
         self.locked = False
         self._recent = []       # recent tempo estimates while not locked
@@ -163,20 +167,37 @@ class BeatGrid:
         self.downbeat_k = 0
         self.downbeat_manual = False
         self.kick = {}          # beat number -> kick strength
+        self.fit_pts = {}       # beat number -> where that beat is, while following the drums
+        self.fit_period = None  # the period the fit started from
+        self._misses = 0
 
     # -- positions ---------------------------------------------------------------
     def beat_number(self, pos):
         return self.anchor_k + int(np.round((pos - self.anchor) / self.period))
 
     def beat_pos(self, k):
+        if k in self.fit_pts:
+            return self.fit_pts[k]
         return self.anchor + (k - self.anchor_k) * self.period
 
+    def phase(self, pos):
+        """How far into the current beat `pos` is (0..1), or None."""
+        if self.anchor is None or not self.period:
+            return None
+        k = self.beat_number(pos)
+        if self.beat_pos(k) > pos:
+            k -= 1
+        a, b = self.beat_pos(k), self.beat_pos(k + 1)
+        return float(min(max((pos - a) / (b - a), 0.0), 1.0)) if b > a else None
+
     def reset(self):
-        self.period = self.anchor = None
+        self.period = self.anchor, self.fit_pts = None, {}
         self.anchor_k = 0
         self.locked = False
         self._recent, self._other = [], []
         self.kick = {}
+        self.fit_pts = {}
+        self.fit_period = None
         self.downbeat_manual = False
         self.detected_meter = None
 
@@ -201,12 +222,13 @@ class BeatGrid:
             period = 60 * sr / manual_bpm
             if self.period is None or abs(self.period - period) > 0.5:
                 self.period = period
-                self.anchor = None
+                self.anchor, self.fit_pts = None, {}
             self.locked = True
             if tap_anchor is not None:
+                self.fit_pts = {}
                 self._set_anchor(tap_anchor, exact=True)
             else:
-                self._follow_phase()
+                self._track_locked(fixed_period=True)
         else:
             if not self.locked:
                 if bpm:
@@ -214,11 +236,11 @@ class BeatGrid:
                     if (len(self._recent) == self.LOCK_AFTER
                             and max(self._recent) / min(self._recent) < 1.02):
                         self.period = 60 * sr / float(np.mean(self._recent))
-                        self.anchor = None
+                        self.anchor, self.fit_pts = None, {}
                         self.locked = True
                     elif self.period is None or abs(60 * sr / bpm - self.period) / self.period > 0.02:
                         self.period = 60 * sr / bpm  # a first guess until it locks
-                        self.anchor = None
+                        self.anchor, self.fit_pts = None, {}
                 if self.period:
                     self._follow_phase(strength=0.5)
             else:
@@ -228,12 +250,12 @@ class BeatGrid:
                     if (len(self._other) == self.CHANGE_AFTER
                             and max(self._other) / min(self._other) < 1.03):
                         self.period = 60 * sr / float(np.mean(self._other))
-                        self.anchor = None
+                        self.anchor, self.fit_pts = None, {}
                         self.kick = {}
                         self._other = []
                 else:
                     self._other = []
-                self._follow_phase()
+                self._track_locked()
         # (finding the bar and accenting beat 1 was tried, but was not reliable enough)
 
     def _set_anchor(self, pos, exact=False):
@@ -262,6 +284,66 @@ class BeatGrid:
             return
         self.anchor = self.beat_pos(k) + strength * err
         self.anchor_k = k
+
+    PHASE_GAIN = 0.35    # how much of a beat's timing error the click follows
+    TEMPO_GAIN = 0.05    # how much of it goes into the tempo
+    SEARCH = 0.18        # look for the hit within this part of a beat from where it's expected
+
+    def _track_locked(self, fixed_period=False):
+        """Follow the drums beat by beat, like a musician: each beat is placed where it
+        was expected plus about a third of how far off the drums were, and the tempo follows
+        slowly. A drummer who pushes or drags is followed; one odd hit hardly moves it."""
+        tr = self.tracker
+        if tr.env is None:
+            return
+        env, s0, n = tr.env, tr.env_start, len(tr.env)
+        if self.anchor is None or not self.fit_pts:
+            est = tr.beat_anchor(self.period)
+            if est is None:
+                return
+            if self.anchor is None:
+                self.anchor, self.anchor_k = est, 0
+            k = self.beat_number(est)
+            self.fit_pts = {k: est}
+            self.fit_period, self._misses = self.period, 0
+        last = max(self.fit_pts)
+        period = self.period
+        w = self.SEARCH * period / HOP
+        hits = misses = 0
+        while True:
+            expect = self.fit_pts[last] + period
+            f = (expect - s0) / HOP - ONSET_FRAME
+            lo, hi = int(np.floor(f - w)), int(np.ceil(f + w)) + 1
+            if hi > n - 3:
+                break  # not enough of the drums yet: the next block will place it
+            pos = expect
+            if lo >= 1:
+                seg = env[lo:hi]
+                i = int(np.argmax(seg))
+                v = float(seg[i])
+                if v >= 0.12 and 0 < i < len(seg) - 1:
+                    a_, b_, c_ = seg[i - 1], seg[i], seg[i + 1]
+                    d = a_ - 2 * b_ + c_
+                    delta = 0.5 * (a_ - c_) / d if d != 0 else 0.0
+                    err = s0 + (lo + i + delta + ONSET_FRAME) * HOP - expect
+                    pos = expect + self.PHASE_GAIN * err
+                    if not fixed_period:
+                        period = float(np.clip(period + self.TEMPO_GAIN * err,
+                                               0.94 * self.fit_period, 1.06 * self.fit_period))
+                    hits += 1
+                else:
+                    misses += 1
+            last += 1
+            self.fit_pts[last] = pos
+        for k in [k for k in self.fit_pts if k < last - 256]:
+            del self.fit_pts[k]
+        self.anchor, self.anchor_k, self.period = self.fit_pts[last], last, period
+        if hits == 0 and misses >= 4:
+            self._misses += 1
+            if self._misses >= 3:  # the beat has moved: start over from where the drums are now
+                self.anchor, self.fit_pts = None, {}
+        else:
+            self._misses = 0
 
     # -- the bar -------------------------------------------------------------------
     def _learn_bar(self, mono, start, bass=None, harmony=None):
