@@ -33,7 +33,9 @@ jobs:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            printf "%s" "$KEYSTORE_B64" | tr -d " \r\n\t" | base64 -d > "$RUNNER_TEMP/release.jks"
+            CLEAN=$(printf "%s" "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=')
+            echo "Keystore secret: ${#KEYSTORE_B64} characters, ${#CLEAN} after cleaning (expected 5768)"
+            printf "%s" "$CLEAN" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           else
             echo "::warning::No signing key secret – the APK will be debug-signed."
