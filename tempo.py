@@ -52,7 +52,8 @@ class TempoTracker:
         self.env_drums = None    # the same for the drums alone, None while they rest
         self.env_low = None      # kick drum and bass: tells the beat from the off-beat
         self.env_start = 0
-        self.acf_kick = None     # how the kick drum repeats
+        self.acf_kick = None     # how the kick and snare repeat
+        self.acf_low = None      # how the kick alone repeats
 
     PART_WEIGHTS = (1.0, 0.6, 0.4)  # drums, bass, the other instruments
 
@@ -111,27 +112,43 @@ class TempoTracker:
             j = max(range(max(j - 1, 0), min(j + 2, len(score))), key=lambda x: support[x])
             if support[j] >= 0.85 * support[i]:
                 i = j
-        # double or half? The kick drum usually plays every other beat (with the snare in
-        # between). If it repeats every 4 of the chosen beats but not every 2, the chosen
-        # beat is an eighth note (hi-hats) and the real beat is twice as long.
+        # double or half? Kick and snare usually take turns on every beat, while the hi-hats
+        # play twice as often. If the kick and snare (without hi-hats) repeat every two of the
+        # chosen beats but hardly every one, the chosen beat is the hi-hats: the beat is twice as long.
+        body = body_onset_envelope(drums.mean(axis=1)) if self.env_drums is not None else None
+        if body is not None and len(body) > 4 * hi and body.max() > 0:
+            k = body - body.mean()
+            ka = np.correlate(k, k, mode="full")[len(k) - 1:len(k) - 1 + maxlag + 1]
+            if ka[0] > 0:
+                ka = ka / ka[0]
+                self.acf_kick = ka if self.acf_kick is None else 0.6 * self.acf_kick + 0.4 * ka
         kick = low_onset_envelope(drums.mean(axis=1)) if self.env_drums is not None else None
         if kick is not None and len(kick) > 4 * hi and kick.max() > 0:
             k = kick - kick.mean()
             ka = np.correlate(k, k, mode="full")[len(k) - 1:len(k) - 1 + maxlag + 1]
             if ka[0] > 0:
                 ka = ka / ka[0]
-                self.acf_kick = ka if self.acf_kick is None else 0.6 * self.acf_kick + 0.4 * ka
+                self.acf_low = ka if self.acf_low is None else 0.6 * self.acf_low + 0.4 * ka
+        # the kick alone: if it repeats every 4 chosen beats but not every 2, same conclusion
+        halve = False
+        if self.acf_low is not None:
+            l = int(lags[i])
+            def lat(x):
+                x = int(round(x))
+                return float(self.acf_low[max(x - 1, 0):x + 2].max()) if x + 2 < len(self.acf_low) else None
+            two, four = lat(2 * l), lat(4 * l)
+            halve = two is not None and four is not None and four > 0.25 and four > 2.0 * max(two, 0.0)
         if self.acf_kick is not None:
             l = int(lags[i])
             def kat(x):
                 x = int(round(x))
                 return float(self.acf_kick[max(x - 1, 0):x + 2].max()) if x + 2 < len(self.acf_kick) else None
-            two, four = kat(2 * l), kat(4 * l)
-            if (two is not None and four is not None and four > 0.25 and four > 1.6 * max(two, 0.0)
-                    and 60 * self.fps / (2 * l) >= MIN_BPM):
-                j = 2 * l - lo
-                i = j if j < len(score) else i
-        lag = float(lags[i]) if i < len(lags) else float(2 * int(lags[i]))
+            one, two = kat(l), kat(2 * l)
+            j = 2 * l - lo
+            halve = halve or (one is not None and two is not None and two > 0.2 and two > 1.5 * max(one, 0.0))
+        if halve and 2 * int(lags[i]) - lo < len(score):
+            i = 2 * int(lags[i]) - lo
+        lag = float(lags[i])
         if 0 < i < len(score) - 1:  # parabolic refinement
             a, b, c = score[i - 1], score[i], score[i + 1]
             d = a - 2 * b + c
@@ -186,6 +203,20 @@ def render_clicks(start, length, anchor, period, sr, tick):
 def make_tick(sr):
     t = np.arange(int(0.03 * sr)) / sr
     return (0.6 * np.sin(2 * np.pi * 1600 * t) * np.exp(-t * 140)).astype(np.float32)
+
+
+def body_onset_envelope(x, max_hz=2000):
+    """Onset strength below about 2 kHz: kick and snare, without the hi-hats and cymbals."""
+    if len(x) < N_FFT * 2:
+        return np.zeros(1, np.float32)
+    n = 1 + (len(x) - N_FFT) // HOP
+    idx = np.arange(N_FFT)[None, :] + HOP * np.arange(n)[:, None]
+    frames = x[idx] * np.hanning(N_FFT)[None, :]
+    top = int(max_hz * N_FFT / 44100)
+    mag = np.log1p(100 * np.abs(np.fft.rfft(frames, axis=1))[:, 1:top])
+    flux = np.maximum(np.diff(mag, axis=0, prepend=mag[:1]), 0).sum(axis=1)
+    local = np.convolve(flux, np.ones(16) / 16, mode="same")
+    return np.maximum(flux - local, 0).astype(np.float32)
 
 
 def low_onset_envelope(x):
@@ -328,11 +359,11 @@ class BeatGrid:
                         self._other = []
                 elif bpm and min(abs(bpm / locked_bpm - r) for r in (0.5, 2)) <= 0.04:
                     # the band keeps saying half or double: locked in the wrong octave (often
-                    # because the song before was twice as fast); move once most of the last half minute says so
+                    # because the song before was twice as fast); move once nearly all of the last half minute says so
                     self._other = []
                     self._octave = (self._octave + [bpm])[-8:]
                     octs = [b for b in self._octave if b]
-                    if len(octs) >= 5 and max(octs) / min(octs) < 1.04:
+                    if len(octs) >= 7 and max(octs) / min(octs) < 1.04:
                         self.period = 60 * sr / float(np.median(octs))
                         self.fit_period = self.period
                         self.anchor, self.fit_pts = None, {}
