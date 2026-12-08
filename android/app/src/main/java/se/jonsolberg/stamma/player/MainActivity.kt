@@ -6,7 +6,7 @@
 package se.jonsolberg.stamma.player
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
@@ -24,7 +24,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -382,44 +382,135 @@ class MainActivity : Activity() {
         rows.addView(box)
     }
 
+
+    // -- dialogs and menus in the app's own colours --------------------------------------
+
+    private val DARK_TEXT = Color.parseColor("#1A1D23")
+
+    private fun pressable(v: View) {
+        val a = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+        v.foreground = a.getDrawable(0); a.recycle()
+        v.isClickable = true
+    }
+
+    /** A rounded card over the app, with an optional title; [build] fills it. */
+    private fun sheet(title: String?, cancelable: Boolean = true, build: (LinearLayout, Dialog) -> Unit): Dialog {
+        val d = Dialog(this)
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(CARD, 24, if (dark) LINE else 0)
+            setPadding(dp(22), dp(20), dp(22), dp(16))
+        }
+        if (title != null) box.addView(label(title, 19f, TEXT, true),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
+        build(box, d)
+        d.setContentView(box)
+        d.setCancelable(cancelable)
+        d.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt().coerceAtMost(dp(480)), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(if (dark) 0.6f else 0.35f)
+        }
+        d.show()
+        return d
+    }
+
+    /** Rows to pick one from; the current one is marked. */
+    private fun choices(box: LinearLayout, d: Dialog, items: List<Pair<String, String?>>, selected: Int, onPick: (Int) -> Unit) {
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        items.forEachIndexed { i, (main, sub) ->
+            val on = i == selected
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = round(if (on) CARD_HI else Color.TRANSPARENT, 14)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            pressable(row)
+            row.addView(View(this).apply { background = round(if (on) ACCENT else LINE, 5) },
+                LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(14) })
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(label(main, 16f, TEXT, on))
+            if (!sub.isNullOrEmpty()) texts.addView(label(sub, 13f, MUTED))
+            row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.setOnClickListener { d.dismiss(); onPick(i) }
+            list.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = if (i == 0) 0 else dp(4) })
+        }
+        val maxH = (resources.displayMetrics.heightPixels * 0.55f).toInt()
+        val scroll = object : ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
+        }
+        scroll.addView(list)
+        box.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (selected in items.indices) scroll.post { scroll.scrollTo(0, list.getChildAt(selected).top - dp(40)) }
+    }
+
+    /** Buttons at the bottom of a card: the last one is the main one. */
+    private fun actions(box: LinearLayout, d: Dialog, vararg items: Pair<String, (() -> Unit)?>) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        items.forEachIndexed { i, (text, act) ->
+            val main = i == items.size - 1
+            val b = label(text, 14f, if (main) DARK_TEXT else TEXT, true).apply {
+                gravity = Gravity.CENTER
+                background = round(if (main) ACCENT else CARD_HI, 20)
+                setPadding(dp(18), 0, dp(18), 0)
+                setOnClickListener { d.dismiss(); act?.invoke() }
+            }
+            row.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { leftMargin = dp(8) })
+        }
+        box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+    }
+
+    private fun message(title: String, text: String, vararg buttons: Pair<String, (() -> Unit)?>) = sheet(title) { box, d ->
+        box.addView(label(text, 15f, TEXT).apply { setLineSpacing(0f, 1.2f) })
+        actions(box, d, *(if (buttons.isEmpty()) arrayOf<Pair<String, (() -> Unit)?>>(getString(android.R.string.ok) to null) else buttons))
+    }
+
+    /** A small menu under a button. */
+    private fun popup(anchor: View, vararg items: Pair<String, () -> Unit>) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(if (dark) CARD_HI else CARD, 16, LINE)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        val w = PopupWindow(box, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        for ((text, act) in items) {
+            val t = label(text, 15f, TEXT).apply {
+                gravity = Gravity.CENTER_VERTICAL; minWidth = dp(200)
+                setPadding(dp(14), 0, dp(14), 0)
+                background = round(Color.TRANSPARENT, 12)
+                setOnClickListener { w.dismiss(); act() }
+            }
+            pressable(t)
+            box.addView(t, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)))
+        }
+        w.elevation = dp(10).toFloat()
+        w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        w.showAsDropDown(anchor, 0, dp(6))
+    }
+
     private fun openMenuHint() = toast(getString(R.string.empty_text))
 
     private fun chooseSong() {
         if (songs.isEmpty()) { openMenuHint(); return }
-        val names = songs.mapIndexed { i, s -> (if (i == current) "● " else "") + s.title + (s.bpm?.let { "  ·  ${bpmText(it)}" } ?: "") }
-        AlertDialog.Builder(this).setTitle(R.string.songs)
-            .setItems(names.toTypedArray()) { _, which -> if (which != current) loadSong(which, false) }
-            .setNegativeButton(R.string.close, null).show()
+        val items = songs.map { s -> s.title to s.bpm?.let { bpmText(it) } }
+        sheet(getString(R.string.songs)) { box, d ->
+            choices(box, d, items, current) { which -> if (which != current) loadSong(which, false) }
+            actions(box, d, getString(R.string.close) to null)
+        }
     }
 
     private fun bpmText(b: Float) = if (b == b.roundToInt().toFloat()) "${b.roundToInt()} BPM" else "$b BPM"
 
-    private fun menu(anchor: View) {
-        val m = PopupMenu(this, anchor)
-        m.menu.add(0, 3, 2, R.string.reset_mix)
-        m.menu.add(0, 6, 4, R.string.language)
-        m.menu.add(0, 4, 5, R.string.about)
-        m.setOnMenuItemClickListener {
-            when (it.itemId) {
-                1 -> openFolder()
-                2 -> openFiles()
-                3 -> resetMix()
-                4 -> about()
-                5 -> chooseTheme()
-                6 -> chooseLanguage()
-            }
-            true
-        }
-        m.show()
-    }
+    private fun menu(anchor: View) = popup(anchor,
+        getString(R.string.reset_mix) to { resetMix() },
+        getString(R.string.theme) to { chooseTheme() },
+        getString(R.string.language) to { chooseLanguage() },
+        getString(R.string.about) to { about() })
 
-    private fun openMenu(anchor: View) {
-        val m = PopupMenu(this, anchor)
-        m.menu.add(0, 1, 0, R.string.open_folder)
-        m.menu.add(0, 2, 1, R.string.open_files)
-        m.setOnMenuItemClickListener { if (it.itemId == 1) openFolder() else openFiles(); true }
-        m.show()
-    }
+    private fun openMenu(anchor: View) = popup(anchor,
+        getString(R.string.open_folder) to { openFolder() },
+        getString(R.string.open_files) to { openFiles() })
 
     /** Automatic → dark → light → automatic. */
     private fun cycleTheme() {
@@ -436,35 +527,32 @@ class MainActivity : Activity() {
         val keys = arrayOf("", "dark", "light")
         val names = arrayOf(getString(R.string.auto), getString(R.string.dark), getString(R.string.light))
         val cur = keys.indexOf(prefs.getString("theme", "") ?: "").coerceAtLeast(0)
-        AlertDialog.Builder(this).setTitle(R.string.theme).setSingleChoiceItems(names, cur) { d, which ->
-            d.dismiss()
-            if (which != cur) { saveMix(); prefs.edit().putString("theme", keys[which]).commit(); recreate() }
-        }.show()
+        sheet(getString(R.string.theme)) { box, d ->
+            choices(box, d, names.map { it to null }, cur) { which ->
+                if (which != cur) { saveMix(); prefs.edit().putString("theme", keys[which]).commit(); recreate() }
+            }
+        }
     }
 
     private fun chooseLanguage() {
         val keys = arrayOf("", "sv", "en")
         val names = arrayOf(getString(R.string.auto), "Svenska", "English")
         val cur = keys.indexOf(Lang.current(this)).coerceAtLeast(0)
-        AlertDialog.Builder(this).setTitle(R.string.language).setSingleChoiceItems(names, cur) { d, which ->
-            d.dismiss()
-            if (which != cur) { saveMix(); Lang.set(this, keys[which]) }
-        }.show()
+        sheet(getString(R.string.language)) { box, d ->
+            choices(box, d, names.map { it to null }, cur) { which -> if (which != cur) { saveMix(); Lang.set(this, keys[which]) } }
+        }
     }
 
     private fun explainLoop() {
-        AlertDialog.Builder(this).setTitle(R.string.loop_title).setMessage(R.string.loop_explain)
-            .setPositiveButton(android.R.string.ok, null).show()
+        message(getString(R.string.loop_title), getString(R.string.loop_explain))
     }
 
     private fun about() {
         val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }
-        AlertDialog.Builder(this).setTitle("${getString(R.string.app_name)} $v")
-            .setMessage(getString(R.string.about_text))
-            .setPositiveButton(R.string.close, null)
-            .setNeutralButton(R.string.support) { _, _ -> openUrl("https://ko-fi.com/jonsolberg") }
-            .setNegativeButton("GitHub") { _, _ -> openUrl("https://github.com/jonsolberg/stamma") }
-            .show()
+        message("${getString(R.string.app_name)} $v", getString(R.string.about_text),
+            "GitHub" to { openUrl("https://github.com/jonsolberg/stamma") },
+            getString(R.string.support) to { openUrl("https://ko-fi.com/jonsolberg") },
+            getString(R.string.close) to null)
     }
 
     private fun openUrl(u: String) {
@@ -535,10 +623,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun progress(text: String): AlertDialog {
-        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; isIndeterminate = true }
-        val box = FrameLayout(this).apply { setPadding(dp(20), dp(10), dp(20), dp(10)); addView(bar) }
-        return AlertDialog.Builder(this).setTitle(text).setView(box).setCancelable(false).show()
+    private fun progress(text: String): Dialog = sheet(text, cancelable = false) { box, _ ->
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000; isIndeterminate = true
+            val acc = android.content.res.ColorStateList.valueOf(ACCENT)
+            progressTintList = acc; indeterminateTintList = acc
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(LINE)
+        }
+        box.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
     }
 
     /** Decodes the song's parts (once; kept in the cache) and puts them on the mixer. */
@@ -546,7 +638,7 @@ class MainActivity : Activity() {
         saveMix()
         val song = songs[index]
         val dlg = progress(getString(R.string.loading, song.title))
-        val bar = (dlg.findViewById<View>(android.R.id.content) as? ViewGroup)?.let { findBar(it) }
+        val bar = (dlg.window?.decorView as? ViewGroup)?.let { findBar(it) }
         player.playing = false
         io.execute {
             try {
