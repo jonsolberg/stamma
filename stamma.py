@@ -641,7 +641,7 @@ class DeviceCombo(QComboBox):
 class SaveDialog(QDialog):
     """Shown when a recording stops: name it and choose what to keep."""
 
-    def __init__(self, parent, name, seconds, nparts, settings, auto=False):
+    def __init__(self, parent, name, seconds, nparts, settings, auto=False, album=""):
         super().__init__(parent)
         self.setObjectName("save")
         self.setWindowTitle("Save recording")
@@ -665,7 +665,8 @@ class SaveDialog(QDialog):
         self.name.selectAll()
         v.addWidget(self.name)
         tip = QLabel("The song and its tempo (BPM) are filled in automatically; the BPM is also "
-                     "added to the name of every part.")
+                     "added to the name of every part."
+                     + (f" Saved in the album's folder: {album}" if album else ""))
         tip.setObjectName("hint")
         tip.setWordWrap(True)
         v.addWidget(tip)
@@ -1750,10 +1751,11 @@ class MainWindow(QWidget):
         # the tempo while it was recorded, if the click knew it for at least a third of it
         bpm = float(np.median(known)) if known and len(known) >= len(rec.bpms) / 3 else None
         song = getattr(rec, "song", None)
-        name = export.default_name(rec.stamp, bpm, *(song[1:] if song else ()))
+        name = export.default_name(rec.stamp, bpm, *(song[1:3] if song else ()))
+        rec.album = export.album_folder(*song[3:5]) if song and len(song) >= 5 else ""
         self._settle_pending()
         dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), self.rec_choices(),
-                         auto=self.auto_btn.isChecked())
+                         auto=self.auto_btn.isChecked(), album=rec.album)
         dlg.auto_saved = False
         dlg.setWindowModality(Qt.NonModal)
         self._pending = (dlg, rec, name, bpm)
@@ -1789,6 +1791,8 @@ class MainWindow(QWidget):
         self._sticky_until = time.monotonic() + 60
         self._set_status("Saving the recording…")
         folder = self.rec_folder()
+        if getattr(rec, "album", ""):  # songs from the same album together
+            folder = os.path.join(folder, rec.album)
 
         def finish():
             paths, error = export.save(
@@ -1818,7 +1822,8 @@ class MainWindow(QWidget):
             self._pending = None
             c = dlg.choices()
             try:
-                export.save(prec, self.rec_folder(), dlg.name.text().strip() or pname, c["rec_mix"],
+                export.save(prec, os.path.join(self.rec_folder(), getattr(prec, "album", "")),
+                            dlg.name.text().strip() or pname, c["rec_mix"],
                             c["rec_parts"], "WAV", c["rec_project"], E.SR, bpm=pbpm,
                             ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
                             log=E.log)

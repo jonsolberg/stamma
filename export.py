@@ -58,6 +58,13 @@ def bpm_text(bpm):
     return f"{int(b) if b == int(b) else b} BPM"
 
 
+def album_folder(album, album_artist=""):
+    """'Album Artist – Album' for songs from an album, or '' when there is no album."""
+    if not album:
+        return ""
+    return safe_name(f"{album_artist} – {album}" if album_artist else album)
+
+
 def default_name(stamp, bpm=None, artist="", title=""):
     """'Artist – Title 124 BPM' when the song is known, else 'Stämma <date time> 124 BPM'."""
     if title:

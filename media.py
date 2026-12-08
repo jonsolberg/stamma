@@ -47,21 +47,25 @@ class NowPlaying:
                 if s is not None:
                     p = await s.try_get_media_properties_async()
                     artist, title = (p.artist or "").strip(), (p.title or "").strip()
+                    album = (p.album_title or "").strip()
+                    album_artist = (p.album_artist or "").strip() or artist
                     key = (s.source_app_user_model_id or "", artist, title)
                     if title and (not self.history or self.history[-1][1] != key):
-                        self.history = (self.history + [(time.monotonic(), key, artist, title)])[-20:]
+                        self.history = (self.history + [(time.monotonic(), key, artist, title,
+                                                         album, album_artist)])[-20:]
             except Exception:
                 pass
             await asyncio.sleep(self.POLL)
 
     def at(self, when):
-        """(key, artist, title) of what was playing at time.monotonic() `when`, or None."""
+        """(key, artist, title, album, album artist) of what was playing at
+        time.monotonic() `when`, or None."""
         found = None
-        for t, key, artist, title in self.history:
+        for t, *info in self.history:
             if t <= when:
-                found = (key, artist, title)
+                found = tuple(info)
         return found
 
     def changes_between(self, t0, t1):
         """Times when the song changed between t0 and t1."""
-        return [t for t, *_ in self.history if t0 < t <= t1]
+        return [h[0] for h in self.history if t0 < h[0] <= t1]
