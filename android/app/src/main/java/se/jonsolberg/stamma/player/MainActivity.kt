@@ -227,7 +227,7 @@ class MainActivity : Activity() {
 
         // keep clear of the status bar and the navigation buttons (Android 15 draws behind them)
         root.setOnApplyWindowInsetsListener { v, insets ->
-            val bars = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(android.view.WindowInsets.Type.systemBars())
+            val bars = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
                 else null
             @Suppress("DEPRECATION")
             v.setPadding(dp(14), dp(10) + (bars?.top ?: insets.systemWindowInsetTop),
