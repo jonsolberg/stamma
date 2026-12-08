@@ -704,7 +704,8 @@ class SaveDialog(QDialog):
         v.addWidget(self.hint)
 
         if auto:  # Auto record goes on with the next song while this waits
-            note = QLabel("Saving automatically, as shown here, when the next song ends")
+            note = QLabel("Saving automatically, as shown here, when the next song ends – "
+                          "a whole set can be recorded without you doing anything")
             note.setObjectName("autoNote")
             note.setWordWrap(True)
             v.addSpacing(2)
@@ -1156,8 +1157,9 @@ class MainWindow(QWidget):
         self.auto_btn.setObjectName("toggle")
         self.auto_btn.setCheckable(True)
         self.auto_btn.setCursor(Qt.PointingHandCursor)
-        self.auto_btn.setToolTip("Record automatically: starts when the music starts and stops when it\n"
-                                 "has been quiet for a couple of seconds – one file per song")
+        self.auto_btn.setToolTip("Record each song by itself, split at the pause between songs or when the\n"
+                                 "player changes song. You can leave it recording a whole set: a song you\n"
+                                 "don't answer is saved automatically when the next one ends.")
         self.auto_btn.toggled.connect(lambda on: self._auto_changed(on))
         self.auto_btn.setChecked(bool(self.settings.get("rec_auto", False)))
         self.rec_btn.setMinimumWidth(138)  # room for "Stop recording" without the row jumping
