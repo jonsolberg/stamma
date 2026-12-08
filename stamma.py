@@ -754,8 +754,8 @@ class ClickCard(StemCard):
         self.half = QPushButton("½×")
         self.tap_btn = QPushButton("Tap")
         self.dbl = QPushButton("2×")
-        for b, tip in ((self.half, "Half the tempo"), (self.tap_btn, "Tap along with the beat you hear (T)"),
-                       (self.dbl, "Double the tempo")):
+        for b, tip in ((self.half, "Half the tempo (Auto tempo keeps it for this song)"), (self.tap_btn, "Tap along with the beat you hear (T)"),
+                       (self.dbl, "Double the tempo (Auto tempo keeps it for this song)")):
             b.setObjectName("mini")
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip(tip)
@@ -791,12 +791,11 @@ class ClickCard(StemCard):
             self.auto.setChecked(False)
 
     def _scale(self, f):
-        e = self.engine
-        bpm = e.current_bpm() or e.manual_bpm
-        e.manual_bpm = min(max(bpm * f, 40), 240)
-        e.tap_anchor = None
-        e.click_mode = "manual"
-        self.auto.setChecked(False)
+        if not self.engine.scale_tempo(f):
+            self.auto.blockSignals(True)
+            self.auto.setChecked(False)
+            self.auto.blockSignals(False)
+        self._shown = None
         self.refresh()
 
     def tap(self):

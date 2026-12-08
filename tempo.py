@@ -248,6 +248,7 @@ class BeatGrid:
         self._recent = []       # recent tempo estimates while not locked
         self._octave = []       # estimates at half or double the locked tempo
         self.ignore_before = 0  # leave out the music before this position (the last song)
+        self.user_octave = False  # ½× or 2× was pressed: keep that tempo for this song
         self._other = []        # disagreeing estimates while locked
         self.silent_since = None
         self.meter_choice = "Auto"   # "Auto" or "3/4" etc.
@@ -297,6 +298,7 @@ class BeatGrid:
         self._recent, self._other = [], []
         self._octave = []
         self.ignore_before = 0
+        self.user_octave = False
         self.kick = {}
         self.fit_pts = {}
         self.fit_period = None
@@ -357,6 +359,8 @@ class BeatGrid:
                         self.period = 60 * sr / float(np.mean(self._other))  # the song changed tempo
                         self.anchor, self.fit_pts = None, {}
                         self._other = []
+                elif bpm and min(abs(bpm / locked_bpm - r) for r in (0.5, 2)) <= 0.04 and self.user_octave:
+                    self._other = []
                 elif bpm and min(abs(bpm / locked_bpm - r) for r in (0.5, 2)) <= 0.04:
                     # the band keeps saying half or double: locked in the wrong octave (often
                     # because the song before was twice as fast); move once nearly all of the last half minute says so
@@ -377,6 +381,21 @@ class BeatGrid:
                                                     0.94 * self.fit_period, 1.06 * self.fit_period))
                 self._track_locked()
         # (finding the bar and accenting beat 1 was tried, but was not reliable enough)
+
+    def scale(self, f):
+        """½× or 2× while Auto tempo is locked: the same beat at half or double the tempo,
+        kept for the rest of the song."""
+        if not self.locked or self.anchor is None or not self.period:
+            return False
+        last = max(self.fit_pts) if self.fit_pts else self.anchor_k
+        pos = self.beat_pos(last)
+        self.period /= f
+        self.fit_period = self.period
+        self.anchor, self.anchor_k = pos, 0
+        self.fit_pts = {0: pos}
+        self._octave, self._other, self._half, self._shift = [], [], [], None
+        self.user_octave = True
+        return True
 
     def _set_anchor(self, pos, exact=False):
         if self.anchor is None:

@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.9.1"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -620,6 +620,18 @@ class Engine:
         """The input position being heard at time.monotonic() `when`."""
         pp = self.play_pos
         return None if pp is None else pp[1] + (when - pp[0]) * SR
+
+    def scale_tempo(self, f):
+        """½× (f=0.5) or 2× (f=2). With Auto tempo locked it stays on Auto for this song;
+        otherwise it sets the tempo by hand."""
+        g = getattr(self, "beat_grid", None)
+        if self.click_mode == "auto" and g is not None and g.scale(f):
+            return True
+        bpm = self.current_bpm() or self.manual_bpm
+        self.manual_bpm = min(max(bpm * f, 40), 240)
+        self.tap_anchor = None
+        self.click_mode = "manual"
+        return False
 
     def tap(self, when):
         """A tap at time.monotonic() `when`: sets the tempo and the beat by hand."""
