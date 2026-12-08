@@ -22,6 +22,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
@@ -52,7 +53,8 @@ class MainActivity : Activity() {
     private lateinit var timeNow: TextView
     private lateinit var timeLen: TextView
     private lateinit var posBar: SeekBar
-    private lateinit var playBtn: TextView
+    private lateinit var playBtn: ImageView
+    private var shownPlaying = false
     private lateinit var loopBtn: TextView
     private lateinit var aBtn: TextView
     private lateinit var bBtn: TextView
@@ -119,13 +121,39 @@ class MainActivity : Activity() {
 
     private fun button(text: String, size: Float = 15f, onClick: () -> Unit) = label(text, size, TEXT, true).apply {
         gravity = Gravity.CENTER
-        background = round(CARD_HI, 10, LINE)
+        background = round(CARD_HI, 12)
         setPadding(dp(12), dp(8), dp(12), dp(8))
         setOnClickListener { onClick() }
     }
 
+    private fun tinted(res: Int, color: Int) = getDrawable(res)!!.mutate().apply { setTint(color) }
+
+    /** A round button with only an icon. */
+    private fun iconButton(res: Int, size: Int = 40, onClick: (View) -> Unit) = ImageView(this).apply {
+        setImageDrawable(tinted(res, TEXT))
+        scaleType = ImageView.ScaleType.CENTER
+        background = round(CARD_HI, size / 2)
+        contentDescription = null
+        setOnClickListener { onClick(it) }
+    }
+
+    /** A rounded button with an icon and a word. */
+    private fun pill(res: Int, text: String, onClick: (View) -> Unit) = label(text, 14f, TEXT, true).apply {
+        val d = tinted(res, TEXT); d.setBounds(0, 0, dp(20), dp(20))
+        setCompoundDrawablesRelative(d, null, null, null)
+        compoundDrawablePadding = dp(8)
+        gravity = Gravity.CENTER_VERTICAL
+        background = round(CARD_HI, 20)
+        setPadding(dp(14), 0, dp(16), 0)
+        setOnClickListener { onClick(it) }
+    }
+
+    private fun themeIcon() = when (prefs.getString("theme", "")) {
+        "dark" -> R.drawable.ic_theme_dark; "light" -> R.drawable.ic_theme_light; else -> R.drawable.ic_theme_auto
+    }
+
     private fun setOn(v: TextView, on: Boolean, color: Int = ACCENT) {
-        v.background = if (on) round(color, 10) else round(CARD_HI, 10, LINE)
+        v.background = if (on) round(color, 12) else round(CARD_HI, 12)
         v.setTextColor(if (on) BG else TEXT)
     }
 
@@ -137,20 +165,22 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
         root.setPadding(dp(14), dp(10), dp(14), dp(10))
 
-        // header
-        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        // header: song name, then the buttons
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        title = label(getString(R.string.app_name), 20f, TEXT, true).apply { maxLines = 2 }
+        title = label(getString(R.string.app_name), 22f, TEXT, true).apply { maxLines = 2 }
         subtitle = label("", 13f, MUTED)
         texts.addView(title); texts.addView(subtitle)
         texts.setOnClickListener { chooseSong() }
-        head.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val songsBtn = button(getString(R.string.songs), 14f) { chooseSong() }
-        head.addView(songsBtn)
-        val more = button("⋮", 18f) { }
-        more.setOnClickListener { menu(it) }
-        head.addView(more, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
-        root.addView(head)
+        root.addView(texts)
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(pill(R.drawable.ic_songs, getString(R.string.songs)) { chooseSong() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+        bar.addView(pill(R.drawable.ic_open, getString(R.string.open)) { openMenu(it) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { leftMargin = dp(8) })
+        bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(iconButton(themeIcon()) { cycleTheme() }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        bar.addView(iconButton(R.drawable.ic_more) { menu(it) }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
+        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
 
         // the parts
         val scroll = ScrollView(this)
@@ -159,7 +189,7 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
 
         // transport
-        transport = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = round(CARD, 16, LINE) }
+        transport = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = round(CARD, 20, if (dark) 0 else LINE) }
         transport.setPadding(dp(12), dp(10), dp(12), dp(12))
         val posRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         timeNow = label("0:00", 13f, MUTED)
@@ -181,13 +211,19 @@ class MainActivity : Activity() {
         transport.addView(posRow)
 
         val ctl = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        fun add(v: View, w: Int = 56) = ctl.addView(v, LinearLayout.LayoutParams(dp(w), dp(48)).apply { leftMargin = dp(4); rightMargin = dp(4) })
-        add(button("⏮", 18f) { step(-1) })
-        add(button("−5", 15f) { player.seek(player.pos - 5 * player.rate) })
-        playBtn = button("▶", 22f) { togglePlay() }
-        add(playBtn, 72)
-        add(button("+5", 15f) { player.seek(player.pos + 5 * player.rate) })
-        add(button("⏭", 18f) { step(1) })
+        fun add(v: View, w: Int = 52, h: Int = 48) = ctl.addView(v, LinearLayout.LayoutParams(dp(w), dp(h)).apply { leftMargin = dp(5); rightMargin = dp(5) })
+        add(iconButton(R.drawable.ic_prev, 48) { step(-1) }, 48)
+        add(button("−5", 15f) { player.seek(player.pos - 5 * player.rate) }.apply { background = round(CARD_HI, 24) })
+        playBtn = ImageView(this).apply {
+            setImageDrawable(tinted(R.drawable.ic_play, Color.parseColor("#1A1D23")))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = round(ACCENT, 32)
+            setOnClickListener { togglePlay() }
+        }
+        add(playBtn, 64, 64)
+        add(button("+5", 15f) { player.seek(player.pos + 5 * player.rate) }.apply { background = round(CARD_HI, 24) })
+        add(iconButton(R.drawable.ic_next, 48) { step(1) }, 48)
         transport.addView(ctl, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
         val row3 = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -265,7 +301,7 @@ class MainActivity : Activity() {
                 posBar.progress = if (len > 0) (player.pos * 1000 / len).toInt() else 0
             }
             timeLen.text = fmt(len.toDouble())
-            if (playBtn.text != (if (player.playing) "⏸" else "▶")) refreshPlay()
+            if (shownPlaying != player.playing) refreshPlay()
             val lv = player.levels
             meters.forEachIndexed { i, m -> m.set(if (player.playing) lv.getOrElse(i) { 0f } else 0f) }
             handler.postDelayed(this, 33)
@@ -288,8 +324,8 @@ class MainActivity : Activity() {
     }
 
     private fun refreshPlay() {
-        playBtn.text = if (player.playing) "⏸" else "▶"
-        setOn(playBtn, player.playing)
+        shownPlaying = player.playing
+        playBtn.setImageDrawable(tinted(if (player.playing) R.drawable.ic_pause else R.drawable.ic_play, Color.parseColor("#1A1D23")))
         if (player.playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -357,10 +393,7 @@ class MainActivity : Activity() {
 
     private fun menu(anchor: View) {
         val m = PopupMenu(this, anchor)
-        m.menu.add(0, 1, 0, R.string.open_folder)
-        m.menu.add(0, 2, 1, R.string.open_files)
         m.menu.add(0, 3, 2, R.string.reset_mix)
-        m.menu.add(0, 5, 3, R.string.theme)
         m.menu.add(0, 6, 4, R.string.language)
         m.menu.add(0, 4, 5, R.string.about)
         m.setOnMenuItemClickListener {
@@ -375,6 +408,25 @@ class MainActivity : Activity() {
             true
         }
         m.show()
+    }
+
+    private fun openMenu(anchor: View) {
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 1, 0, R.string.open_folder)
+        m.menu.add(0, 2, 1, R.string.open_files)
+        m.setOnMenuItemClickListener { if (it.itemId == 1) openFolder() else openFiles(); true }
+        m.show()
+    }
+
+    /** Automatic → dark → light → automatic. */
+    private fun cycleTheme() {
+        val keys = arrayOf("", "dark", "light")
+        val names = arrayOf(R.string.auto, R.string.dark, R.string.light)
+        val next = (keys.indexOf(prefs.getString("theme", "") ?: "").coerceAtLeast(0) + 1) % keys.size
+        saveMix()
+        prefs.edit().putString("theme", keys[next]).commit()
+        Toast.makeText(this, getString(R.string.theme) + ": " + getString(names[next]), Toast.LENGTH_SHORT).show()
+        recreate()
     }
 
     private fun chooseTheme() {
@@ -564,14 +616,20 @@ class MainActivity : Activity() {
     }
 
     private fun partRow(i: Int, name: String): View {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = round(CARD, 14, LINE) }
-        row.setPadding(dp(10), dp(6), dp(8), dp(6))
-        val meter = Meter(this, partColor(name), LINE)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = round(CARD, 16, if (dark) 0 else LINE) }
+        row.setPadding(dp(12), dp(8), dp(10), dp(8))
+        val pc = partColor(name)
+        val meter = Meter(this, pc, LINE)
         meters += meter
         row.addView(meter, LinearLayout.LayoutParams(dp(7), dp(34)))
         row.addView(label(name, 14f, TEXT, true).apply { maxLines = 1 },
             LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
-        val vol = SeekBar(this).apply { max = 100; progress = (player.volume.getOrElse(i) { 0.75f } * 100).toInt() }
+        val vol = SeekBar(this).apply {
+            max = 100; progress = (player.volume.getOrElse(i) { 0.75f } * 100).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(pc)
+            thumbTintList = android.content.res.ColorStateList.valueOf(pc)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(LINE)
+        }
         vol.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) {
                 if (!user) return
@@ -593,8 +651,8 @@ class MainActivity : Activity() {
             player.solo = BooleanArray(player.solo.size) { it == i }; refreshMixButtons(); true
         }
         muteBtns += m; soloBtns += s
-        row.addView(m, LinearLayout.LayoutParams(dp(40), dp(36)).apply { leftMargin = dp(4) })
-        row.addView(s, LinearLayout.LayoutParams(dp(40), dp(36)).apply { leftMargin = dp(6) })
+        row.addView(m, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(4) })
+        row.addView(s, LinearLayout.LayoutParams(dp(38), dp(38)).apply { leftMargin = dp(6) })
         row.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         return row
     }

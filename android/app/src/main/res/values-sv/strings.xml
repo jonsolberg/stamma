@@ -24,4 +24,5 @@
     <string name="auto">Automatiskt</string>
     <string name="dark">Mörkt</string>
     <string name="light">Ljust</string>
+    <string name="open">Öppna</string>
 </resources>
