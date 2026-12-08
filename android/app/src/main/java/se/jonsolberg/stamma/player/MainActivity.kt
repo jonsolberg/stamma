@@ -227,26 +227,29 @@ class MainActivity : Activity() {
         transport.addView(ctl, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
         val row3 = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        aBtn = button("A", 14f) { player.loopA = player.pos.toInt(); if (player.loopB <= player.loopA) player.loopB = -1; refreshLoop() }
-        bBtn = button("B", 14f) {
+        aBtn = button(getString(R.string.loop_start), 12f) {
+            player.loopA = player.pos.toInt(); if (player.loopB <= player.loopA) player.loopB = -1; refreshLoop()
+            if (!prefs.getBoolean("loop_explained", false)) { prefs.edit().putBoolean("loop_explained", true).apply(); explainLoop() }
+        }
+        bBtn = button(getString(R.string.loop_end), 12f) {
             val b = player.pos.toInt()
             if (player.loopA in 0 until b) { player.loopB = b; player.loopOn = true; player.seek(player.loopA.toDouble()) }
             refreshLoop()
         }
-        loopBtn = button(getString(R.string.loop), 14f) {
+        loopBtn = button(getString(R.string.loop), 13f) {
             if (player.loopA >= 0 && player.loopB > player.loopA) player.loopOn = !player.loopOn
-            else toast(getString(R.string.loop_hint))
+            else explainLoop()
             refreshLoop()
         }
         loopBtn.setOnLongClickListener { player.loopA = -1; player.loopB = -1; player.loopOn = false; refreshLoop(); true }
-        row3.addView(aBtn, LinearLayout.LayoutParams(dp(44), dp(40)))
-        row3.addView(bBtn, LinearLayout.LayoutParams(dp(44), dp(40)).apply { leftMargin = dp(6) })
-        row3.addView(loopBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { leftMargin = dp(6) })
-        row3.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        for (b in listOf(aBtn, bBtn, loopBtn)) { b.setPadding(dp(4), 0, dp(4), 0); b.maxLines = 2; b.setLineSpacing(0f, 0.9f) }
+        row3.addView(aBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
+        row3.addView(bBtn, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(6) })
+        row3.addView(loopBtn, LinearLayout.LayoutParams(0, dp(44), 1.15f).apply { leftMargin = dp(6); rightMargin = dp(10) })
         speedTxt = label("100 %", 14f, TEXT, true).apply { gravity = Gravity.CENTER }
-        row3.addView(button("−", 16f) { setSpeed(player.speed - 0.05f) }, LinearLayout.LayoutParams(dp(44), dp(40)))
-        row3.addView(speedTxt, LinearLayout.LayoutParams(dp(64), dp(40)))
-        row3.addView(button("+", 16f) { setSpeed(player.speed + 0.05f) }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        row3.addView(button("−", 16f) { setSpeed(player.speed - 0.05f) }, LinearLayout.LayoutParams(dp(40), dp(44)))
+        row3.addView(speedTxt, LinearLayout.LayoutParams(dp(58), dp(44)))
+        row3.addView(button("+", 16f) { setSpeed(player.speed + 0.05f) }, LinearLayout.LayoutParams(dp(40), dp(44)))
         speedTxt.setOnClickListener { setSpeed(1f) }
         transport.addView(row3, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         root.addView(transport, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
@@ -447,6 +450,11 @@ class MainActivity : Activity() {
             d.dismiss()
             if (which != cur) { saveMix(); Lang.set(this, keys[which]) }
         }.show()
+    }
+
+    private fun explainLoop() {
+        AlertDialog.Builder(this).setTitle(R.string.loop_title).setMessage(R.string.loop_explain)
+            .setPositiveButton(android.R.string.ok, null).show()
     }
 
     private fun about() {

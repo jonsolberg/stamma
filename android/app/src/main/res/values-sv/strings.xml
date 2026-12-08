@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Stämma Player</string>
     <string name="songs">Låtar</string>
-    <string name="loop">Loop</string>
-    <string name="loop_hint">Tryck A i början och B i slutet av partiet du vill loopa. Håll inne Loop för att ta bort den.</string>
+    <string name="loop">Upprepa</string>
+    <string name="loop_hint">Tryck Loopstart där partiet börjar och Loopslut där det slutar – sedan spelas det om och om igen. Upprepa slår av och på; håll inne Upprepa för att ta bort loopen.</string>
     <string name="empty_title">Öva med låtens stämmor</string>
     <string name="empty_text">Öppna en låt eller ett album som sparats med Stämma på datorn – en mapp, stämmornas filer eller en zip, även från Google Drive.</string>
     <string name="open_folder">Öppna en låt- eller albummapp…</string>
@@ -11,7 +11,7 @@
     <string name="close">Stäng</string>
     <string name="reset_mix">Återställ mixern</string>
     <string name="about">Om</string>
-    <string name="about_text">Spelar stämmorna som Stämma delat upp en låt i – sång, bas, keyboard, gitarr, trummor med mera – så att du kan höja, sänka eller stänga av var och en och spela med.\n\nM tystar en stämma, S spelar bara solo-stämmorna (håll inne S för bara den). A och B sätter en loop; hastigheten ändrar tempot utan att ändra tonhöjden (tryck på procenten för 100 %).\n\nGratis och öppen källkod (GPL v3), av Jon Solberg.</string>
+    <string name="about_text">Spelar stämmorna som Stämma delat upp en låt i – sång, bas, keyboard, gitarr, trummor med mera – så att du kan höja, sänka eller stänga av var och en och spela med.\n\nM tystar en stämma, S spelar bara solo-stämmorna (håll inne S för bara den). Loopstart och Loopslut upprepar ett parti; hastigheten ändrar tempot utan att ändra tonhöjden (tryck på procenten för 100 %).\n\nGratis och öppen källkod (GPL v3), av Jon Solberg.</string>
     <string name="support">❤️ Stöd mig</string>
     <string name="no_file_app">Hittade ingen app för att välja filer</string>
     <string name="finding">Letar efter låtar…</string>
@@ -25,4 +25,8 @@
     <string name="dark">Mörkt</string>
     <string name="light">Ljust</string>
     <string name="open">Öppna</string>
+    <string name="loop_start">Loop-\nstart</string>
+    <string name="loop_end">Loop-\nslut</string>
+    <string name="loop_title">Upprepa ett parti</string>
+    <string name="loop_explain">1. Spela låten och tryck Loopstart där partiet börjar.\n2. Tryck Loopslut där det slutar. Partiet upprepas nu tills du stoppar.\n3. Upprepa slår av och på upprepningen. Håll inne för att ta bort loopen.\n\nTips: sakta ner med − och + och tysta ditt eget instrument.</string>
 </resources>
