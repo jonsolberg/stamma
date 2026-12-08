@@ -2,32 +2,31 @@
 
 # Stämma
 
-**Hear each instrument in any song on your PC.** Stämma splits the music from Spotify, YouTube or any other app into vocals, bass, keys, guitar, drums and "other" with AI, and you choose what you hear. Learn a bass line, play drums without the drums, or sing without the singer.
+**Hear each instrument in any song – and practise with the parts on your phone.** AI splits music into vocals, bass, keys, guitar, drums and "other", and you choose what you hear: learn a bass line, play drums without the drums, or sing without the singer.
 
 *Stämma* is Swedish for one part in a piece of music, as in *basstämma* (the bass part).
 
-<p align="center"><img src="docs/screenshot.png" width="720" alt="Stämma: six mixer channels for vocals, bass, keys, guitar, drums and other"></p>
+<p align="center"><img src="docs/screenshot.png" width="560" alt="Stämma on Windows: a mixer channel per part"> <img src="docs/android-mixer.png" width="160" alt="Stämma Player on Android"></p>
 
-> **[Download Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** – Windows 10/11, 64-bit. Python and the AI model are included.
+1. **Listen** – Stämma splits Spotify, YouTube or any app on your PC as it plays, with a click that follows the song.
+2. **Save** – record the mix and each part, or split a music file without playing it. Named after the song with its BPM, sorted by album, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig.
+3. **Practise** – play saved songs through the mixer on the PC, or on your phone in **Stämma Player**: volume, mute and solo per part, A–B loop and slower speed.
+
+> **[Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** – Windows 10/11, 64-bit, everything included · **[StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** – Android 8 or later
 
 ## Features
 
-- A mixer channel for each part, with level meter, volume, on/off and solo
-- **Split vocals** into lead (centre) and backing vocals (sides)
-- **Split guitar** into left, centre and right – often rhythm guitars on the sides, the lead in the centre
-- **Click track** that follows the song: the tempo and beat are found from the drums, or set by typing a BPM or tapping
-- **Original** button to compare with the unprocessed music
-- **Record** the mix and/or each part as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or DAWproject (Cubase, Studio One, Bitwig). **Auto** records a whole set by itself: one recording per song, named after the song and its BPM and sorted by album. Each song can also be saved as one zip for the phone.
-- **Open…** plays a saved song through the mixer, or splits a music file (WAV, FLAC, MP3) into parts without playing it – named from its tags and folder.
-- **Stämma Player** for Android plays saved songs with a mixer – volume, mute and solo per part, A–B loop and slower speed – to practise along. Side B can open them too.
+- A mixer channel per part with meter, volume, on/off and solo; **Split vocals** (lead / backing) and **Split guitar** (left / centre / right)
+- **Click** that finds the tempo from the band, or tap or type a BPM; **Original** to compare
+- **Record** as WAV, FLAC or MP3 (a progress bar shows while it saves); **Auto** records a whole set, one song at a time; a zip per song for the phone
+- **Open…** plays a saved song, or splits a music file into parts
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
 
-The AI ([Demucs](https://github.com/adefossez/demucs), model `htdemucs_6s`) needs to hear a little ahead, so **the sound is 3–8 seconds behind the music**. A message over the mixer shows when music is about to start or stop.
+The AI ([Demucs](https://github.com/adefossez/demucs), `htdemucs_6s`) needs to hear a little ahead, so **live sound is 3–8 seconds behind the music**.
+
+<p align="center"><img src="docs/screenshot-song.png" width="440" alt="Playing a saved song"> <img src="docs/save-dialog.png" width="280" alt="Saving a recording"></p>
 
 ## Installation
-
-**Android player:** [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) – open a song folder, an album folder, the part files or a zip (also from Google Drive).
-
 
 1. **Install [VB-CABLE](https://vb-audio.com/Cable/)** (free): unzip, right-click `VBCABLE_Setup_x64.exe` → *Run as administrator* → *Install Driver*. Restart Windows.
 2. **Install Stämma** with [Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe). If Windows warns about an unknown publisher, click *More info* → *Run anyway*.
@@ -35,6 +34,8 @@ The AI ([Demucs](https://github.com/adefossez/demucs), model `htdemucs_6s`) need
 4. In Stämma, set **Listen to** to *CABLE Output* and **Play on** to your headphones or speakers, then press **Start**.
 
 To listen normally again, set the music app's output back to *Default*.
+
+**Android:** install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) (allow installing from your browser or file app), then open a song folder, an album folder, the part files or a zip – also from Google Drive. Save songs with *Also as one .zip* to send them easily.
 
 **Bluetooth headphones:** set Windows' input device (*Settings → System → Sound*) to something other than the headphones. Otherwise they switch to call mode when an app uses their microphone, and the music goes silent.
 
