@@ -11,6 +11,7 @@ Copyright (C) 2026 Jon Solberg – GPL v3 or later, see LICENSE.
 import os
 import shutil
 import traceback
+import unicodedata
 import zipfile
 from xml.sax.saxutils import escape, quoteattr
 
@@ -36,7 +37,8 @@ HEX = {
 
 
 def safe_name(s):
-    s = "".join(c for c in s if c not in '<>:"/\\|?*' and ord(c) >= 32).strip(" .")
+    s = unicodedata.normalize("NFC", s)  # 'o' + '¨' -> 'ö': one letter, as Windows and DAWs expect
+    s = "".join(c for c in s if c not in '<>:"/\\|?*\ufffd' and ord(c) >= 32).strip(" .")
     return s or "Stämma"
 
 

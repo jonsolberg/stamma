@@ -36,7 +36,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.11.3"
+APP_VERSION = "1.11.4"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -533,7 +533,14 @@ class Engine:
         self.play_index = 0
         self.paused = True
         self.file_mode = True
-        self.fifo = StemFifo(int(2 * SR), self.ntracks)
+        self.beat_grid = BeatGrid(SR)  # the click: tempo found from the song's own parts
+        self.beat_grid.set_meter(getattr(self, "meter_choice", "Auto"))
+        self.tick = make_tick(SR)
+        self.accent = make_accent(SR)
+        self.tap_anchor = None
+        self.detected_bpm = None
+        self._silent_len = 0
+        self.fifo = StemFifo(int(3 * SR), self.ntracks)
         self.prefill = int(0.1 * SR)
         self.primed = False
         self.underruns = 0
@@ -561,8 +568,21 @@ class Engine:
             self.stop()
             raise
 
+    def _song_stems(self, a, b):
+        """The separated parts of the song being played, positions [a, b), as (n, parts, 2)."""
+        song, ns = self.song, len(STEMS)
+        out = np.zeros((b - a, ns, 2), np.float32)
+        for t, data in song.tracks.items():
+            if t < ns:
+                o = max(a, 0)
+                seg = data[o:b]
+                out[o - a:o - a + len(seg), t] = seg * (1.0 / 32768)
+        return out
+
+    FILE_CLICK_LOOKBACK = 6 * SR  # the tempo is heard over the last few seconds, as when listening
+
     def _feed(self):
-        n = 2048
+        n = SR // 2
         while self.running:
             if self.paused or self.fifo.available() > int(0.3 * SR):
                 time.sleep(0.005)
@@ -580,6 +600,15 @@ class Engine:
                     blk[:len(seg), t] = seg * (1.0 / 32768)
                 if E_ORIGINAL not in song.tracks:  # no mix saved: the parts together
                     blk[:, -1] = blk[:, :len(STEMS)].sum(axis=1)
+                try:  # the click, found from the parts just as when listening live
+                    # always the same window (silence before the start and after the end),
+                    # as the tempo tracker expects
+                    L = self.FILE_CLICK_LOOKBACK
+                    stems = self._song_stems(i - L, i + n)
+                    music = np.zeros((n, 2), np.float32); music[:k] = blk[:, -1]
+                    blk[:, -2] = self._click(stems, i, L, n, music=music)[:k, None]
+                except Exception:
+                    log(traceback.format_exc())
                 self.seg_map.append((self.fifo.w, i))
                 self.fifo.push(blk)
                 self.play_index = i + k
@@ -593,6 +622,12 @@ class Engine:
         if self.paused or pp is None:
             return self.play_index / SR
         return min(max(pp[1] + (time.monotonic() - pp[0]) * SR, 0), self.song.length) / SR
+
+    def _restart_grid(self):
+        """A jump in the song: Auto tempo listens again from here (a tempo set by hand stays)."""
+        g = getattr(self, "beat_grid", None)
+        if g is not None and self.click_mode == "auto":
+            g.reset()
 
     def play(self, on=True):
         if not self.file_mode:
@@ -613,6 +648,7 @@ class Engine:
         with self.play_lock:
             self.fifo.clear()
             self.play_index = int(min(max(seconds, 0), self.song.length / SR) * SR)
+            self._restart_grid()
             self.play_pos = (time.monotonic(), self.play_index)
             self.primed = False
 

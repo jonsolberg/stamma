@@ -30,6 +30,53 @@ def read_audio(path):
     return np.ascontiguousarray(x)
 
 
+def _fix_text(s):
+    """Tags written in the wrong character set: 'GrÃ¶n' (UTF-8 read as Latin-1) -> 'Grön'."""
+    if any(c in s for c in "ÃÂâ"):
+        try:
+            return s.encode("cp1252").decode("utf-8")
+        except UnicodeError:
+            pass
+    return s
+
+
+def _flac_comments(path):
+    """The Vorbis comments of a FLAC file, read as UTF-8 or else as Windows-1252 (some programs
+    write å, ä and ö that way, which mutagen turns into '\ufffd')."""
+    import struct
+    out = {}
+    with open(path, "rb") as fh:
+        if fh.read(4) != b"fLaC":
+            return out
+        while True:
+            head = fh.read(4)
+            if len(head) < 4:
+                return out
+            kind, size = head[0] & 0x7F, int.from_bytes(head[1:], "big")
+            if kind != 4:
+                if head[0] & 0x80:
+                    return out
+                fh.seek(size, 1)
+                continue
+            data = fh.read(size)
+            n = struct.unpack_from("<I", data, 0)[0]
+            p = 4 + n
+            count = struct.unpack_from("<I", data, p)[0]
+            p += 4
+            for _ in range(count):
+                k = struct.unpack_from("<I", data, p)[0]
+                raw = data[p + 4:p + 4 + k]
+                p += 4 + k
+                try:
+                    text = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    text = raw.decode("cp1252", "replace")
+                if "=" in text:
+                    key, val = text.split("=", 1)
+                    out.setdefault(key.lower(), val)
+            return out
+
+
 def song_info(path):
     """(artist, title, album, album artist) for a music file: from its tags (ID3, Vorbis
     comments, MP4, WAV INFO), else from the file and folder names ('01 - Title.mp3' in
@@ -42,8 +89,15 @@ def song_info(path):
             get = lambda k: (f.tags.get(k) or [""])[0].strip()
             artist, title, album = get("artist"), get("title"), get("album")
             album_artist = get("albumartist")
+            if "\ufffd" in artist + title + album + album_artist and path.lower().endswith(".flac"):
+                raw = _flac_comments(path)
+                artist, title, album = (raw.get(k, "").strip() for k in ("artist", "title", "album"))
+                album_artist = raw.get("albumartist", raw.get("album artist", "")).strip()
     except Exception:
         pass
+    artist, title, album, album_artist = (_fix_text(x) for x in (artist, title, album, album_artist))
+    # a letter that still can't be read: better the file and folder names than a broken name
+    artist, title, album, album_artist = ("" if "\ufffd" in x else x for x in (artist, title, album, album_artist))
     stem = os.path.splitext(os.path.basename(path))[0]
     folder = os.path.basename(os.path.dirname(os.path.abspath(path)))
     parent = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(path))))

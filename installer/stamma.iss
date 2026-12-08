@@ -1,6 +1,6 @@
 ﻿; Inno Setup script for Stämma. Built by .github/workflows/build.yml
 #ifndef AppVersion
-  #define AppVersion "1.11.3"
+  #define AppVersion "1.11.4"
 #endif
 
 [Setup]
