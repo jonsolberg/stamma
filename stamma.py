@@ -817,6 +817,12 @@ class ClickCard(StemCard):
     def refresh(self):
         e = self.engine
         bpm, locked, meter, detected, beat = e.click_state()
+        if bpm and e.click_mode == "auto":  # show a calm number, not every small correction
+            shown = getattr(self, "_shown", None)
+            self._shown = bpm if shown is None or abs(bpm / shown - 1) > 0.05 else shown + 0.02 * (bpm - shown)
+            bpm = round(self._shown * 2) / 2
+        else:
+            self._shown = None
         if not self.bpm.hasFocus():
             self.bpm.blockSignals(True)
             self.bpm.setValue(bpm or e.manual_bpm)

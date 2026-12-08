@@ -50,6 +50,7 @@ class TempoTracker:
         self.confidence = 0.0
         self.env = None          # the latest envelope (all parts) and where it starts
         self.env_drums = None    # the same for the drums alone, None while they rest
+        self.env_low = None      # kick drum and bass: tells the beat from the off-beat
         self.env_start = 0
 
     PART_WEIGHTS = (1.0, 0.6, 0.4)  # drums, bass, the other instruments
@@ -60,6 +61,13 @@ class TempoTracker:
         so a drum fill or a break in the drums doesn't throw it off."""
         env = None
         self.env_drums = None
+        self.env_low = None
+        low = [low_onset_envelope(p) for p in (drums.mean(axis=1), bass)
+               if p is not None and float(np.sqrt(np.mean(p ** 2))) >= 0.003]
+        low = [l / l.max() for l in low if l.max() > 0]
+        if low:  # kick drum and bass notes: what's on the beat rather than between the beats
+            m = min(len(l) for l in low)
+            self.env_low = sum(l[:m] for l in low)
         for n, (part, w) in enumerate(zip((drums.mean(axis=1), bass, harmony), self.PART_WEIGHTS)):
             if part is None or float(np.sqrt(np.mean(part ** 2))) < 0.003:
                 continue
@@ -127,6 +135,14 @@ class TempoTracker:
             score = env[pos].sum() / max(len(pos), 1)
             if score > best:
                 best, best_off = score, off
+        if self.env_low is not None:  # the beat, not the off-beat: where the kick and bass are
+            low = self.env_low
+            def at(off):
+                pos = np.arange(off, len(low) - 1, p).astype(int)
+                return float(np.sum(low[np.clip(pos, 0, len(low) - 1)] ** 2))
+            other = (best_off + p / 2) % p
+            if at(other) > 1.3 * at(best_off):
+                best_off = other
         return self.env_start + (best_off + ONSET_FRAME) * HOP
 
 
@@ -188,8 +204,10 @@ class BeatGrid:
         self.kick = {}          # beat number -> kick strength
         self.fit_pts = {}       # beat number -> where that beat is, while following the drums
         self.fit_period = None  # the period the fit started from
-        self.unsure = 0         # 1 while the drums don't match the beat
+        self.unsure = 0
         self._off = []
+        self._half = []         # (beat, off-beat) strength of the kick and bass per block
+        self._shift = None
         self._misses = 0
 
     # -- positions ---------------------------------------------------------------
@@ -218,6 +236,8 @@ class BeatGrid:
         self.anchor_k = 0
         self.unsure = 0
         self._off = []
+        self._half = []
+        self._shift = None
         self.tracker = TempoTracker(self.sr)
         self.locked = False
         self._recent, self._other = [], []
@@ -275,6 +295,10 @@ class BeatGrid:
                         self._other = []
                 else:
                     self._other = []
+                    if bpm and self.fit_period and abs(60 * sr / bpm / self.period - 1) < 0.03:
+                        # the whole band's tempo (drums, bass and the rest) steers it gently
+                        self.period = float(np.clip(0.9 * self.period + 0.1 * 60 * sr / bpm,
+                                                    0.94 * self.fit_period, 1.06 * self.fit_period))
                 self._track_locked()
         # (finding the bar and accenting beat 1 was tried, but was not reliable enough)
 
@@ -305,13 +329,13 @@ class BeatGrid:
         self.anchor = self.beat_pos(k) + strength * err
         self.anchor_k = k
 
-    PHASE_GAIN = 0.35    # how much of a beat's timing error the click follows
-    TEMPO_GAIN = 0.05    # how much of it goes into the tempo
+    PHASE_GAIN = 0.2    # how much of a beat's timing error the click follows
+    TEMPO_GAIN = 0.02    # how much of it goes into the tempo
     SEARCH = 0.18        # look for the hit within this part of a beat from where it's expected
 
     def _track_locked(self, fixed_period=False):
         """Follow the drums beat by beat, like a musician: each beat is placed where it
-        was expected plus about a third of how far off the drums were, and the tempo follows
+        was expected plus a fifth of how far off the drums were, and the tempo follows
         slowly. A drummer who pushes or drags is followed; one odd hit hardly moves it."""
         tr = self.tracker
         if tr.env is None:
@@ -377,19 +401,28 @@ class BeatGrid:
             # change the click didn't follow): move the beat there
             med = float(np.median(signed))
             agree = np.mean(np.abs(np.array(signed) - med) < 0.05)
-            if abs(med) > 0.07 and agree >= 0.6:
+            shifted = abs(med) > 0.07 and agree >= 0.6
+            if shifted and self._shift is not None and abs(self._shift - med) < 0.05:
                 for k in range(first, last + 1):
                     self.fit_pts[k] += med * period
+                shifted = False
+            self._shift = med if shifted else None
         # the beat is where the strongest hits are (kick, snare); if the hits half a beat
         # later are clearly stronger, the click has slipped onto the off-beat (hi-hats)
+        # the beat is where the kick drum and bass are; if they are clearly half a beat later
+        # over the last half minute or so, the click has slipped onto the off-beat
         ks = range(first, last + 1)
-        if len(ks) >= 4:
+        low = tr.env_low
+        if len(ks) >= 4 and low is not None:
             def strength(shift):
                 fr = [int(round((self.fit_pts[k] + shift - s0) / HOP - ONSET_FRAME)) for k in ks]
-                return sum(float(env[max(f - 1, 0):f + 2].max() ** 2) for f in fr if 1 <= f < n - 2)
-            if strength(period / 2) > 1.6 * strength(0) + 1e-6:
+                return sum(float(low[max(f - 1, 0):f + 2].max() ** 2) for f in fr if 1 <= f < len(low) - 2)
+            self._half = (self._half + [(strength(0), strength(period / 2))])[-8:]
+            on, offb = sum(a for a, _ in self._half), sum(b for _, b in self._half)
+            if len(self._half) >= 6 and offb > 2.0 * on + 1e-6:
                 for k in ks:
                     self.fit_pts[k] += period / 2
+                self._half = []
         for k in [k for k in self.fit_pts if k < last - 256]:
             del self.fit_pts[k]
         self.anchor, self.anchor_k, self.period = self.fit_pts[last], last, period
