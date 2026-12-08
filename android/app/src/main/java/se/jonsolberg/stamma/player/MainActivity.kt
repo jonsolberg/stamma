@@ -197,8 +197,8 @@ class MainActivity : Activity() {
 
         setContentView(root)
         player.onEnd = { handler.post { refreshPlay() } }
-        restore()
-        handleIntent(intent)
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) demo(intent.getStringExtra("shot") ?: "mixer")
+        else { restore(); handleIntent(intent) }
         handler.post(ticker)
     }
 
@@ -573,6 +573,63 @@ class MainActivity : Activity() {
         val s = loaded ?: return
         prefs.edit().remove("mix_${s.key}").apply()
         loadMix(s)
+    }
+
+    // ---------------- screenshots (debug builds only) ----------------
+
+    /** Makes a made-up album of three songs and shows [shot]: "empty", "mixer" or "songs". */
+    private fun demo(shot: String) {
+        if (shot == "empty") { showEmpty(); return }
+        val album = File(filesDir, "demo/The Demo Band – First Light").apply { deleteRecursively(); mkdirs() }
+        val parts = listOf("Mix", "Lead vocal", "Backing vocals", "Bass", "Keys", "Guitar L", "Guitar C", "Guitar R", "Drums", "Other")
+        val list = listOf("Morning Song" to 124, "Paper Boats" to 92, "Northbound" to 140).map { (title, bpm) ->
+            val dir = File(album, "$title $bpm BPM").apply { mkdirs() }
+            Song("$title $bpm BPM", parts.mapIndexed { i, p ->
+                val f = File(dir, "%02d %s %d BPM.wav".format(i + 1, p, bpm))
+                demoWav(f, i, bpm)
+                Part(f.name, Uri.fromFile(f))
+            })
+        }
+        songs = list
+        player.onEnd = null
+        val after = Runnable {
+            val n = parts.size
+            player.volume = FloatArray(n) { listOf(0.75f, 0.75f, 0.6f, 0.9f, 0.55f, 0.7f, 0.75f, 0.7f, 0.85f, 0.5f)[it] }
+            player.mute = BooleanArray(n) { it == 0 || it == 1 }   // the mix and the lead vocal off: sing along
+            player.solo = BooleanArray(n)
+            refreshFaders(); refreshMixButtons()
+            player.seek(72.0 * player.rate)
+            player.loopA = (64 * player.rate); player.loopB = (80 * player.rate); player.loopOn = true
+            setSpeed(0.9f)
+            refreshLoop()
+            if (shot == "songs") chooseSong()
+        }
+        loadSong(0, false)
+        handler.postDelayed(after, 4000)
+    }
+
+    /** A few minutes of quiet made-up audio, enough to show the mixer. */
+    private fun demoWav(f: File, part: Int, bpm: Int) {
+        val rate = 44100
+        val secs = 200
+        val frames = rate * secs
+        f.outputStream().buffered(1 shl 16).use { os ->
+            val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            hdr.put("RIFF".toByteArray()).putInt(36 + frames * 4).put("WAVE".toByteArray())
+            hdr.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(rate).putInt(rate * 4).putShort(4).putShort(16)
+            hdr.put("data".toByteArray()).putInt(frames * 4)
+            os.write(hdr.array())
+            val buf = java.nio.ByteBuffer.allocate(4096 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val freq = 110.0 * (1 + part % 5)
+            val beat = rate * 60.0 / bpm
+            for (i in 0 until frames) {
+                val env = kotlin.math.exp(-((i % beat) / beat) * 4)
+                val v = (kotlin.math.sin(2 * Math.PI * freq * i / rate) * env * 2000).toInt().toShort()
+                buf.putShort(v); buf.putShort(v)
+                if (!buf.hasRemaining()) { os.write(buf.array()); buf.clear() }
+            }
+            os.write(buf.array(), 0, buf.position())
+        }
     }
 
     companion object {

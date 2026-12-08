@@ -1,0 +1,23 @@
+#!/bin/bash
+# Runs inside the emulator job: installs the debug APK and takes the README screenshots.
+set -x
+PKG=se.jonsolberg.stamma.player
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb shell settings put global sysui_demo_allowed 1
+adb shell am broadcast -a com.android.systemui.demo -e command enter
+adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200
+adb shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false
+adb shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false
+adb shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e mobile hide
+adb shell settings put global hide_error_dialogs 1
+sleep 45
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
+mkdir -p docs
+for shot in mixer songs empty; do
+  adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot $shot
+  sleep 40
+  adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
+  adb exec-out screencap -p > docs/android-$shot.png
+done
+adb logcat -d -s AndroidRuntime:E > docs/android-crash.log || true
+ls -la docs
