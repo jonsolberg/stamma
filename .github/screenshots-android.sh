@@ -19,5 +19,10 @@ for shot in mixer songs empty; do
   adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
   adb exec-out screencap -p > docs/android-$shot.png
 done
+# plain start, as from the launcher, in both themes
+adb shell am start -S -W -n $PKG/.MainActivity; sleep 20
+adb shell cmd uimode night no; sleep 10
+adb shell am start -S -W -n $PKG/.MainActivity; sleep 20
+adb exec-out screencap -p > docs/android-light.png
 adb logcat -d -s AndroidRuntime:E > docs/android-crash.log || true
 ls -la docs
