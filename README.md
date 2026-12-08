@@ -10,7 +10,7 @@
 
 1. **Listen** – Stämma splits Spotify, YouTube or any app on your PC as it plays, with a click that follows the song.
 2. **Save** – record the mix and each part, or split a music file without playing it. Named after the song with its BPM, sorted by album, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig.
-3. **Practise** – play saved songs through the mixer on the PC, or on your phone in **Stämma Player**: volume, mute and solo per part, A–B loop and slower speed.
+3. **Practise** – play saved songs through the mixer on the PC, or on your phone in **Stämma Player**: volume, mute and solo per part, loop and slower speed. Or open the zip in **[Side B](https://github.com/jonsolberg/Side-B)**, my Android portastudio, and record your own part over them.
 
 > **[Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** – Windows 10/11, 64-bit, everything included · **[StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** – Android 8 or later
 
@@ -18,7 +18,7 @@
 
 - A mixer channel per part with meter, volume, on/off and solo; **Split vocals** (lead / backing) and **Split guitar** (left / centre / right)
 - **Click** that finds the tempo from the band, or tap or type a BPM; **Original** to compare
-- **Record** as WAV, FLAC or MP3 (a progress bar shows while it saves); **Auto** records a whole set, one song at a time; a zip per song for the phone
+- **Record** as WAV, FLAC or MP3 (a progress bar shows while it saves); **Auto** records a whole set, one song at a time; a zip per song for the phone ([Stämma Player](#installation) or [Side B](https://github.com/jonsolberg/Side-B))
 - **Open…** plays a saved song, or splits a music file into parts
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
 
