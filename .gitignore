@@ -9,3 +9,6 @@ selftest.txt
 dist-gpu/
 build-gpu/
 selftest-gpu.txt
+.gradle/
+local.properties
+*.jks

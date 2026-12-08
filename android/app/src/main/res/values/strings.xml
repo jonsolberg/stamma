@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Stämma Player</string>
+    <string name="songs">Songs</string>
+    <string name="loop">Loop</string>
+    <string name="loop_hint">Tap A at the start and B at the end of the part to loop. Long-press Loop to clear it.</string>
+    <string name="empty_title">Practise with the parts of a song</string>
+    <string name="empty_text">Open a song or an album saved with Stämma on your PC – a folder, the part files or a zip, also from Google Drive.</string>
+    <string name="open_folder">Open a song or album folder…</string>
+    <string name="open_files">Open files or a zip…</string>
+    <string name="close">Close</string>
+    <string name="reset_mix">Reset the mixer</string>
+    <string name="about">About</string>
+    <string name="about_text">Plays the parts Stämma split a song into – vocals, bass, keys, guitar, drums and more – so you can turn each one up, down or off and play along.\n\nM mutes a part, S plays only the soloed parts (long-press S for just that one). A and B set a loop; the speed changes the tempo without changing the pitch (tap the percentage for 100 %).\n\nFree and open source (GPL v3), by Jon Solberg.</string>
+    <string name="support">❤️ Support me</string>
+    <string name="no_file_app">No app for picking files was found</string>
+    <string name="finding">Looking for songs…</string>
+    <string name="no_audio">No audio files found there</string>
+    <string name="loading">Loading %1$s…</string>
+    <string name="load_failed">Could not load the song: %1$s</string>
+    <string name="song_of">song %1$d of %2$d</string>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Stämma Player</string>
+    <string name="songs">Låtar</string>
+    <string name="loop">Loop</string>
+    <string name="loop_hint">Tryck A i början och B i slutet av partiet du vill loopa. Håll inne Loop för att ta bort den.</string>
+    <string name="empty_title">Öva med låtens stämmor</string>
+    <string name="empty_text">Öppna en låt eller ett album som sparats med Stämma på datorn – en mapp, stämmornas filer eller en zip, även från Google Drive.</string>
+    <string name="open_folder">Öppna en låt- eller albummapp…</string>
+    <string name="open_files">Öppna filer eller en zip…</string>
+    <string name="close">Stäng</string>
+    <string name="reset_mix">Återställ mixern</string>
+    <string name="about">Om</string>
+    <string name="about_text">Spelar stämmorna som Stämma delat upp en låt i – sång, bas, keyboard, gitarr, trummor med mera – så att du kan höja, sänka eller stänga av var och en och spela med.\n\nM tystar en stämma, S spelar bara solo-stämmorna (håll inne S för bara den). A och B sätter en loop; hastigheten ändrar tempot utan att ändra tonhöjden (tryck på procenten för 100 %).\n\nGratis och öppen källkod (GPL v3), av Jon Solberg.</string>
+    <string name="support">❤️ Stöd mig</string>
+    <string name="no_file_app">Hittade ingen app för att välja filer</string>
+    <string name="finding">Letar efter låtar…</string>
+    <string name="no_audio">Hittade inga ljudfiler där</string>
+    <string name="loading">Laddar %1$s…</string>
+    <string name="load_failed">Kunde inte ladda låten: %1$s</string>
+    <string name="song_of">låt %1$d av %2$d</string>
+</resources>

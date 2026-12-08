@@ -1,0 +1,582 @@
+/*
+ * Stämma Player – practise along with songs split by Stämma
+ * Copyright (C) 2026 Jon Solberg
+ * Licensed under the GNU General Public License v3 or later. See the LICENSE file for details.
+ */
+package se.jonsolberg.stamma.player
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+class MainActivity : Activity() {
+    private val player = Player()
+    private val handler = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+
+    private var songs: List<Song> = emptyList()
+    private var current = -1
+    private var loaded: Song? = null
+
+    private lateinit var title: TextView
+    private lateinit var subtitle: TextView
+    private lateinit var rows: LinearLayout
+    private lateinit var transport: LinearLayout
+    private lateinit var timeNow: TextView
+    private lateinit var timeLen: TextView
+    private lateinit var posBar: SeekBar
+    private lateinit var playBtn: TextView
+    private lateinit var loopBtn: TextView
+    private lateinit var aBtn: TextView
+    private lateinit var bBtn: TextView
+    private lateinit var speedTxt: TextView
+    private var dragging = false
+    private val muteBtns = ArrayList<TextView>()
+    private val soloBtns = ArrayList<TextView>()
+
+    // ---------------- colours ----------------
+    private val BG = Color.parseColor("#121418")
+    private val CARD = Color.parseColor("#1C1F25")
+    private val CARD_HI = Color.parseColor("#23272E")
+    private val LINE = Color.parseColor("#2B3038")
+    private val TEXT = Color.parseColor("#ECEEF2")
+    private val MUTED = Color.parseColor("#8C94A2")
+    private val ACCENT = Color.parseColor("#F2A93B")
+    private val RED = Color.parseColor("#F06A5D")
+
+    private fun partColor(label: String): Int {
+        val l = label.lowercase()
+        return Color.parseColor(when {
+            "backing" in l -> "#F09AB5"
+            "vocal" in l || "sång" in l -> "#E8618C"
+            "bass" in l || "bas" in l -> "#F2A541"
+            "key" in l || "piano" in l -> "#5FB7E5"
+            "guitar" in l || "gitarr" in l -> "#7CCF6A"
+            "drum" in l || "trumm" in l -> "#B48CF0"
+            "click" in l || "klick" in l -> "#D9DDE5"
+            "mix" in l -> "#C9CED8"
+            else -> "#8A95A8"
+        })
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
+
+    private fun round(color: Int, radius: Int = 10, stroke: Int = 0) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radius).toFloat()
+        if (stroke != 0) setStroke(dp(1), stroke)
+    }
+
+    private fun label(text: String, size: Float = 14f, color: Int = TEXT, bold: Boolean = false) = TextView(this).apply {
+        this.text = text; textSize = size; setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun button(text: String, size: Float = 15f, onClick: () -> Unit) = label(text, size, TEXT, true).apply {
+        gravity = Gravity.CENTER
+        background = round(CARD_HI, 10, LINE)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setOnClickListener { onClick() }
+    }
+
+    private fun setOn(v: TextView, on: Boolean, color: Int = ACCENT) {
+        v.background = if (on) round(color, 10) else round(CARD_HI, 10, LINE)
+        v.setTextColor(if (on) BG else TEXT)
+    }
+
+    // ---------------- set-up ----------------
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
+        root.setPadding(dp(14), dp(10), dp(14), dp(10))
+
+        // header
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        title = label(getString(R.string.app_name), 20f, TEXT, true).apply { maxLines = 2 }
+        subtitle = label("", 13f, MUTED)
+        texts.addView(title); texts.addView(subtitle)
+        texts.setOnClickListener { chooseSong() }
+        head.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val songsBtn = button(getString(R.string.songs), 14f) { chooseSong() }
+        head.addView(songsBtn)
+        val more = button("⋮", 18f) { }
+        more.setOnClickListener { menu(it) }
+        head.addView(more, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
+        root.addView(head)
+
+        // the parts
+        val scroll = ScrollView(this)
+        rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(rows)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) })
+
+        // transport
+        transport = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = round(CARD, 16, LINE) }
+        transport.setPadding(dp(12), dp(10), dp(12), dp(12))
+        val posRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        timeNow = label("0:00", 13f, MUTED)
+        timeLen = label("0:00", 13f, MUTED)
+        posBar = SeekBar(this).apply { max = 1000 }
+        posBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) {
+                if (user) timeNow.text = fmt(player.length * p / 1000.0)
+            }
+            override fun onStartTrackingTouch(s: SeekBar) { dragging = true }
+            override fun onStopTrackingTouch(s: SeekBar) {
+                dragging = false
+                player.seek(player.length * s.progress / 1000.0)
+            }
+        })
+        posRow.addView(timeNow, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT))
+        posRow.addView(posBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        posRow.addView(timeLen, LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(4) })
+        transport.addView(posRow)
+
+        val ctl = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        fun add(v: View, w: Int = 56) = ctl.addView(v, LinearLayout.LayoutParams(dp(w), dp(48)).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        add(button("⏮", 18f) { step(-1) })
+        add(button("−5", 15f) { player.seek(player.pos - 5 * player.rate) })
+        playBtn = button("▶", 22f) { togglePlay() }
+        add(playBtn, 72)
+        add(button("+5", 15f) { player.seek(player.pos + 5 * player.rate) })
+        add(button("⏭", 18f) { step(1) })
+        transport.addView(ctl, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        val row3 = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        aBtn = button("A", 14f) { player.loopA = player.pos.toInt(); if (player.loopB <= player.loopA) player.loopB = -1; refreshLoop() }
+        bBtn = button("B", 14f) {
+            val b = player.pos.toInt()
+            if (player.loopA in 0 until b) { player.loopB = b; player.loopOn = true; player.seek(player.loopA.toDouble()) }
+            refreshLoop()
+        }
+        loopBtn = button(getString(R.string.loop), 14f) {
+            if (player.loopA >= 0 && player.loopB > player.loopA) player.loopOn = !player.loopOn
+            else toast(getString(R.string.loop_hint))
+            refreshLoop()
+        }
+        loopBtn.setOnLongClickListener { player.loopA = -1; player.loopB = -1; player.loopOn = false; refreshLoop(); true }
+        row3.addView(aBtn, LinearLayout.LayoutParams(dp(44), dp(40)))
+        row3.addView(bBtn, LinearLayout.LayoutParams(dp(44), dp(40)).apply { leftMargin = dp(6) })
+        row3.addView(loopBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { leftMargin = dp(6) })
+        row3.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        speedTxt = label("100 %", 14f, TEXT, true).apply { gravity = Gravity.CENTER }
+        row3.addView(button("−", 16f) { setSpeed(player.speed - 0.05f) }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        row3.addView(speedTxt, LinearLayout.LayoutParams(dp(64), dp(40)))
+        row3.addView(button("+", 16f) { setSpeed(player.speed + 0.05f) }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        speedTxt.setOnClickListener { setSpeed(1f) }
+        transport.addView(row3, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        root.addView(transport, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+
+        setContentView(root)
+        player.onEnd = { handler.post { refreshPlay() } }
+        restore()
+        handleIntent(intent)
+        handler.post(ticker)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        saveMix()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacks(ticker)
+        player.stop()
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val len = player.length
+            if (!dragging) {
+                timeNow.text = fmt(player.pos)
+                posBar.progress = if (len > 0) (player.pos * 1000 / len).toInt() else 0
+            }
+            timeLen.text = fmt(len.toDouble())
+            if (playBtn.text != (if (player.playing) "⏸" else "▶")) refreshPlay()
+            handler.postDelayed(this, 50)
+        }
+    }
+
+    private fun fmt(frames: Double): String {
+        val s = (frames / player.rate).toInt().coerceAtLeast(0)
+        return "${s / 60}:${"%02d".format(s % 60)}"
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    // ---------------- playing ----------------
+
+    private fun togglePlay() {
+        if (loaded == null) { openMenuHint(); return }
+        player.playing = !player.playing
+        refreshPlay()
+    }
+
+    private fun refreshPlay() {
+        playBtn.text = if (player.playing) "⏸" else "▶"
+        setOn(playBtn, player.playing)
+        if (player.playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun refreshLoop() {
+        setOn(aBtn, player.loopA >= 0)
+        setOn(bBtn, player.loopB > player.loopA && player.loopA >= 0)
+        setOn(loopBtn, player.loopOn)
+    }
+
+    private fun setSpeed(v: Float) {
+        player.speed = ((v * 20).roundToInt() / 20f).coerceIn(0.5f, 1.25f)
+        speedTxt.text = "${(player.speed * 100).roundToInt()} %"
+        speedTxt.setTextColor(if (player.speed == 1f) TEXT else ACCENT)
+    }
+
+    private fun step(d: Int) {
+        if (songs.isEmpty()) return
+        // back: to the start of the song first, if it has played a few seconds
+        if (d < 0 && player.pos > 3 * player.rate) { player.seek(0.0); return }
+        val next = current + d
+        if (next in songs.indices) loadSong(next, player.playing)
+    }
+
+    // ---------------- songs ----------------
+
+    private fun restore() {
+        try {
+            val a = JSONArray(prefs.getString("library", "[]"))
+            songs = (0 until a.length()).map { Song.fromJson(a.getJSONObject(it)) }
+        } catch (_: Exception) { songs = emptyList() }
+        val cur = prefs.getInt("current", 0)
+        if (songs.isNotEmpty()) loadSong(cur.coerceIn(0, songs.size - 1), false) else showEmpty()
+    }
+
+    private fun saveLibrary() {
+        prefs.edit().putString("library", JSONArray().apply { songs.forEach { put(it.toJson()) } }.toString())
+            .putInt("current", current).apply()
+    }
+
+    private fun showEmpty() {
+        rows.removeAllViews()
+        title.text = getString(R.string.app_name)
+        subtitle.text = ""
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        box.setPadding(dp(8), dp(40), dp(8), dp(8))
+        box.addView(label(getString(R.string.empty_title), 18f, TEXT, true).apply { gravity = Gravity.CENTER })
+        box.addView(label(getString(R.string.empty_text), 14f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(20)) })
+        box.addView(button(getString(R.string.open_folder)) { openFolder() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        box.addView(button(getString(R.string.open_files)) { openFiles() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(10) })
+        rows.addView(box)
+    }
+
+    private fun openMenuHint() = toast(getString(R.string.empty_text))
+
+    private fun chooseSong() {
+        if (songs.isEmpty()) { openMenuHint(); return }
+        val names = songs.mapIndexed { i, s -> (if (i == current) "● " else "") + s.title + (s.bpm?.let { "  ·  ${bpmText(it)}" } ?: "") }
+        AlertDialog.Builder(this).setTitle(R.string.songs)
+            .setItems(names.toTypedArray()) { _, which -> if (which != current) loadSong(which, false) }
+            .setNegativeButton(R.string.close, null).show()
+    }
+
+    private fun bpmText(b: Float) = if (b == b.roundToInt().toFloat()) "${b.roundToInt()} BPM" else "$b BPM"
+
+    private fun menu(anchor: View) {
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 1, 0, R.string.open_folder)
+        m.menu.add(0, 2, 1, R.string.open_files)
+        m.menu.add(0, 3, 2, R.string.reset_mix)
+        m.menu.add(0, 4, 3, R.string.about)
+        m.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> openFolder()
+                2 -> openFiles()
+                3 -> resetMix()
+                4 -> about()
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun about() {
+        val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }
+        AlertDialog.Builder(this).setTitle("${getString(R.string.app_name)} $v")
+            .setMessage(getString(R.string.about_text))
+            .setPositiveButton(R.string.close, null)
+            .setNeutralButton(R.string.support) { _, _ -> openUrl("https://ko-fi.com/jonsolberg") }
+            .setNegativeButton("GitHub") { _, _ -> openUrl("https://github.com/jonsolberg/stamma") }
+            .show()
+    }
+
+    private fun openUrl(u: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (_: ActivityNotFoundException) { }
+    }
+
+    private fun openFolder() = start(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_TREE)
+
+    private fun openFiles() = start(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "application/zip", "application/x-zip-compressed"))
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), REQ_FILES)
+
+    private fun start(i: Intent, req: Int) {
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, req)
+        } catch (_: ActivityNotFoundException) { toast(getString(R.string.no_file_app)) }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        when (requestCode) {
+            REQ_TREE -> data.data?.let { uri ->
+                keep(uri)
+                find { Library.fromTree(this, uri) }
+            }
+            REQ_FILES -> {
+                val uris = ArrayList<Uri>()
+                data.clipData?.let { c -> for (i in 0 until c.itemCount) uris += c.getItemAt(i).uri }
+                if (uris.isEmpty()) data.data?.let { uris += it }
+                uris.forEach { keep(it) }
+                find { Library.fromFiles(this, uris) }
+            }
+        }
+    }
+
+    private fun handleIntent(i: Intent?) {
+        val uri = when (i?.action) {
+            Intent.ACTION_VIEW -> i.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM)
+            else -> null
+        } ?: return
+        setIntent(Intent())
+        find { Library.fromZip(this, uri, Library.displayName(this, uri) ?: "Stämma.zip") }
+    }
+
+    /** Keeps the permission to read a picked file or folder after the app restarts. */
+    private fun keep(uri: Uri) {
+        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+    }
+
+    /** Looks for songs in the background, then makes them the list of songs. */
+    private fun find(work: () -> List<Song>) {
+        val dlg = progress(getString(R.string.finding))
+        io.execute {
+            val found = try { work() } catch (e: Exception) { handler.post { toast(e.message ?: e.toString()) }; emptyList() }
+            handler.post {
+                dlg.dismiss()
+                if (found.isEmpty()) { toast(getString(R.string.no_audio)); return@post }
+                player.playing = false
+                songs = found
+                current = -1
+                loadSong(0, false)
+            }
+        }
+    }
+
+    private fun progress(text: String): AlertDialog {
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; isIndeterminate = true }
+        val box = FrameLayout(this).apply { setPadding(dp(20), dp(10), dp(20), dp(10)); addView(bar) }
+        return AlertDialog.Builder(this).setTitle(text).setView(box).setCancelable(false).show()
+    }
+
+    /** Decodes the song's parts (once; kept in the cache) and puts them on the mixer. */
+    private fun loadSong(index: Int, play: Boolean) {
+        saveMix()
+        val song = songs[index]
+        val dlg = progress(getString(R.string.loading, song.title))
+        val bar = (dlg.findViewById<View>(android.R.id.content) as? ViewGroup)?.let { findBar(it) }
+        player.playing = false
+        io.execute {
+            try {
+                val dir = File(cacheDir, "songs/${song.key}")
+                val done = File(dir, "rate")
+                var rate = done.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0
+                if (rate == 0) {
+                    dir.deleteRecursively(); dir.mkdirs()
+                    song.parts.forEachIndexed { i, p ->
+                        val (_, r) = decodeToPcm(this, p.uri, p.fileName, File(dir, "$i.pcm"), rate) { f ->
+                            handler.post { bar?.isIndeterminate = false; bar?.progress = (((i + f) / song.parts.size) * 1000).toInt() }
+                        }
+                        if (rate == 0) rate = r
+                    }
+                    done.writeText(rate.toString())
+                }
+                dir.setLastModified(System.currentTimeMillis())
+                trimCache(dir)
+                val tracks = song.parts.mapIndexed { i, p -> Track(p.label, File(dir, "$i.pcm")) }
+                handler.post {
+                    dlg.dismiss()
+                    player.load(tracks, rate)
+                    current = index
+                    loaded = song
+                    saveLibrary()
+                    showSong(song)
+                    loadMix(song)
+                    if (play) { player.playing = true }
+                    refreshPlay(); refreshLoop()
+                }
+            } catch (e: Exception) {
+                handler.post { dlg.dismiss(); toast(getString(R.string.load_failed, e.message ?: e.toString())) }
+            }
+        }
+    }
+
+    private fun findBar(v: ViewGroup): ProgressBar? {
+        for (i in 0 until v.childCount) {
+            val c = v.getChildAt(i)
+            if (c is ProgressBar) return c
+            if (c is ViewGroup) findBar(c)?.let { return it }
+        }
+        return null
+    }
+
+    /** Keeps the decoded audio of the last few songs only. */
+    private fun trimCache(keep: File) {
+        val all = File(cacheDir, "songs").listFiles()?.sortedByDescending { it.lastModified() } ?: return
+        all.drop(3).filter { it != keep }.forEach { it.deleteRecursively() }
+    }
+
+    // ---------------- the mixer ----------------
+
+    private fun showSong(song: Song) {
+        title.text = song.title
+        val pos = getString(R.string.song_of, current + 1, songs.size)
+        subtitle.text = listOfNotNull(song.bpm?.let { bpmText(it) }, if (songs.size > 1) pos else null).joinToString("  ·  ")
+        rows.removeAllViews(); muteBtns.clear(); soloBtns.clear()
+        song.parts.forEachIndexed { i, p -> rows.addView(partRow(i, p.label)) }
+    }
+
+    private fun partRow(i: Int, name: String): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = round(CARD, 14, LINE) }
+        row.setPadding(dp(10), dp(6), dp(8), dp(6))
+        val dot = View(this).apply { background = round(partColor(name), 3) }
+        row.addView(dot, LinearLayout.LayoutParams(dp(5), dp(30)))
+        row.addView(label(name, 14f, TEXT, true).apply { maxLines = 1 },
+            LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
+        val vol = SeekBar(this).apply { max = 100; progress = (player.volume.getOrElse(i) { 0.75f } * 100).toInt() }
+        vol.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) {
+                if (!user) return
+                val v = player.volume.copyOf(); if (i < v.size) v[i] = p / 100f; player.volume = v
+            }
+            override fun onStartTrackingTouch(s: SeekBar) {}
+            override fun onStopTrackingTouch(s: SeekBar) {}
+        })
+        vol.tag = "vol"
+        row.addView(vol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val m = button("M", 13f) {
+            val a = player.mute.copyOf(); if (i < a.size) a[i] = !a[i]; player.mute = a; refreshMixButtons()
+        }
+        val s = button("S", 13f) {
+            val a = player.solo.copyOf(); if (i < a.size) a[i] = !a[i]; player.solo = a; refreshMixButtons()
+        }
+        // long-press solo: hear only this part, at once
+        s.setOnLongClickListener {
+            player.solo = BooleanArray(player.solo.size) { it == i }; refreshMixButtons(); true
+        }
+        muteBtns += m; soloBtns += s
+        row.addView(m, LinearLayout.LayoutParams(dp(40), dp(36)).apply { leftMargin = dp(4) })
+        row.addView(s, LinearLayout.LayoutParams(dp(40), dp(36)).apply { leftMargin = dp(6) })
+        row.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        return row
+    }
+
+    private fun refreshMixButtons() {
+        val anySolo = player.solo.any { it }
+        muteBtns.forEachIndexed { i, b -> setOn(b, player.mute.getOrElse(i) { false }, RED) }
+        soloBtns.forEachIndexed { i, b -> setOn(b, player.solo.getOrElse(i) { false }) }
+        for (i in 0 until rows.childCount) {
+            val audible = if (anySolo) player.solo.getOrElse(i) { false } else !player.mute.getOrElse(i) { false }
+            rows.getChildAt(i).alpha = if (audible) 1f else 0.5f
+        }
+    }
+
+    private fun refreshFaders() {
+        for (i in 0 until rows.childCount) {
+            val row = rows.getChildAt(i) as? ViewGroup ?: continue
+            for (k in 0 until row.childCount) {
+                val v = row.getChildAt(k)
+                if (v is SeekBar) v.progress = (player.volume.getOrElse(i) { 0.75f } * 100).toInt()
+            }
+        }
+    }
+
+    private fun saveMix() {
+        val s = loaded ?: return
+        val o = JSONObject()
+            .put("volume", JSONArray().apply { player.volume.forEach { put(it.toDouble()) } })
+            .put("mute", JSONArray().apply { player.mute.forEach { put(it) } })
+            .put("solo", JSONArray().apply { player.solo.forEach { put(it) } })
+            .put("speed", player.speed.toDouble())
+        prefs.edit().putString("mix_${s.key}", o.toString()).apply()
+    }
+
+    private fun loadMix(song: Song) {
+        val n = song.parts.size
+        // the mix starts muted when there are parts, so you hear the parts
+        val mute = BooleanArray(n) { song.parts[it].label.equals("Mix", true) && n > 1 }
+        val vol = FloatArray(n) { 0.75f }
+        val solo = BooleanArray(n)
+        var speed = 1f
+        prefs.getString("mix_${song.key}", null)?.let {
+            try {
+                val o = JSONObject(it)
+                o.optJSONArray("volume")?.let { a -> for (i in 0 until minOf(n, a.length())) vol[i] = a.getDouble(i).toFloat() }
+                o.optJSONArray("mute")?.let { a -> for (i in 0 until minOf(n, a.length())) mute[i] = a.getBoolean(i) }
+                o.optJSONArray("solo")?.let { a -> for (i in 0 until minOf(n, a.length())) solo[i] = a.getBoolean(i) }
+                speed = o.optDouble("speed", 1.0).toFloat()
+            } catch (_: Exception) { }
+        }
+        player.volume = vol; player.mute = mute; player.solo = solo
+        setSpeed(speed)
+        refreshFaders(); refreshMixButtons()
+    }
+
+    private fun resetMix() {
+        val s = loaded ?: return
+        prefs.edit().remove("mix_${s.key}").apply()
+        loadMix(s)
+    }
+
+    companion object {
+        const val REQ_TREE = 1
+        const val REQ_FILES = 2
+    }
+}
