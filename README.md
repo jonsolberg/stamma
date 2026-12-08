@@ -17,7 +17,7 @@
 - **Split guitar** into left, centre and right – often rhythm guitars on the sides, the lead in the centre
 - **Click track** that follows the song: the tempo and beat are found from the drums, or set by typing a BPM or tapping
 - **Original** button to compare with the unprocessed music
-- **Record** the mix and/or each part as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or DAWproject (Cubase, Studio One, Bitwig). **Auto** records a whole set by itself: one recording per song, named after the song and its BPM and sorted by album.
+- **Record** the mix and/or each part as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or DAWproject (Cubase, Studio One, Bitwig). **Auto** records a whole set by itself: one recording per song, named after the song and its BPM and sorted by album. Each song can also be saved as one zip to open on the phone in [Side B](https://github.com/jonsolberg/Side-B).
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
 
 The AI ([Demucs](https://github.com/adefossez/demucs), model `htdemucs_6s`) needs to hear a little ahead, so **the sound is 3–8 seconds behind the music**. A message over the mixer shows when music is about to start or stop.

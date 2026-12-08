@@ -675,11 +675,14 @@ class SaveDialog(QDialog):
         field("Save")
         self.mix = QCheckBox("The mix – exactly what you heard, in one file")
         self.parts = QCheckBox(f"Each part – {nparts} files at full volume, to mix yourself")
+        self.zip = QCheckBox("Also as one .zip – to open on the phone in Side B")
+        self.zip.setChecked(settings.get("rec_zip", False))
         self.mix.setChecked(settings.get("rec_mix", True))
         self.parts.setChecked(settings.get("rec_parts", False) and nparts > 0)
         self.parts.setEnabled(nparts > 0)
         v.addWidget(self.mix)
         v.addWidget(self.parts)
+        v.addWidget(self.zip)
 
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -755,7 +758,8 @@ class SaveDialog(QDialog):
 
     def choices(self):
         return {"rec_mix": self.mix.isChecked(), "rec_parts": self.parts.isChecked(),
-                "rec_format": self.fmt.currentText(), "rec_project": self.proj.currentData()}
+                "rec_format": self.fmt.currentText(), "rec_project": self.proj.currentData(),
+                "rec_zip": self.zip.isChecked()}
 
 
 class Notice(QFrame):
@@ -1363,7 +1367,7 @@ class MainWindow(QWidget):
             "volume": {n: c.slider.value() for n, c in self.cards.items()},
             "split_guitar": self.split_btn.isChecked(),
             "split_vocals": self.vsplit_btn.isChecked(),
-            **{k: self.settings[k] for k in ("rec_mix", "rec_parts", "rec_format", "rec_project")
+            **{k: self.settings[k] for k in ("rec_mix", "rec_parts", "rec_format", "rec_project", "rec_zip")
                if k in self.settings},
             "rec_auto": self.auto_btn.isChecked(),
 
@@ -1741,7 +1745,8 @@ class MainWindow(QWidget):
             st["rec_parts"] = st["rec_what"] != "Mix"
             st["rec_project"] = "ableton" if st.get("rec_ableton") else ""
         return {"rec_mix": st.get("rec_mix", True), "rec_parts": st.get("rec_parts", False),
-                "rec_format": st.get("rec_format", "WAV"), "rec_project": st.get("rec_project", "")}
+                "rec_format": st.get("rec_format", "WAV"), "rec_project": st.get("rec_project", ""),
+                "rec_zip": st.get("rec_zip", False)}
 
     def _save_recording(self, rec, ask=True):
         """Show the save dialog for a stopped recording. It doesn't block: Stämma keeps
@@ -1803,7 +1808,7 @@ class MainWindow(QWidget):
                 rec, folder, name, keep_mix=choices["rec_mix"], keep_parts=choices["rec_parts"],
                 fmt=choices["rec_format"], project=choices["rec_project"], sample_rate=E.SR, bpm=bpm,
                 convert=E.convert_wav, ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
-                log=E.log)
+                log=E.log, zip_copy=choices.get("rec_zip", False))
             secs = int(rec.frames / E.SR)
             msg = (f"{'Saved automatically' if auto else 'Saved'} “{export.safe_name(name)}” ({secs // 60}:{secs % 60:02d}, "
                    f"{len(paths)} file{'s' if len(paths) != 1 else ''}) in {folder}")

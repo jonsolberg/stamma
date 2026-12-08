@@ -75,7 +75,7 @@ def default_name(stamp, bpm=None, artist="", title=""):
 
 
 def save(rec, folder, name, keep_mix=True, keep_parts=True, fmt="WAV", project="",
-         sample_rate=44100, bpm=None, convert=None, ableton_template=None, log=print):
+         sample_rate=44100, bpm=None, convert=None, ableton_template=None, log=print, zip_copy=False):
     """rec: a stopped Recorder. Returns (list of saved paths, error text or None).
     The tempo (bpm), when known, is added to the name of every part."""
     error = None
@@ -129,6 +129,16 @@ def save(rec, folder, name, keep_mix=True, keep_parts=True, fmt="WAV", project="
         except Exception as e:
             log(traceback.format_exc())
             error = f"Could not create the {PROJECTS[project][0]}: {e}"
+    if zip_copy:  # one file to send to the phone (Side B and Repa open it)
+        try:
+            z = _unique(dest_dir + ".zip")
+            with zipfile.ZipFile(z, "w", zipfile.ZIP_STORED) as zf:
+                for p in paths:
+                    zf.write(p, os.path.join(os.path.basename(dest_dir), os.path.basename(p)))
+            paths.append(z)
+        except Exception as e:
+            log(traceback.format_exc())
+            error = f"Could not make the zip: {e}"
     return paths, error
 
 
