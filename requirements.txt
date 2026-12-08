@@ -4,6 +4,7 @@ numpy
 PySide6-Essentials>=6.6
 soundfile
 lameenc
+mutagen
 winrt-runtime; sys_platform == "win32"
 winrt-Windows.Media.Control; sys_platform == "win32"
 winrt-Windows.Foundation; sys_platform == "win32"

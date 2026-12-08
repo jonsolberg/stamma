@@ -32,11 +32,12 @@ from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPix
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoubleSpinBox,
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
                                QMessageBox, QSizePolicy, QGraphicsDropShadowEffect,
-                               QDialog, QCheckBox, QLineEdit)
+                               QDialog, QCheckBox, QLineEdit, QMenu, QFileDialog, QSlider)
 
 import engine as E
 import export
 import media
+import songfile
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
                     APP_NAME, APP_VERSION)
 
@@ -987,6 +988,9 @@ class ClickCard(StemCard):
 
 
 class Bridge(QObject):
+    song_ready = Signal(object)     # a songfile.Song to play
+    split_ready = Signal(object)    # (Recorder with the parts, source path)
+    saved_paths = Signal(object)    # paths of a saved split song, to play it
     saved = Signal(str)
     status = Signal(str)
     started = Signal()
@@ -1012,6 +1016,10 @@ class MainWindow(QWidget):
         self.bridge.started.connect(self._started)
         self.bridge.failed.connect(self._failed)
         self.bridge.saved.connect(self._saved)
+        self.bridge.song_ready.connect(self._song_ready)
+        self.bridge.split_ready.connect(self._split_ready)
+        self.bridge.saved_paths.connect(lambda paths: self._load_song_files(
+            [p for p in paths if p.lower().endswith(songfile.AUDIO)]))
         self.settings = self._load_settings()
         self.loading = False
         self._auto_recording = False
@@ -1182,7 +1190,17 @@ class MainWindow(QWidget):
         self.recs_btn.setCursor(Qt.PointingHandCursor)
         self.recs_btn.setToolTip("Open the recordings folder: " + self.rec_folder())
         self.recs_btn.clicked.connect(self._open_recordings)
-        for w in (self.rec_btn, self.auto_btn, self.recs_btn):
+        self.open_btn = QPushButton("Open…")
+        self.open_btn.setIcon(make_icon("folder", MUTED, 14))
+        self.open_btn.setIconSize(QSize(14, 14))
+        self.open_btn.setCursor(Qt.PointingHandCursor)
+        self.open_btn.setToolTip("Play a song saved by Stämma, or split a music file (WAV, FLAC, MP3)\n"
+                                 "into parts without playing it")
+        om = QMenu(self.open_btn)
+        om.addAction("Play a saved song…", self._open_song)
+        om.addAction("Split a music file into parts…", self._split_file)
+        self.open_btn.setMenu(om)
+        for w in (self.rec_btn, self.auto_btn, self.recs_btn, self.open_btn):
             quick.addWidget(w)
             quick.addSpacing(6)
         quick.addSpacing(4)
@@ -1208,6 +1226,44 @@ class MainWindow(QWidget):
         QShortcut(QKeySequence("G"), self, activated=self.split_btn.toggle)
         QShortcut(QKeySequence("V"), self, activated=self.vsplit_btn.toggle)
         QShortcut(QKeySequence("Space"), self, activated=self.toggle)
+
+        # -- player (a saved song) -------------------------------------------------------
+        self.player_bar = QFrame()
+        self.player_bar.setObjectName("panel")
+        pb = QHBoxLayout(self.player_bar)
+        pb.setContentsMargins(14, 10, 14, 10)
+        pb.setSpacing(8)
+        self.song_title = QLabel()
+        self.song_title.setObjectName("dlgTitle")
+        self.song_title.setMaximumWidth(320)
+        back = QPushButton("−5 s")
+        fwd = QPushButton("+5 s")
+        self.play_btn = QPushButton("Play")
+        self.play_btn.setObjectName("primary")
+        self.play_btn.setMinimumWidth(80)
+        self.pos_slider = QSlider(Qt.Horizontal)
+        self.pos_slider.setRange(0, 1000)
+        self.pos_time = QLabel("0:00 / 0:00")
+        self.pos_time.setObjectName("status")
+        close_song = QPushButton("Close")
+        close_song.setToolTip("Stop playing the song and go back to listening live")
+        for b in (back, fwd, self.play_btn, close_song):
+            b.setCursor(Qt.PointingHandCursor)
+        back.clicked.connect(lambda: self.engine.seek(self.engine.song_pos - 5))
+        fwd.clicked.connect(lambda: self.engine.seek(self.engine.song_pos + 5))
+        self.play_btn.clicked.connect(self._play_pause)
+        close_song.clicked.connect(self._close_song)
+        self.pos_slider.sliderReleased.connect(
+            lambda: self.engine.seek(self.pos_slider.value() / 1000 * self.engine.song.length / E.SR))
+        pb.addWidget(self.song_title)
+        pb.addWidget(back)
+        pb.addWidget(self.play_btn)
+        pb.addWidget(fwd)
+        pb.addWidget(self.pos_slider, 1)
+        pb.addWidget(self.pos_time)
+        pb.addWidget(close_song)
+        self.player_bar.hide()
+        root.addWidget(self.player_bar)
 
         # -- settings panel ----------------------------------------------------------
         panel = QFrame()
@@ -1476,7 +1532,7 @@ class MainWindow(QWidget):
         if self.loading:
             self.notice.show_message("Starting…", self._load_text, None)
             return
-        if not e.running:
+        if not e.running or e.file_mode:
             self.notice.hide()
             return
         now = time.monotonic()
@@ -1515,6 +1571,7 @@ class MainWindow(QWidget):
             if pos is not None and (e.click_mode == "auto" or self.cards["click"].is_on()):
                 rec.bpms.append(e.bpm_at(pos))
         self._auto_record(now)
+        self._update_player()
         self.click_card.refresh()
         self._update_notice()
         lv = self.engine.levels
@@ -1547,6 +1604,12 @@ class MainWindow(QWidget):
 
     def toggle(self):
         if self.loading:
+            return
+        if self.engine.file_mode:  # playing a saved song: Start/Stop closes it, Space pauses
+            if self.sender() is self.start_btn:
+                self._close_song()
+            else:
+                self._play_pause()
             return
         if self.engine.running:
             self.rec_btn.setChecked(False)
@@ -1602,9 +1665,10 @@ class MainWindow(QWidget):
     def _failed(self, msg):
         self.loading = False
         self.start_btn.setEnabled(True)
+        self.open_btn.setEnabled(True)
         self._set_running(False)
         self._set_status("Could not start: " + msg)
-        QMessageBox.critical(self, APP_NAME, "Could not start:\n\n" + msg)
+        QMessageBox.critical(self, APP_NAME, "Something went wrong:\n\n" + msg)
 
     def _set_status(self, text):
         self.status.setText(text)
@@ -1618,6 +1682,8 @@ class MainWindow(QWidget):
             e.stop()
             self._set_running(False)
             self._set_status("Stopped because of an error: " + err)
+        elif e.running and e.file_mode:
+            pass  # playing a saved song: the player bar shows what's going on
         elif e.running and not self.loading:
             import time
             now = time.monotonic()
@@ -1651,6 +1717,166 @@ class MainWindow(QWidget):
             if load > 90 or e.skips:
                 msg += " · Too slow for this delay. Stop, choose a longer delay and start again."
             self._set_status(msg)
+
+    # -- playing a saved song / splitting a file -------------------------------------------
+    def _labels(self):
+        """{lower-case label: track name} for every channel, as part files are named."""
+        out = {c.label.lower(): n for n, c in self.cards.items()}
+        out["click"] = "click"
+        return out
+
+    def _out_index(self):
+        self._refresh_devices()
+        return next((i for i, n in self.outputs if n == self.out_box.currentText()), None)
+
+    def _open_song(self):
+        folder = QFileDialog.getExistingDirectory(self, "Play a saved song – choose its folder", self.rec_folder())
+        if not folder:
+            return
+        files = [os.path.join(folder, f) for f in songfile.find_parts(folder)]
+        if not files:
+            QMessageBox.information(self, APP_NAME, "There are no audio files in that folder. "
+                                    "Choose the folder of one song.")
+            return
+        self._load_song_files(files)
+
+    def _load_song_files(self, files):
+        self._set_status("Loading the song…")
+        labels = self._labels()
+
+        def run():
+            try:
+                self.bridge.song_ready.emit(songfile.load_song(files, labels))
+            except Exception as e:
+                E.log(traceback.format_exc())
+                self.bridge.failed.emit(f"{type(e).__name__}: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _song_ready(self, song):
+        e = self.engine
+        if e.running:
+            self.rec_btn.setChecked(False)
+            e.stop()
+        out_idx = self._out_index()
+        if out_idx is None:
+            QMessageBox.warning(self, APP_NAME, "Choose where to play.")
+            return
+        try:
+            e.start_playback(out_idx, song)
+        except Exception as ex:
+            E.log(traceback.format_exc())
+            QMessageBox.critical(self, APP_NAME, f"Could not play the song:\n\n{ex}")
+            return
+        names = {E.TRACKS[i] for i in song.tracks}
+        self.split_btn.setChecked(bool(names & {"guitar_l", "guitar_c", "guitar_r"}))
+        self.vsplit_btn.setChecked(bool(names & {"vocals_lead", "vocals_back"}))
+        for n, c in self.cards.items():
+            c.set_on(n in names and n != "click")
+        self.orig_btn.setChecked(False)
+        self.update_gains()
+        self.song_title.setText(song.name + (f"  ·  {export.bpm_text(song.bpm)}" if song.bpm else ""))
+        self.player_bar.show()
+        self._set_running(True)
+        self._set_pill("Song", ACCENT)
+        self.chip.setText("Song")
+        self._set_status(f"Playing “{song.name}” – turn parts on and off as you like.")
+        e.play(True)
+
+    def _play_pause(self):
+        e = self.engine
+        if e.file_mode:
+            e.play(e.paused)
+
+    def _close_song(self):
+        if self.engine.file_mode:
+            self.rec_btn.setChecked(False)
+            self.engine.stop()
+        self.player_bar.hide()
+        self._set_running(False)
+        self._set_status("Closed the song.")
+
+    def _update_player(self):
+        e = self.engine
+        if not e.file_mode:
+            return
+        pos, length = e.song_pos, e.song.length / E.SR
+        if not self.pos_slider.isSliderDown():
+            self.pos_slider.setValue(int(pos / length * 1000) if length else 0)
+        fmt = lambda t: f"{int(t) // 60}:{int(t) % 60:02d}"
+        self.pos_time.setText(f"{fmt(pos)} / {fmt(length)}")
+        self.play_btn.setText("Play" if e.paused else "Pause")
+
+    def _split_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Split a music file into parts", os.path.expanduser("~"),
+                                              "Music (*.wav *.flac *.mp3 *.ogg)")
+        if not path:
+            return
+        e = self.engine
+        if e.running:
+            self.rec_btn.setChecked(False)
+            e.stop()
+            self.player_bar.hide()
+            self._set_running(False)
+        names = [n for n in self.parts()]
+        parts = [(TRACKS.index(n), self.cards[n].label, n) for n in names]
+        shifts = QUALITY_PRESETS[self.quality_box.currentText()]
+        self.loading = True
+        self._load_text = "Splitting " + os.path.basename(path) + "…"
+        self.start_btn.setEnabled(False)
+        self.open_btn.setEnabled(False)
+        self._set_pill("Splitting", ACCENT)
+        folder = self.rec_folder()
+
+        def run():
+            try:
+                e.load_model(self.bridge.status.emit)
+                e.shifts = shifts
+                rec = songfile.split_file(
+                    e, path, parts, folder,
+                    progress=lambda f: self.bridge.status.emit(
+                        f"Splitting {os.path.basename(path)} – {int(f * 100)} %"))
+                self.bridge.split_ready.emit((rec, path))
+            except Exception as ex:
+                E.log(traceback.format_exc())
+                self.bridge.failed.emit(f"{type(ex).__name__}: {ex}")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _split_ready(self, item):
+        rec, path = item
+        self.loading = False
+        self.start_btn.setEnabled(True)
+        self.open_btn.setEnabled(True)
+        self._set_running(False)
+        artist, title, album, album_artist = songfile.song_info(path)
+        rec.album = export.album_folder(album, album_artist) if album else ""
+        name = export.default_name(rec.stamp, rec.bpm, "" if rec.album and artist == album_artist else artist,
+                                   title)
+        dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), self.rec_choices(), album=rec.album)
+        if dlg.exec() != QDialog.Accepted:
+            rec.discard()
+            self._set_status("The split song was thrown away.")
+            return
+        choices = dlg.choices()
+        self.settings.update(choices)
+        self._save_settings()
+        folder = os.path.join(self.rec_folder(), rec.album) if rec.album else self.rec_folder()
+        name = dlg.name.text().strip() or name
+        self._set_status("Saving the parts…")
+
+        def finish():
+            paths, error = export.save(
+                rec, folder, name, keep_mix=choices["rec_mix"], keep_parts=True,
+                fmt=choices["rec_format"], project=choices["rec_project"], sample_rate=E.SR, bpm=rec.bpm,
+                convert=E.convert_wav, ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
+                log=E.log, zip_copy=choices.get("rec_zip", False))
+            self.bridge.saved.emit(f"Saved “{export.safe_name(name)}” ({len(paths)} files) in {folder}"
+                                   + (f" · {error}" if error else ""))
+            if paths:
+                self.bridge.saved_paths.emit(paths)
+
+        threading.Thread(target=finish, daemon=True).start()
 
     # -- recording ------------------------------------------------------------------------
     def rec_folder(self):
@@ -1879,6 +2105,13 @@ def selftest(out_file):
                                      convert=E.convert_wav,
                                      ableton_template=E.resource_path("assets", "ableton-live11-template.als"))
             assert not err and len(paths) == 4 and paths[0].endswith(fmt.lower()), (err, paths)
+        import soundfile  # splitting a music file, with its tags read (mutagen)
+        src = os.path.join(tempfile.mkdtemp(), "01 - Test.flac")
+        soundfile.write(src, x, E.SR)
+        assert songfile.song_info(src)[1] == "Test"
+        rec = songfile.split_file(eng, src, [(4, "Drums", "drums")], tempfile.mkdtemp())
+        assert rec.frames == len(x), rec.frames
+        rec.discard()
         if sys.platform == "win32":  # song names from Windows' media controls are bundled
             assert media.NowPlaying(log=lambda m: None).available, "winrt is missing"
         voc = E.split_vocals(y[:, 0])

@@ -9,11 +9,12 @@ datas += collect_data_files("demucs")
 hiddenimports = [
     "demucs.apply", "demucs.hf", "demucs.htdemucs", "demucs.hdemucs", "demucs.demucs",
     "demucs.transformer", "demucs.spec", "demucs.states", "demucs.utils",
-    "safetensors", "safetensors.torch", "yaml", "soundfile", "lameenc", "ableton", "tempo", "export", "media",
+    "safetensors", "safetensors.torch", "yaml", "soundfile", "lameenc", "ableton", "tempo", "export", "media", "songfile", "mutagen",
 ]
 
 try:  # song names from Windows' media controls (optional)
     hiddenimports += collect_submodules("winrt")
+    hiddenimports += collect_submodules("mutagen")
 except Exception:
     pass
 

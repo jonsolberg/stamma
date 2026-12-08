@@ -18,6 +18,7 @@
 - **Click track** that follows the song: the tempo and beat are found from the drums, or set by typing a BPM or tapping
 - **Original** button to compare with the unprocessed music
 - **Record** the mix and/or each part as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or DAWproject (Cubase, Studio One, Bitwig). **Auto** records a whole set by itself: one recording per song, named after the song and its BPM and sorted by album. Each song can also be saved as one zip for the phone.
+- **Open…** plays a saved song through the mixer, or splits a music file (WAV, FLAC, MP3) into parts without playing it – named from its tags and folder.
 - **Stämma Player** for Android plays saved songs with a mixer – volume, mute and solo per part, A–B loop and slower speed – to practise along. Side B can open them too.
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
 

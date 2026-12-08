@@ -36,7 +36,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.10.0"
+APP_VERSION = "1.11.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -63,6 +63,7 @@ VOCAL_SPLIT = [("vocals_lead", "Lead vocal"), ("vocals_back", "Backing vocals")]
 # Track order in the engine: the stems, the guitar split, the vocal split, then the original mix
 TRACKS = ([name for name, _, _ in STEMS] + [name for name, _ in GUITAR_SPLIT]
           + [name for name, _ in VOCAL_SPLIT] + ["click", "original"])
+E_ORIGINAL = len(TRACKS) - 1
 SPLIT_N_FFT, SPLIT_HOP, SPLIT_SHARPNESS = 4096, 1024, 3.0
 
 
@@ -380,6 +381,8 @@ class Engine:
         self.prev_gvec = self.gvec.copy()
         self.running = False
         self.in_stream = None
+        self.file_mode = False        # playing a saved song instead of listening
+        self.paused = True
         self.out_stream = None
         self.worker = None
         self.error = None
@@ -506,6 +509,97 @@ class Engine:
             self.stop()
             raise
 
+    # -- playing a saved song ----------------------------------------------------------
+    def start_playback(self, out_dev, song):
+        """Play a saved song (songfile.Song) through the mixer instead of listening live."""
+        import sounddevice as sd
+        self.song = song
+        self.play_index = 0
+        self.paused = True
+        self.file_mode = True
+        self.fifo = StemFifo(int(2 * SR), self.ntracks)
+        self.prefill = int(0.1 * SR)
+        self.primed = False
+        self.underruns = 0
+        self.skips = 0
+        self.load = 0.0
+        self.error = None
+        self.prev_gvec = self.gvec.copy()
+        self.started_at = time.monotonic()
+        self.last_output = time.monotonic()
+        self.last_output_sound = 0.0
+        self.measured_latency = None
+        self.seg_map.clear()
+        self.play_pos = None
+        self.play_lock = threading.Lock()
+        self.running = True
+        self.worker = threading.Thread(target=self._feed, daemon=True)
+        self.worker.start()
+        try:
+            self.out_stream = sd.OutputStream(device=out_dev, samplerate=SR, channels=2,
+                                              dtype="float32", blocksize=BLOCK,
+                                              callback=self._out_cb)
+            self.out_stream.start()
+            self.out_latency = float(self.out_stream.latency or 0)
+        except Exception:
+            self.stop()
+            raise
+
+    def _feed(self):
+        n = 2048
+        while self.running:
+            if self.paused or self.fifo.available() > int(0.3 * SR):
+                time.sleep(0.005)
+                continue
+            with self.play_lock:
+                song, i = self.song, self.play_index
+                k = min(n, song.length - i)
+                if k <= 0:
+                    self.paused = True
+                    self.play_index = 0
+                    continue
+                blk = np.zeros((k, self.ntracks, 2), np.float32)
+                for t, data in song.tracks.items():
+                    seg = data[i:i + k]
+                    blk[:len(seg), t] = seg * (1.0 / 32768)
+                if E_ORIGINAL not in song.tracks:  # no mix saved: the parts together
+                    blk[:, -1] = blk[:, :len(STEMS)].sum(axis=1)
+                self.seg_map.append((self.fifo.w, i))
+                self.fifo.push(blk)
+                self.play_index = i + k
+
+    @property
+    def song_pos(self):
+        """Seconds into the song being heard (file mode)."""
+        if not self.file_mode:
+            return 0.0
+        pp = self.play_pos
+        if self.paused or pp is None:
+            return self.play_index / SR
+        return min(max(pp[1] + (time.monotonic() - pp[0]) * SR, 0), self.song.length) / SR
+
+    def play(self, on=True):
+        if not self.file_mode:
+            return
+        with self.play_lock:
+            if on and self.play_index >= self.song.length:
+                self.play_index = 0
+            self.paused = not on
+            if not on:
+                pos = self.song_pos
+                self.fifo.clear()
+                self.play_index = int(pos * SR)
+                self.play_pos = (time.monotonic(), self.play_index)
+
+    def seek(self, seconds):
+        if not self.file_mode:
+            return
+        with self.play_lock:
+            self.fifo.clear()
+            self.play_index = int(min(max(seconds, 0), self.song.length / SR) * SR)
+            self.play_pos = (time.monotonic(), self.play_index)
+            self.primed = False
+
     def expected_latency(self):
         """Seconds from music reaching Stämma until it is heard."""
         if self.measured_latency:
@@ -533,6 +627,7 @@ class Engine:
     def stop(self):
         self.stop_recording()
         self.running = False
+        self.file_mode = False
         for s in (self.in_stream, self.out_stream):
             if s is not None:
                 try:
