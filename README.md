@@ -2,17 +2,17 @@
 
 # Stämma
 
-**Hear each instrument in any song – and practise with the parts on your phone.** AI splits music into vocals, bass, keys, guitar, drums and "other", and you choose what you hear: learn a bass line, play drums without the drums, or sing without the singer.
+**Hear every instrument in any song – then practise with them on your phone.** Stämma uses AI to split music into vocals, bass, keys, guitar, drums and the rest, and you choose what you hear: learn the bass line, drum along without the drummer, or sing without the singer.
 
 *Stämma* is Swedish for one part in a piece of music, as in *basstämma* (the bass part).
 
 <p align="center"><img src="docs/screenshot.png" width="560" alt="Stämma on Windows: a mixer channel per part"> <img src="docs/android-mixer.png" width="160" alt="Stämma Player on Android"></p>
 
-1. **Listen** – Stämma splits Spotify, YouTube or any app on your PC as it plays, with a click that follows the song.
-2. **Save** – record the mix and each part, or split a music file without playing it. Named after the song with its BPM, sorted by album, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig.
-3. **Practise** – play saved songs through the mixer on the PC, or on your phone in **Stämma Player**: volume, mute and solo per part, loop and slower speed. Or open the zip in **[Side B](https://github.com/jonsolberg/Side-B)**, my Android portastudio, and record your own part over them.
+1. **Listen** – play Spotify, YouTube or any app on your PC and hear it split as it plays, with a click that follows the band.
+2. **Save** – keep the mix and every part, named after the song with its BPM and sorted by album, plus a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig. A music file can be split without playing it.
+3. **Practise** – play the parts in Stämma on the PC or in **Stämma Player** on your phone: mute, solo, loop and slow down. Or open them in **[Side B](https://github.com/jonsolberg/Side-B)**, my Android portastudio, and record your own part on top.
 
-> **[Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** – Windows 10/11, 64-bit, everything included · **[StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** – Android 8 or later
+> **Download:** **[Stämma for Windows](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** (Windows 10/11, 64-bit) · **[Stämma Player for Android](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** (Android 8 or later)
 
 ## Features
 
