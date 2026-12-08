@@ -36,7 +36,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.9.4"
+APP_VERSION = "1.9.5"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -404,6 +404,7 @@ class Engine:
         self.seg_map = collections.deque(maxlen=64)  # (fifo write index, input position)
         self.play_pos = None      # (time.monotonic(), input position) of the latest output block
         self.preroll = collections.deque(maxlen=int(0.5 * SR / BLOCK) + 1)
+        self.bpm_log = collections.deque(maxlen=200)  # (input position, tempo) per block
         self.started_at = 0.0
         self.last_output = 0.0  # time.monotonic() of the last playback callback
 
@@ -516,6 +517,7 @@ class Engine:
     def start_recording(self, folder, parts=(), preroll=False):
         rec = Recorder(folder, parts)
         rec.started_at = time.monotonic()
+        rec.bpms = []
         if preroll:
             rec.feed_many(list(self.preroll))
         self.preroll.clear()
@@ -643,6 +645,16 @@ class Engine:
             self.beat_grid.set_meter(choice)
         self.meter_choice = choice
 
+    def bpm_at(self, pos):
+        """The tempo the click had at input position `pos` (None if it hadn't found one)."""
+        found = None
+        for p, bpm in list(self.bpm_log):
+            if p <= pos:
+                found = bpm
+            else:
+                break
+        return found
+
     def current_bpm(self):
         if self.click_mode == "manual":
             return self.manual_bpm
@@ -734,6 +746,7 @@ class Engine:
                 seg[:, ns + 3:ns + 5] = split_vocals(stems[:, vi])[L:L + H + F]
                 self._track_silence(win[L:L + H], next_pos)
                 seg[:, -2] = self._click(stems, next_pos, L, H + F, music=win[L:L + H + F])[:, None]
+                self.bpm_log.append((next_pos, self.current_bpm() if self.click_ready() else None))
                 seg[:, -1] = win[L:L + H + F]
                 if tail is not None:
                     click = seg[:F, -2].copy()

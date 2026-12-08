@@ -1485,7 +1485,14 @@ class MainWindow(QWidget):
 
     def _update_meters(self):
         import time
-        self._auto_record(time.monotonic())
+        now = time.monotonic()
+        rec = self.engine.recorder
+        if rec is not None:  # the tempo of what is being recorded (the click runs ahead of it)
+            e = self.engine
+            pos = e._pos_at(now)
+            if pos is not None and (e.click_mode == "auto" or self.cards["click"].is_on()):
+                rec.bpms.append(e.bpm_at(pos))
+        self._auto_record(now)
         self.click_card.refresh()
         self._update_notice()
         lv = self.engine.levels
@@ -1723,9 +1730,9 @@ class MainWindow(QWidget):
         playing (and Auto record keeps recording the next song) while it is open. If the
         next recording stops before it is answered, the open one is saved as it stands."""
         e = self.engine
-        bpm = e.current_bpm() if self.cards["click"].is_on() or e.click_mode == "auto" else None
-        if bpm and e.click_mode == "auto" and not e.click_ready():
-            bpm = None  # Auto tempo hadn't found it yet
+        known = [b for b in getattr(rec, "bpms", []) if b]
+        # the tempo while it was recorded, if the click knew it for at least a third of it
+        bpm = float(np.median(known)) if known and len(known) >= len(rec.bpms) / 3 else None
         song = getattr(rec, "song", None)
         name = export.default_name(rec.stamp, bpm, *(song[1:] if song else ()))
         self._settle_pending()
