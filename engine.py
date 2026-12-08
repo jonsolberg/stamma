@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.8.8"
+APP_VERSION = "1.8.9"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -683,21 +683,23 @@ class Engine:
                     out[i:i + n] = 0
         return out
 
-    def _track_silence(self, music):
-        """A second of no music at all ends the song: Auto tempo starts over for the next one."""
+    def _track_silence(self, music, start):
+        """A second of no music at all ends the song: Auto tempo starts over for the next one,
+        and hears only that song (nothing from before the silence)."""
         m = music.mean(axis=1)
         n = 1024
-        ended = False
+        g = getattr(self, "beat_grid", None)
         for i in range(0, len(m), n):
             if float(np.sqrt(np.mean(m[i:i + n] ** 2))) < self.SILENT:
                 self._silent_len = getattr(self, "_silent_len", 0) + len(m[i:i + n])
-                ended = ended or self._silent_len > SR
+                if self._silent_len > SR and self.click_mode == "auto" and g is not None \
+                        and g.ignore_before != float("inf"):
+                    g.reset()
+                    g.ignore_before = float("inf")  # until the music starts again
             else:
+                if getattr(self, "_silent_len", 0) > SR and g is not None and g.ignore_before == float("inf"):
+                    g.ignore_before = start + i  # the new song starts here
                 self._silent_len = 0
-        if ended and self.click_mode == "auto":
-            g = getattr(self, "beat_grid", None)
-            if g is not None and (g.period is not None or g.tracker.bpm is not None):
-                g.reset()
 
     def click_ready(self):
         """True when the click plays: always when set by hand, with Auto tempo once it has locked."""
@@ -733,7 +735,7 @@ class Engine:
                 seg[:, ns:ns + 3] = split_guitar(stems[:, gi])[L:L + H + F]
                 vi = [n for n, _, _ in STEMS].index("vocals")
                 seg[:, ns + 3:ns + 5] = split_vocals(stems[:, vi])[L:L + H + F]
-                self._track_silence(win[L:L + H])
+                self._track_silence(win[L:L + H], next_pos)
                 seg[:, -2] = self._click(stems, next_pos, L, H + F, music=win[L:L + H + F])[:, None]
                 seg[:, -1] = win[L:L + H + F]
                 if tail is not None:

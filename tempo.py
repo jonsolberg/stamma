@@ -52,6 +52,7 @@ class TempoTracker:
         self.env_drums = None    # the same for the drums alone, None while they rest
         self.env_low = None      # kick drum and bass: tells the beat from the off-beat
         self.env_start = 0
+        self.acf_kick = None     # how the kick drum repeats
 
     PART_WEIGHTS = (1.0, 0.6, 0.4)  # drums, bass, the other instruments
 
@@ -110,7 +111,27 @@ class TempoTracker:
             j = max(range(max(j - 1, 0), min(j + 2, len(score))), key=lambda x: support[x])
             if support[j] >= 0.85 * support[i]:
                 i = j
-        lag = float(lags[i])
+        # double or half? The kick drum usually plays every other beat (with the snare in
+        # between). If it repeats every 4 of the chosen beats but not every 2, the chosen
+        # beat is an eighth note (hi-hats) and the real beat is twice as long.
+        kick = low_onset_envelope(drums.mean(axis=1)) if self.env_drums is not None else None
+        if kick is not None and len(kick) > 4 * hi and kick.max() > 0:
+            k = kick - kick.mean()
+            ka = np.correlate(k, k, mode="full")[len(k) - 1:len(k) - 1 + maxlag + 1]
+            if ka[0] > 0:
+                ka = ka / ka[0]
+                self.acf_kick = ka if self.acf_kick is None else 0.6 * self.acf_kick + 0.4 * ka
+        if self.acf_kick is not None:
+            l = int(lags[i])
+            def kat(x):
+                x = int(round(x))
+                return float(self.acf_kick[max(x - 1, 0):x + 2].max()) if x + 2 < len(self.acf_kick) else None
+            two, four = kat(2 * l), kat(4 * l)
+            if (two is not None and four is not None and four > 0.25 and four > 1.6 * max(two, 0.0)
+                    and 60 * self.fps / (2 * l) >= MIN_BPM):
+                j = 2 * l - lo
+                i = j if j < len(score) else i
+        lag = float(lags[i]) if i < len(lags) else float(2 * int(lags[i]))
         if 0 < i < len(score) - 1:  # parabolic refinement
             a, b, c = score[i - 1], score[i], score[i + 1]
             d = a - 2 * b + c
@@ -194,6 +215,8 @@ class BeatGrid:
         self.anchor_k = 0
         self.locked = False
         self._recent = []       # recent tempo estimates while not locked
+        self._octave = []       # estimates at half or double the locked tempo
+        self.ignore_before = 0  # leave out the music before this position (the last song)
         self._other = []        # disagreeing estimates while locked
         self.silent_since = None
         self.meter_choice = "Auto"   # "Auto" or "3/4" etc.
@@ -241,6 +264,8 @@ class BeatGrid:
         self.tracker = TempoTracker(self.sr)
         self.locked = False
         self._recent, self._other = [], []
+        self._octave = []
+        self.ignore_before = 0
         self.kick = {}
         self.fit_pts = {}
         self.fit_period = None
@@ -252,6 +277,14 @@ class BeatGrid:
         """drums: (n, 2) drum part starting at absolute position `start`.
         bass, harmony: mono bass part and the other pitched parts, for finding the bars."""
         sr = self.sr
+        cut = self.ignore_before - start
+        if cut > 0:  # a new song started after a silence: leave out what came before
+            if cut >= len(drums) - 2 * sr:
+                return
+            cut = int(cut)
+            drums = drums.copy(); drums[:cut] = 0
+            bass = None if bass is None else np.concatenate([np.zeros(cut, bass.dtype), bass[cut:]])
+            harmony = None if harmony is None else np.concatenate([np.zeros(cut, harmony.dtype), harmony[cut:]])
         mono = drums.mean(axis=1)
         rms = lambda x: 0.0 if x is None else float(np.sqrt(np.mean(x ** 2)))
         if max(rms(mono), rms(bass), rms(harmony)) < 0.003:
@@ -293,8 +326,20 @@ class BeatGrid:
                         self.period = 60 * sr / float(np.mean(self._other))  # the song changed tempo
                         self.anchor, self.fit_pts = None, {}
                         self._other = []
+                elif bpm and min(abs(bpm / locked_bpm - r) for r in (0.5, 2)) <= 0.04:
+                    # the band keeps saying half or double: locked in the wrong octave (often
+                    # because the song before was twice as fast); move once most of the last half minute says so
+                    self._other = []
+                    self._octave = (self._octave + [bpm])[-8:]
+                    octs = [b for b in self._octave if b]
+                    if len(octs) >= 5 and max(octs) / min(octs) < 1.04:
+                        self.period = 60 * sr / float(np.median(octs))
+                        self.fit_period = self.period
+                        self.anchor, self.fit_pts = None, {}
+                        self._octave = []
                 else:
                     self._other = []
+                    self._octave = (self._octave + [None])[-8:]
                     if bpm and self.fit_period and abs(60 * sr / bpm / self.period - 1) < 0.03:
                         # the whole band's tempo (drums, bass and the rest) steers it gently
                         self.period = float(np.clip(0.9 * self.period + 0.1 * 60 * sr / bpm,
