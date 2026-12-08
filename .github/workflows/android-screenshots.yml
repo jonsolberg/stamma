@@ -38,7 +38,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
           script: bash .github/screenshots-android.sh
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-screenshots
-          path: docs/android-*
+      - name: Put the screenshots on the "screenshots" branch
+        run: |
+          mkdir /tmp/shots && cp docs/android-* /tmp/shots/
+          cd /tmp/shots
+          git init -q -b screenshots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add . && git commit -qm "Android screenshots from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screenshots
