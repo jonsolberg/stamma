@@ -1,6 +1,6 @@
 # PyInstaller build spec for Stämma (Windows). Run: pyinstaller stamma.spec
 import glob
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = [("assets", "assets"), ("LICENSE", ".")]
 datas += [(f, "model") for f in glob.glob("model/*.yaml") + glob.glob("model/*.safetensors")]
@@ -9,8 +9,13 @@ datas += collect_data_files("demucs")
 hiddenimports = [
     "demucs.apply", "demucs.hf", "demucs.htdemucs", "demucs.hdemucs", "demucs.demucs",
     "demucs.transformer", "demucs.spec", "demucs.states", "demucs.utils",
-    "safetensors", "safetensors.torch", "yaml", "soundfile", "lameenc", "ableton", "tempo", "export",
+    "safetensors", "safetensors.torch", "yaml", "soundfile", "lameenc", "ableton", "tempo", "export", "media",
 ]
+
+try:  # song names from Windows' media controls (optional)
+    hiddenimports += collect_submodules("winrt")
+except Exception:
+    pass
 
 a = Analysis(
     ["stamma.py"],

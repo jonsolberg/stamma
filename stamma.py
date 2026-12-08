@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoub
 
 import engine as E
 import export
+import media
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
                     APP_NAME, APP_VERSION)
 
@@ -72,7 +73,7 @@ DELAY_LABELS = {  # short label -> preset key in engine
     "Safe · 8 s": "Safe (about 8 s)",
 }
 
-AUTO_STOP_SILENCE = 2.0  # seconds of quiet before an automatic recording stops
+AUTO_STOP_SILENCE = 0.6  # seconds of (near) silence that end a song in an automatic recording
 VBCABLE_URL = "https://vb-audio.com/Cable/"
 MIXER_URI = "ms-settings:apps-volume"
 FONTS = '"Segoe UI Variable Text", "Segoe UI", "Inter", sans-serif'
@@ -985,6 +986,7 @@ class MainWindow(QWidget):
         if os.path.exists(icon):
             self.setWindowIcon(QIcon(icon))
         self.engine = Engine()
+        self.now_playing = media.NowPlaying(E.log)  # song names from Windows' media controls
         self.bridge = Bridge()
         self.bridge.status.connect(self._set_status)
         self.bridge.started.connect(self._started)
@@ -1652,13 +1654,26 @@ class MainWindow(QWidget):
         e = self.engine
         if not (self.auto_btn.isChecked() and e.running) or self.loading:
             return
-        playing = e.last_output_sound and now - e.last_output_sound < 0.15
-        if e.recorder is None and playing and not self.rec_btn.isChecked():
+        playing = e.last_output_loud and now - e.last_output_loud < 0.15
+        rec = e.recorder
+        if rec is None and playing and not self.rec_btn.isChecked():
             self._auto_recording = True
             self.rec_btn.setChecked(True)
-        elif (e.recorder is not None and self._auto_recording
-              and now - e.last_output_sound > AUTO_STOP_SILENCE):
-            self.rec_btn.setChecked(False)
+        elif rec is not None and self._auto_recording:
+            if now - e.last_output_loud > AUTO_STOP_SILENCE:  # a pause: the song has ended
+                self.rec_btn.setChecked(False)
+                return
+            # the player says another song started (no pause between them): split there,
+            # once that moment has come through Stämma
+            lat = e.expected_latency()
+            np_ = self.now_playing
+            since = max(rec.started_at - lat + 2.0, getattr(self, "_split_change", 0.0))
+            changes = np_.changes_between(since, now - lat) if np_.available else []
+            if changes:
+                self._split_change = max(changes)  # each change splits only once
+                self.rec_btn.setChecked(False)
+                self._auto_recording = True
+                self.rec_btn.setChecked(True)
 
     def _record(self, on):
         e = self.engine
@@ -1670,7 +1685,8 @@ class MainWindow(QWidget):
             names = self.parts() + (["click"] if self.cards["click"].is_on() else [])
             parts = [(TRACKS.index(n), self.cards[n].label, n) for n in names]
             try:
-                e.start_recording(self.rec_folder(), parts=parts, preroll=self._auto_recording)
+                rec = e.start_recording(self.rec_folder(), parts=parts, preroll=self._auto_recording)
+                rec.song = self.now_playing.at(rec.started_at - e.expected_latency() + 1.0)
             except Exception as ex:
                 E.log(traceback.format_exc())
                 self.rec_btn.blockSignals(True)
@@ -1710,7 +1726,8 @@ class MainWindow(QWidget):
         bpm = e.current_bpm() if self.cards["click"].is_on() or e.click_mode == "auto" else None
         if bpm and e.click_mode == "auto" and not e.click_ready():
             bpm = None  # Auto tempo hadn't found it yet
-        name = export.default_name(rec.stamp, bpm)
+        song = getattr(rec, "song", None)
+        name = export.default_name(rec.stamp, bpm, *(song[1:] if song else ()))
         self._settle_pending()
         dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), self.rec_choices())
         dlg.setWindowModality(Qt.NonModal)
@@ -1821,6 +1838,8 @@ def selftest(out_file):
                                      convert=E.convert_wav,
                                      ableton_template=E.resource_path("assets", "ableton-live11-template.als"))
             assert not err and len(paths) == 4 and paths[0].endswith(fmt.lower()), (err, paths)
+        if sys.platform == "win32":  # song names from Windows' media controls are bundled
+            assert media.NowPlaying(log=lambda m: None).available, "winrt is missing"
         voc = E.split_vocals(y[:, 0])
         assert np.allclose(voc.sum(axis=1), y[:, 0], atol=1e-4)
         parts = E.split_guitar(y[:, 3])

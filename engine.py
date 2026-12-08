@@ -36,7 +36,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.9.3"
+APP_VERSION = "1.9.4"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -105,6 +105,7 @@ def split_guitar(g):
 
 SOUND_THRESHOLD = 1e-4  # below this a block counts as silence
 SILENCE_GAP = 0.5        # seconds of silence that separate two stretches of music
+LOUD_THRESHOLD = 1e-3    # about -60 dB: quieter than this between songs
 
 # Quality: how many times the model runs on slightly shifted copies of each block.
 # The results are averaged, which reduces bleed between the parts a little.
@@ -391,6 +392,7 @@ class Engine:
         self.last_input_sound = 0.0  # time.monotonic() when the input last had sound
         self.input_onset = 0.0       # when the input last went from silence to sound
         self.last_output_sound = 0.0  # when music was last played out
+        self.last_output_loud = 0.0   # ... above LOUD_THRESHOLD (not just a song's quiet tail)
         self.measured_latency = None  # seconds from input onset to output onset, once seen
         self.shifts = 0
         self.recorder = None
@@ -513,6 +515,7 @@ class Engine:
 
     def start_recording(self, folder, parts=(), preroll=False):
         rec = Recorder(folder, parts)
+        rec.started_at = time.monotonic()
         if preroll:
             rec.feed_many(list(self.preroll))
         self.preroll.clear()
@@ -580,6 +583,8 @@ class Engine:
                 if 0.5 < lat < 30:
                     self.measured_latency = lat
             self.last_output_sound = now
+            if float(np.abs(blk[:, -1]).max()) > LOUD_THRESHOLD:
+                self.last_output_loud = now
         g = self.gvec
         mix = np.tensordot(blk, g, axes=([1], [0]))  # (frames, 2)
         if not np.array_equal(g, self.prev_gvec):    # smooth gain changes

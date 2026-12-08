@@ -58,8 +58,13 @@ def bpm_text(bpm):
     return f"{int(b) if b == int(b) else b} BPM"
 
 
-def default_name(stamp, bpm=None):
-    return f"Stämma {stamp}" + (f" {bpm_text(bpm)}" if bpm else "")
+def default_name(stamp, bpm=None, artist="", title=""):
+    """'Artist – Title 124 BPM' when the song is known, else 'Stämma <date time> 124 BPM'."""
+    if title:
+        base = f"{artist} – {title}" if artist else title
+    else:
+        base = f"Stämma {stamp}"
+    return safe_name(base + (f" {bpm_text(bpm)}" if bpm else ""))
 
 
 def save(rec, folder, name, keep_mix=True, keep_parts=True, fmt="WAV", project="",
