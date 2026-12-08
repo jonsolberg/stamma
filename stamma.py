@@ -1752,8 +1752,11 @@ class MainWindow(QWidget):
         # the tempo while it was recorded, if the click knew it for at least a third of it
         bpm = float(np.median(known)) if known and len(known) >= len(rec.bpms) / 3 else None
         song = getattr(rec, "song", None)
-        name = export.default_name(rec.stamp, bpm, *(song[1:3] if song else ()))
         rec.album = export.album_folder(*song[3:5]) if song and len(song) >= 5 else ""
+        artist, title = song[1:3] if song else ("", "")
+        if rec.album and artist == song[4]:
+            artist = ""  # the album folder already says who it is (kept on compilations)
+        name = export.default_name(rec.stamp, bpm, artist, title)
         self._settle_pending()
         dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), self.rec_choices(),
                          auto=self.auto_btn.isChecked(), album=rec.album)
