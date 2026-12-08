@@ -35,7 +35,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.8.6"
+APP_VERSION = "1.8.7"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -659,7 +659,7 @@ class Engine:
             return None, False, 4, None, None
         pp = self.play_pos
         beat = g.beat_in_bar(self._pos_at(time.monotonic())) if pp else None
-        return self.current_bpm(), g.locked and not g.unsure, g.meter, g.detected_meter, beat
+        return self.current_bpm(), g.locked, g.meter, g.detected_meter, beat
 
     SILENT = 3e-4  # input level (RMS) treated as no music
     def _click(self, stems, next_pos, L, length, music=None):
@@ -704,7 +704,7 @@ class Engine:
         g = getattr(self, "beat_grid", None)
         if g is None or g.anchor is None:
             return False
-        return self.click_mode != "auto" or (g.locked and bool(g.fit_pts) and not g.unsure)
+        return self.click_mode != "auto" or (g.locked and bool(g.fit_pts))
 
     def _work(self):
         H, F, L, R = self.hop, self.fade, self.left, self.right

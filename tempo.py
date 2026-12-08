@@ -48,16 +48,29 @@ class TempoTracker:
         self.acf = None
         self.bpm = None          # detected tempo
         self.confidence = 0.0
-        self.env = None          # the latest envelope and where it starts
+        self.env = None          # the latest envelope (all parts) and where it starts
+        self.env_drums = None    # the same for the drums alone, None while they rest
         self.env_start = 0
 
-    def update(self, drums, start):
-        """drums: (n, 2) drum part, starting at absolute sample position `start`."""
-        mono = drums.mean(axis=1)
-        if float(np.abs(mono).max()) < 1e-3:
+    PART_WEIGHTS = (1.0, 0.6, 0.4)  # drums, bass, the other instruments
+
+    def update(self, drums, start, bass=None, harmony=None):
+        """drums: (n, 2) drum part, starting at absolute sample position `start`; bass and
+        harmony: the bass and the other instruments (mono). The beat is heard in all of them,
+        so a drum fill or a break in the drums doesn't throw it off."""
+        env = None
+        self.env_drums = None
+        for n, (part, w) in enumerate(zip((drums.mean(axis=1), bass, harmony), self.PART_WEIGHTS)):
+            if part is None or float(np.sqrt(np.mean(part ** 2))) < 0.003:
+                continue
+            e = onset_envelope(part)
+            if n == 0:
+                self.env_drums = e  # where the beats are is measured on the drums (sharpest attacks)
+            env = e * w if env is None else env + e[:len(env)] * w
+        if env is None or env.max() <= 0:
             self.env = None
             return
-        env = onset_envelope(mono)
+        env = (env / env.max()).astype(np.float32)
         self.env, self.env_start = env, start
         lo = int(self.fps * 60 / MAX_BPM)
         hi = int(self.fps * 60 / MIN_BPM) + 1
@@ -82,6 +95,13 @@ class TempoTracker:
         prior = np.exp(-0.5 * (np.log2(bpms / 120.0) / 0.55) ** 2)  # prefer ordinary tempos
         score = support * prior
         i = int(np.argmax(score))
+        # a beat of 1.5 real beats (e.g. 106 instead of 159 BPM) also repeats well; if the
+        # faster tempo, 2/3 of the lag, repeats about as well, that is the real beat
+        j = int(round(lags[i] * 2 / 3)) - lo
+        if 0 <= j < len(score):
+            j = max(range(max(j - 1, 0), min(j + 2, len(score))), key=lambda x: support[x])
+            if support[j] >= 0.85 * support[i]:
+                i = j
         lag = float(lags[i])
         if 0 < i < len(score) - 1:  # parabolic refinement
             a, b, c = score[i - 1], score[i], score[i + 1]
@@ -97,7 +117,7 @@ class TempoTracker:
         if self.env is None:
             return None
         p = period / HOP  # period in frames
-        env = self.env ** 2  # the strongest hits (kick, snare) decide where the beat is
+        env = (self.env_drums if self.env_drums is not None else self.env) ** 2  # the strongest hits decide
         n = len(env)
         best, best_off = -1.0, 0.0
         steps = max(int(p * 2), 1)
@@ -148,7 +168,7 @@ class BeatGrid:
     breaks, and keeps track of the bar (time signature and beat 1)."""
 
     LOCK_AFTER = 3          # agreeing estimates in a row before the tempo locks
-    CHANGE_AFTER = 2        # disagreeing tempo estimates in a row that start the tempo over
+    CHANGE_AFTER = 5        # agreeing estimates of another tempo in a row before a locked tempo changes
 
     def __init__(self, sr):
         self.sr = sr
@@ -213,13 +233,10 @@ class BeatGrid:
         bass, harmony: mono bass part and the other pitched parts, for finding the bars."""
         sr = self.sr
         mono = drums.mean(axis=1)
-        quiet = float(np.sqrt(np.mean(mono ** 2))) < 0.003
-        if quiet:
-            if self.silent_since is None:
-                self.silent_since = start + len(mono)
-            return  # a break in the drums: the grid just carries on (silence in the music ends the song)
-        self.silent_since = None
-        self.tracker.update(drums, start)
+        rms = lambda x: 0.0 if x is None else float(np.sqrt(np.mean(x ** 2)))
+        if max(rms(mono), rms(bass), rms(harmony)) < 0.003:
+            return  # nothing playing: the grid just carries on (silence in the music ends the song)
+        self.tracker.update(drums, start, bass, harmony)
         bpm = self.tracker.bpm if self.tracker.confidence > 0.08 else None
 
         if mode == "manual":
@@ -250,15 +267,15 @@ class BeatGrid:
             else:
                 locked_bpm = 60 * sr / self.fit_period if self.fit_period else 60 * sr / self.period
                 if bpm and min(abs(bpm / locked_bpm - r) for r in (0.5, 1, 2)) > 0.04:
-                    self._other.append(bpm)  # the drums say another tempo
-                    if len(self._other) >= self.CHANGE_AFTER:
-                        self.reset()  # a new song or a new tempo: find it from scratch
-                        return
+                    self._other = (self._other + [bpm])[-self.CHANGE_AFTER:]
+                    if (len(self._other) == self.CHANGE_AFTER
+                            and max(self._other) / min(self._other) < 1.03):
+                        self.period = 60 * sr / float(np.mean(self._other))  # the song changed tempo
+                        self.anchor, self.fit_pts = None, {}
+                        self._other = []
                 else:
                     self._other = []
                 self._track_locked()
-                if self._other:
-                    self.unsure = 1  # quiet until the drums agree again
         # (finding the bar and accenting beat 1 was tried, but was not reliable enough)
 
     def _set_anchor(self, pos, exact=False):
@@ -299,7 +316,19 @@ class BeatGrid:
         tr = self.tracker
         if tr.env is None:
             return
-        env, s0, n = tr.env, tr.env_start, len(tr.env)
+        env, s0, n = tr.env_drums, tr.env_start, len(tr.env)
+        if env is None:  # a break in the drums: keep the beat going, at the tempo the others play
+            if (not fixed_period and tr.bpm and tr.confidence > 0.08 and self.fit_period
+                    and abs(60 * self.sr / tr.bpm / self.period - 1) < 0.05):
+                self.period = float(np.clip(0.7 * self.period + 0.3 * 60 * self.sr / tr.bpm,
+                                            0.94 * self.fit_period, 1.06 * self.fit_period))
+            if self.anchor is not None and self.fit_pts:
+                last = max(self.fit_pts)
+                while self.fit_pts[last] + self.period < s0 + (n - 3) * HOP:
+                    self.fit_pts[last + 1] = self.fit_pts[last] + self.period
+                    last += 1
+                self.anchor, self.anchor_k = self.fit_pts[last], last
+            return
         if self.anchor is None or not self.fit_pts:
             est = tr.beat_anchor(self.period)
             if est is None:
@@ -313,7 +342,8 @@ class BeatGrid:
         period = self.period
         w = self.SEARCH * period / HOP
         hits = misses = 0
-        errs = []
+        errs, signed = [], []
+        first = last + 1
         while True:
             expect = self.fit_pts[last] + period
             f = (expect - s0) / HOP - ONSET_FRAME
@@ -331,25 +361,48 @@ class BeatGrid:
                     delta = 0.5 * (a_ - c_) / d if d != 0 else 0.0
                     err = s0 + (lo + i + delta + ONSET_FRAME) * HOP - expect
                     errs.append(abs(err) / period)
-                    pos = expect + self.PHASE_GAIN * err
-                    if not fixed_period:
-                        period = float(np.clip(period + self.TEMPO_GAIN * err,
-                                               0.94 * self.fit_period, 1.06 * self.fit_period))
+                    signed.append(err / period)
+                    if abs(err) < 0.1 * period:  # further off is a fill or an off-beat note, not the beat
+                        pos = expect + self.PHASE_GAIN * err
+                        if not fixed_period:
+                            period = float(np.clip(period + self.TEMPO_GAIN * err,
+                                                   0.94 * self.fit_period, 1.06 * self.fit_period))
                     hits += 1
                 else:
                     misses += 1
             last += 1
             self.fit_pts[last] = pos
+        if len(signed) >= 4:
+            # the drums are all early or all late by the same amount (after a break, or a tempo
+            # change the click didn't follow): move the beat there
+            med = float(np.median(signed))
+            agree = np.mean(np.abs(np.array(signed) - med) < 0.05)
+            if abs(med) > 0.07 and agree >= 0.6:
+                for k in range(first, last + 1):
+                    self.fit_pts[k] += med * period
+        # the beat is where the strongest hits are (kick, snare); if the hits half a beat
+        # later are clearly stronger, the click has slipped onto the off-beat (hi-hats)
+        ks = range(first, last + 1)
+        if len(ks) >= 4:
+            def strength(shift):
+                fr = [int(round((self.fit_pts[k] + shift - s0) / HOP - ONSET_FRAME)) for k in ks]
+                return sum(float(env[max(f - 1, 0):f + 2].max() ** 2) for f in fr if 1 <= f < n - 2)
+            if strength(period / 2) > 1.6 * strength(0) + 1e-6:
+                for k in ks:
+                    self.fit_pts[k] += period / 2
         for k in [k for k in self.fit_pts if k < last - 256]:
             del self.fit_pts[k]
         self.anchor, self.anchor_k, self.period = self.fit_pts[last], last, period
         if hits + misses >= 3:
-            # drums that don't fit the beat (another song); no drums at all is just a break
-            off = ((len(errs) >= 4 and float(np.median(errs)) > 0.07)
-                   or abs(period / self.fit_period - 1) > 0.035)
-            self._off = (self._off + [off])[-3:]
-            self.unsure = 1 if off else 0
-            if sum(self._off) >= 2:  # two of the last three blocks: a new song
+            off = len(errs) >= 4 and float(np.median(errs)) > 0.1
+            self._off = self._off + [off] if off else []
+            if len(self._off) == 2:  # lost the beat: find it again in the drums, same tempo
+                est = tr.beat_anchor(self.period)
+                if est is not None:
+                    k = self.beat_number(est)
+                    self.fit_pts = {k: est}
+                    self.anchor, self.anchor_k = est, k
+            elif len(self._off) >= 4:  # still lost: another song, start over
                 self.reset()
 
     # -- the bar -------------------------------------------------------------------
