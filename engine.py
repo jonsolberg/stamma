@@ -25,6 +25,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import collections
 import json
 import os
+import shutil
 import queue
 import wave
 import sys
@@ -35,7 +36,7 @@ import traceback
 import numpy as np
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.9.1"
+APP_VERSION = "1.9.2"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -251,44 +252,40 @@ def _safe(name):
 
 
 class Recorder:
-    """Writes what is played to WAV files, away from the audio thread.
-
-    mix:   one file with exactly what you hear
-    parts: one file per channel, at full volume whether it is on or not
-    """
+    """Writes what is played to WAV files in a hidden folder, away from the audio thread:
+    the mix (exactly what you hear) and every part at full volume, whether it is on or not.
+    When it stops, export.save turns them into the files you choose."""
 
     FORMATS = ("WAV", "FLAC", "MP3")
 
-    def __init__(self, folder, mix=True, parts=(), fmt="WAV", ableton=False):
-        self.fmt = fmt
-        self.ableton = ableton
-        stamp = time.strftime("%Y-%m-%d %H.%M.%S")
-        os.makedirs(folder, exist_ok=True)
-        self.paths = []
-        self.mix_file = None
-        if mix:
-            self.mix_file = self._open(os.path.join(folder, f"Stämma {stamp}.wav"))
+    def __init__(self, folder, parts=()):
+        self.stamp = time.strftime("%Y-%m-%d %H.%M.%S")
+        self.tmp = os.path.join(folder, f".recording {self.stamp}")
+        os.makedirs(self.tmp, exist_ok=True)
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.kernel32.SetFileAttributesW(self.tmp, 0x02)  # hidden
+            except Exception:
+                pass
+        self.mix_path = os.path.join(self.tmp, "mix.wav")
+        self.mix_file = self._open(self.mix_path)
         self.parts = list(parts)  # (track index, label, track name)
-        self.part_files = []
-        if self.parts:
-            sub = os.path.join(folder, f"Stämma {stamp} parts")
-            os.makedirs(sub, exist_ok=True)
-            self.part_files = [self._open(os.path.join(sub, f"{i + 1:02d} {_safe(label)}.wav"))
-                               for i, (_, label, _n) in enumerate(self.parts)]
-            self.parts_folder = sub
-        self.folder = folder
+        self.part_paths = [os.path.join(self.tmp, f"{i + 1:02d}.wav") for i in range(len(self.parts))]
+        self.part_files = [self._open(p) for p in self.part_paths]
         self.frames = 0
         self.q = queue.Queue()
         self.error = None
+        self.stopped = False
         self.thread = threading.Thread(target=self._write, daemon=True)
         self.thread.start()
 
-    def _open(self, path):
+    @staticmethod
+    def _open(path):
         w = wave.open(path, "wb")
         w.setnchannels(2)
         w.setsampwidth(2)
         w.setframerate(SR)
-        self.paths.append(path)
         return w
 
     @staticmethod
@@ -301,6 +298,8 @@ class Recorder:
 
     def feed(self, mix, blk):
         """Called from the audio callback: only queues copies."""
+        if self.stopped:
+            return
         parts = blk[:, [i for i, _, _ in self.parts]].copy() if self.parts else None
         self.q.put((mix.copy(), parts))
         self.frames += len(mix)
@@ -312,8 +311,7 @@ class Recorder:
                 break
             mix, parts = item
             try:
-                if self.mix_file:
-                    self.mix_file.writeframes(self._pcm(mix))
+                self.mix_file.writeframes(self._pcm(mix))
                 for k, f in enumerate(self.part_files):
                     f.writeframes(self._pcm(parts[:, k]))
             except Exception as e:
@@ -322,42 +320,22 @@ class Recorder:
                 break
 
     def stop(self):
-        """Finish the files; FLAC and MP3 are converted from the WAV files. Returns the paths."""
+        """Finish the WAV files (still in the hidden folder)."""
+        if self.stopped:
+            return
+        self.stopped = True
         self.q.put(None)
         self.thread.join(timeout=10)
-        for f in ([self.mix_file] if self.mix_file else []) + self.part_files:
+        for f in [self.mix_file] + self.part_files:
             try:
                 f.close()
             except Exception:
                 pass
-        out = self.paths if self.fmt == "WAV" else self._convert()
-        if self.ableton and out:
-            try:
-                import ableton
-                if self.parts:  # one track per part, the set in the parts folder
-                    tracks = [(n, label, p) for (_, label, n), p in zip(self.parts, out[-len(self.parts):])]
-                    als = os.path.join(self.parts_folder, "Stämma.als")
-                else:  # just the mix, the set next to it
-                    tracks = [("original", "Mix", out[0])]
-                    als = os.path.splitext(out[0])[0] + ".als"
-                ableton.write_set(resource_path("assets", ableton.TEMPLATE), als, tracks, SR, self.frames)
-                out = out + [als]
-            except Exception as e:
-                log(traceback.format_exc())
-                self.error = f"Could not create the Ableton set: {e}"
-        return out
 
-    def _convert(self):
-        out = []
-        for path in self.paths:
-            try:
-                out.append(convert_wav(path, self.fmt))
-                os.remove(path)
-            except Exception as e:
-                log(traceback.format_exc())
-                self.error = f"Could not save as {self.fmt}, kept the WAV file: {e}"
-                out.append(path)
-        return out
+    def discard(self):
+        """Remove the hidden folder and whatever is left in it."""
+        self.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
 
 def convert_wav(path, fmt):
@@ -533,8 +511,8 @@ class Engine:
         wait = (hop + getattr(self, "fade", 0) + getattr(self, "right", SR)) / SR
         return wait + PREFILL + max(self.load, 0.3) * hop / SR + 0.3
 
-    def start_recording(self, folder, mix=True, parts=(), fmt="WAV", ableton=False, preroll=False):
-        rec = Recorder(folder, mix, parts, fmt, ableton)
+    def start_recording(self, folder, parts=(), preroll=False):
+        rec = Recorder(folder, parts)
         if preroll:
             rec.feed_many(list(self.preroll))
         self.preroll.clear()
@@ -543,7 +521,9 @@ class Engine:
 
     def stop_recording(self):
         rec, self.recorder = self.recorder, None
-        return rec.stop() if rec else []
+        if rec:
+            rec.stop()
+        return rec
 
     def stop(self):
         self.stop_recording()

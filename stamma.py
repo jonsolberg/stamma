@@ -31,9 +31,11 @@ from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPix
                            QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoubleSpinBox,
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
-                               QMessageBox, QSizePolicy, QGraphicsDropShadowEffect)
+                               QMessageBox, QSizePolicy, QGraphicsDropShadowEffect,
+                               QDialog, QCheckBox, QLineEdit)
 
 import engine as E
+import export
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
                     APP_NAME, APP_VERSION)
 
@@ -291,6 +293,19 @@ QComboBox QAbstractItemView {{
     selection-background-color: #343A45; outline: none; padding: 4px;
 }}
 QMessageBox {{ background: {CARD}; }}
+QDialog#save {{ background: {CARD}; }}
+QLabel#dlgTitle {{ font-size: 16px; font-weight: 700; }}
+QLabel#hint {{ color: {MUTED}; font-size: 11px; }}
+QLineEdit {{
+    background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px;
+    padding: 7px 10px; font-size: 13px; selection-background-color: {rgba(ACCENT, 0.4)};
+}}
+QLineEdit:focus {{ border-color: {ACCENT}; }}
+QCheckBox {{ font-size: 12px; spacing: 8px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px; border: 1px solid {LINE_HI}; background: {CARD_HI}; }}
+QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
+QPushButton#primary {{ background: {ACCENT}; color: #1A1306; border: none; padding: 8px 20px; }}
+QPushButton#primary:hover {{ background: #F7BD5C; }}
 """
 
 
@@ -619,6 +634,108 @@ class DeviceCombo(QComboBox):
     def showPopup(self):
         self.on_open()
         super().showPopup()
+
+
+class SaveDialog(QDialog):
+    """Shown when a recording stops: name it and choose what to keep."""
+
+    def __init__(self, parent, name, seconds, nparts, settings):
+        super().__init__(parent)
+        self.setObjectName("save")
+        self.setWindowTitle("Save recording")
+        self.setMinimumWidth(460)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(22, 20, 22, 18)
+        v.setSpacing(10)
+        t = QLabel(f"Save the recording ({int(seconds) // 60}:{int(seconds) % 60:02d})")
+        t.setObjectName("dlgTitle")
+        v.addWidget(t)
+
+        def field(text):
+            lab = QLabel(text.upper())
+            lab.setObjectName("field")
+            v.addSpacing(4)
+            v.addWidget(lab)
+
+        field("Name")
+        self.name = QLineEdit(name)
+        self.name.selectAll()
+        v.addWidget(self.name)
+
+        field("Save")
+        self.mix = QCheckBox("The mix – exactly what you heard, in one file")
+        self.parts = QCheckBox(f"Each part – {nparts} files at full volume, to mix yourself")
+        self.mix.setChecked(settings.get("rec_mix", True))
+        self.parts.setChecked(settings.get("rec_parts", False) and nparts > 0)
+        self.parts.setEnabled(nparts > 0)
+        v.addWidget(self.mix)
+        v.addWidget(self.parts)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        col1, col2 = QVBoxLayout(), QVBoxLayout()
+        for col, text in ((col1, "Format"), (col2, "Project for")):
+            lab = QLabel(text.upper())
+            lab.setObjectName("field")
+            col.addWidget(lab)
+        self.fmt = QComboBox()
+        self.fmt.addItems(list(export.FORMATS))
+        self.fmt.setCurrentText(settings.get("rec_format", "WAV"))
+        self.fmt.setToolTip("WAV and FLAC are lossless, MP3 is smaller (320 kbit/s)")
+        self.proj = QComboBox()
+        for key, (text, _ext) in export.PROJECTS.items():
+            self.proj.addItem(text, key)
+        i = self.proj.findData(settings.get("rec_project", ""))
+        self.proj.setCurrentIndex(max(i, 0))
+        for c in (self.fmt, self.proj):
+            c.setMinimumHeight(34)
+        col1.addWidget(self.fmt)
+        col2.addWidget(self.proj)
+        row.addLayout(col1, 1)
+        row.addLayout(col2, 3)
+        v.addSpacing(4)
+        v.addLayout(row)
+        v.addSpacing(2)
+        self.hint = QLabel()
+        self.hint.setObjectName("hint")
+        self.hint.setWordWrap(True)
+        v.addWidget(self.hint)
+
+        v.addSpacing(8)
+        buttons = QHBoxLayout()
+        self.discard = QPushButton("Discard")
+        self.discard.setCursor(Qt.PointingHandCursor)
+        self.save = QPushButton("Save")
+        self.save.setObjectName("primary")
+        self.save.setDefault(True)
+        self.save.setCursor(Qt.PointingHandCursor)
+        buttons.addWidget(self.discard)
+        buttons.addStretch(1)
+        buttons.addWidget(self.save)
+        v.addLayout(buttons)
+        self.discard.clicked.connect(self._discard)
+        self.save.clicked.connect(self.accept)
+        for w in (self.mix, self.parts):
+            w.toggled.connect(self._update)
+        self.proj.currentIndexChanged.connect(self._update)
+        self._update()
+        self.adjustSize()
+
+    def _discard(self):
+        if QMessageBox.question(self, "Save recording", "Throw this recording away?") == QMessageBox.Yes:
+            self.reject()
+
+    def _update(self):
+        self.save.setEnabled(self.mix.isChecked() or self.parts.isChecked())
+        if self.proj.currentData():
+            self.hint.setText("One track per file, all starting at the same point. "
+                              "Auto record saves with these choices.")
+        else:
+            self.hint.setText(export.ALL_FILES_NOTE + " Auto record saves with these choices.")
+
+    def choices(self):
+        return {"rec_mix": self.mix.isChecked(), "rec_parts": self.parts.isChecked(),
+                "rec_format": self.fmt.currentText(), "rec_project": self.proj.currentData()}
 
 
 class Notice(QFrame):
@@ -1030,30 +1147,7 @@ class MainWindow(QWidget):
         self.auto_btn.setToolTip("Record automatically: starts when the music starts and stops when it\n"
                                  "has been quiet for a couple of seconds – one file per song")
         self.auto_btn.toggled.connect(lambda on: self._auto_changed(on))
-        self.rec_what = QComboBox()
-        self.rec_what.setObjectName("small")
-        self.rec_what.addItems(["Mix", "Each part", "Mix + parts"])
-        self.rec_what.setToolTip("Mix: exactly what you hear, in one file.\n"
-                                 "Each part: one file per channel at full volume, to mix yourself later.")
-        self.rec_fmt = QComboBox()
-        self.rec_fmt.setObjectName("small")
-        self.rec_fmt.addItems(list(E.Recorder.FORMATS))
-        self.rec_fmt.setToolTip("WAV and FLAC are lossless, MP3 is smaller (320 kbit/s)")
-        self.rec_als = QPushButton("Ableton set")
-        self.rec_als.setObjectName("toggle")
-        self.rec_als.setCheckable(True)
-        self.rec_als.setCursor(Qt.PointingHandCursor)
-        self.rec_als.setToolTip("Also save an Ableton Live set (Live 11 or later): one audio track per\n"
-                                "recorded part, or one track with the mix, all starting at bar 1")
-        self.rec_als.setChecked(bool(self.settings.get("rec_ableton", False)))
         self.auto_btn.setChecked(bool(self.settings.get("rec_auto", False)))
-        self.rec_als.toggled.connect(self._als_changed)
-        if self.settings.get("rec_what") in ("Mix", "Each part", "Mix + parts"):
-            self.rec_what.setCurrentText(self.settings["rec_what"])
-        if self.settings.get("rec_format") in E.Recorder.FORMATS:
-            self.rec_fmt.setCurrentText(self.settings["rec_format"])
-        self.rec_what.setMinimumWidth(112)
-        self.rec_fmt.setMinimumWidth(74)
         self.rec_btn.setMinimumWidth(138)  # room for "Stop recording" without the row jumping
         self.recs_btn = QPushButton("Recordings")
         self.recs_btn.setIcon(make_icon("folder", MUTED, 14))
@@ -1061,7 +1155,7 @@ class MainWindow(QWidget):
         self.recs_btn.setCursor(Qt.PointingHandCursor)
         self.recs_btn.setToolTip("Open the recordings folder: " + self.rec_folder())
         self.recs_btn.clicked.connect(self._open_recordings)
-        for w in (self.rec_btn, self.auto_btn, self.rec_what, self.rec_fmt, self.rec_als, self.recs_btn):
+        for w in (self.rec_btn, self.auto_btn, self.recs_btn):
             quick.addWidget(w)
             quick.addSpacing(6)
         quick.addSpacing(4)
@@ -1175,8 +1269,8 @@ class MainWindow(QWidget):
         self.meter_timer.start()
         self.status_timer = QTimer(self, interval=500, timeout=self._poll)
         self.status_timer.start()
-        self.resize(1180, 720)
-        self.setMinimumSize(1160, 660)
+        self.resize(1040, 720)
+        self.setMinimumSize(960, 660)
         self._show_split()
 
     # -- devices --------------------------------------------------------------------
@@ -1246,9 +1340,8 @@ class MainWindow(QWidget):
             "volume": {n: c.slider.value() for n, c in self.cards.items()},
             "split_guitar": self.split_btn.isChecked(),
             "split_vocals": self.vsplit_btn.isChecked(),
-            "rec_what": self.rec_what.currentText(),
-            "rec_format": self.rec_fmt.currentText(),
-            "rec_ableton": self.rec_als.isChecked(),
+            **{k: self.settings[k] for k in ("rec_mix", "rec_parts", "rec_format", "rec_project")
+               if k in self.settings},
             "rec_auto": self.auto_btn.isChecked(),
 
             "quality": self.quality_box.currentText(),
@@ -1282,7 +1375,7 @@ class MainWindow(QWidget):
                       str(parts.index(n) + 1) if n in parts and parts.index(n) < 9 else "")
         # more channels need a wider window
         need = 60 + len(vis) * 140
-        self.setMinimumWidth(max(1160, need - 80))
+        self.setMinimumWidth(max(960, need - 80))
         if self.width() < need:
             self.resize(need, self.height())
 
@@ -1570,16 +1663,11 @@ class MainWindow(QWidget):
             if not e.running:
                 self.rec_btn.setChecked(False)
                 return
-            what = self.rec_what.currentText()
-            parts = []
-            if what != "Mix":
-                names = self.parts() + (["click"] if self.cards["click"].is_on() else [])
-                parts = [(TRACKS.index(n), self.cards[n].label, n) for n in names]
+            # everything is recorded; what to keep is chosen when it stops
+            names = self.parts() + (["click"] if self.cards["click"].is_on() else [])
+            parts = [(TRACKS.index(n), self.cards[n].label, n) for n in names]
             try:
-                e.start_recording(self.rec_folder(), mix=what != "Each part", parts=parts,
-                                  fmt=self.rec_fmt.currentText(),
-                                  ableton=self.rec_als.isChecked(),
-                                  preroll=self._auto_recording)
+                e.start_recording(self.rec_folder(), parts=parts, preroll=self._auto_recording)
             except Exception as ex:
                 E.log(traceback.format_exc())
                 self.rec_btn.blockSignals(True)
@@ -1587,40 +1675,68 @@ class MainWindow(QWidget):
                 self.rec_btn.blockSignals(False)
                 QMessageBox.warning(self, APP_NAME, f"Could not start recording:\n\n{ex}")
                 return
-            for w in (self.rec_what, self.rec_fmt):
-                w.setEnabled(False)
             self.rec_btn.setText("Stop recording")
             self.rec_btn.setIcon(make_icon("stop", RED, 13))
             self._set_pill("Recording 0:00", RED)
         else:
             rec, e.recorder = e.recorder, None
+            auto = self._auto_recording
             self._auto_recording = False
-            self.rec_what.setEnabled(True)
-            self.rec_fmt.setEnabled(True)
             self.rec_btn.setText("Record")
             self.rec_btn.setIcon(make_icon("rec", RED, 13))
             self._update_pill()
             if rec is None:
                 return
-            import time
-            self._sticky_until = time.monotonic() + 60
-            self._set_status("Saving the recording…")
+            rec.stop()
+            self._save_recording(rec, ask=not auto)
 
-            def finish():
-                paths = rec.stop()
-                secs = int(rec.frames / E.SR)
-                msg = (f"Saved {len(paths)} file{'s' if len(paths) != 1 else ''} "
-                       f"({secs // 60}:{secs % 60:02d}) in {self.rec_folder()}")
-                if rec.error:
-                    msg += " · " + rec.error
-                self.bridge.saved.emit(msg)
+    def rec_choices(self):
+        """What to keep from a recording: the last choices in the save dialog."""
+        st = self.settings
+        if "rec_mix" not in st and "rec_what" in st:  # settings from before 1.9.2
+            st["rec_mix"] = st["rec_what"] != "Each part"
+            st["rec_parts"] = st["rec_what"] != "Mix"
+            st["rec_project"] = "ableton" if st.get("rec_ableton") else ""
+        return {"rec_mix": st.get("rec_mix", True), "rec_parts": st.get("rec_parts", False),
+                "rec_format": st.get("rec_format", "WAV"), "rec_project": st.get("rec_project", "")}
 
-            threading.Thread(target=finish, daemon=True).start()
+    def _save_recording(self, rec, ask=True):
+        e = self.engine
+        bpm = e.current_bpm() if self.cards["click"].is_on() or e.click_mode == "auto" else None
+        if bpm and e.click_mode == "auto" and not e.click_ready():
+            bpm = None  # Auto tempo hadn't found it yet
+        name = export.default_name(rec.stamp, bpm)
+        choices = self.rec_choices()
+        if ask:
+            dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), choices)
+            if dlg.exec() != QDialog.Accepted:
+                rec.discard()
+                self._set_status("Recording thrown away")
+                return
+            name = dlg.name.text().strip() or name
+            choices = dlg.choices()
+            self.settings.update(choices)
+            self._save_settings()
+        import time
+        self._sticky_until = time.monotonic() + 60
+        self._set_status("Saving the recording…")
+        folder = self.rec_folder()
 
-    def _als_changed(self, on):
-        rec = self.engine.recorder
-        if rec is not None:  # can be changed while recording; used when the recording stops
-            rec.ableton = on
+        def finish():
+            paths, error = export.save(
+                rec, folder, name, keep_mix=choices["rec_mix"], keep_parts=choices["rec_parts"],
+                fmt=choices["rec_format"], project=choices["rec_project"], sample_rate=E.SR, bpm=bpm,
+                convert=E.convert_wav, ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
+                log=E.log)
+            secs = int(rec.frames / E.SR)
+            msg = (f"Saved “{export.safe_name(name)}” ({secs // 60}:{secs % 60:02d}, "
+                   f"{len(paths)} file{'s' if len(paths) != 1 else ''}) in {folder}")
+            err = error or rec.error
+            if err:
+                msg += " · " + err
+            self.bridge.saved.emit(msg)
+
+        threading.Thread(target=finish, daemon=True).start()
 
     def _saved(self, msg):
         import time
@@ -1629,8 +1745,16 @@ class MainWindow(QWidget):
 
     def closeEvent(self, ev):
         rec, self.engine.recorder = self.engine.recorder, None
-        if rec is not None:
+        if rec is not None:  # closing while recording: keep it, with the last choices
             rec.stop()
+            choices = self.rec_choices()
+            try:
+                export.save(rec, self.rec_folder(), export.default_name(rec.stamp), choices["rec_mix"],
+                            choices["rec_parts"], "WAV", choices["rec_project"], E.SR,
+                            ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
+                            log=E.log)
+            except Exception:
+                E.log(traceback.format_exc())
         self._save_settings()
         self.engine.stop()
         super().closeEvent(ev)
@@ -1650,10 +1774,15 @@ def selftest(out_file):
         assert np.isfinite(y2).all()
         eng.shifts = 0
         import tempfile
-        for fmt in ("MP3", "FLAC"):  # the encoders are bundled
-            rec = E.Recorder(tempfile.mkdtemp(), True, [], fmt)
+        for fmt, proj in (("MP3", "reaper"), ("FLAC", "dawproject"), ("WAV", "ableton")):
+            folder = tempfile.mkdtemp()  # the encoders and project writers are bundled
+            rec = E.Recorder(folder, [(0, "Vocals", "vocals"), (1, "Bass", "bass")])
             rec.feed(x[:E.SR], np.zeros((E.SR, len(E.TRACKS), 2), np.float32))
-            assert rec.stop()[0].endswith("." + fmt.lower()) and not rec.error, rec.error
+            rec.stop()
+            paths, err = export.save(rec, folder, "Test", True, True, fmt, proj, E.SR, bpm=120,
+                                     convert=E.convert_wav,
+                                     ableton_template=E.resource_path("assets", "ableton-live11-template.als"))
+            assert not err and len(paths) == 4 and paths[0].endswith(fmt.lower()), (err, paths)
         voc = E.split_vocals(y[:, 0])
         assert np.allclose(voc.sum(axis=1), y[:, 0], atol=1e-4)
         parts = E.split_guitar(y[:, 3])
