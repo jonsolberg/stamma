@@ -17,7 +17,7 @@
 - **Split guitar** into left, centre and right – often rhythm guitars on the sides, the lead in the centre
 - **Click track** that follows the song: the tempo and beat are found from the drums, or set by typing a BPM or tapping
 - **Original** button to compare with the unprocessed music
-- **Record**, then name it and choose what to keep: the mix you hear and/or each part, as WAV, FLAC or MP3, with a project for **Ableton Live**, **Reaper** or **DAWproject** (Cubase 14, Studio One, Bitwig). **Auto** records each song as its own recording, split at the pause between songs or when the player changes song – leave it running and a whole set is saved without you doing anything. Recordings are named after the song and its BPM automatically, each in its own folder, inside a folder named after the album when there is one (Spotify and most players tell Windows what is playing).
+- **Record** the mix and/or each part as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or DAWproject (Cubase, Studio One, Bitwig). **Auto** records a whole set by itself: one recording per song, named after the song and its BPM and sorted by album.
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
 
 The AI ([Demucs](https://github.com/adefossez/demucs), model `htdemucs_6s`) needs to hear a little ahead, so **the sound is 3–8 seconds behind the music**. A message over the mixer shows when music is about to start or stop.
@@ -42,7 +42,7 @@ To listen normally again, set the music app's output back to *Default*.
 | **Split guitar / Split vocals** | Replace the channel with Guitar L, C, R or Lead vocal, Backing vocals |
 | **Click** | A click on every beat, with a light that flashes on the beat. *Auto tempo* finds the tempo from the drums, bass and other instruments (the click starts once it has settled) and follows the drummer; type a BPM, **Tap** along (`T`) or use **½×** / **2×** if it picked half or double (Auto tempo keeps that for the song) |
 | **Original** | Play the unprocessed music |
-| **Record** | When you stop, name the recording and choose the mix, each part, the format and a DAW project. Saved in *Music\\Stämma* with the tempo in the names (**Recordings** opens the folder) |
+| **Record** | When you stop, name it and choose what to keep. Saved in *Music\\Stämma* (**Recordings** opens the folder) |
 | **Delay** | Low (3 s), Normal (5 s) or Safe (8 s) – shorter needs a faster computer |
 | **Quality** | High runs the AI twice per block for a little less bleed – for the graphics card version |
 
