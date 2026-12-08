@@ -10,6 +10,7 @@ adb shell am broadcast -a com.android.systemui.demo -e command notifications -e 
 adb shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false
 adb shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e mobile hide
 adb shell settings put global hide_error_dialogs 1
+adb shell cmd uimode night yes
 sleep 45
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
 mkdir -p docs
