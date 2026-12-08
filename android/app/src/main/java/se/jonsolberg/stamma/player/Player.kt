@@ -14,6 +14,7 @@ import java.nio.ByteOrder
 import java.nio.ShortBuffer
 import java.nio.channels.FileChannel
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 
 /** One part's audio: 16-bit stereo PCM in a file, mapped into memory. */
@@ -102,24 +103,37 @@ class Player {
     private var gains = FloatArray(0)
 
     /** Adds the parts at [start] (song frames) into [dst] (stereo, interleaved) for [n] frames. */
+    /** Peak level 0..1 of each part in the last block played (for the meters), before its volume. */
+    @Volatile var levels = FloatArray(0)
+
     private fun mixAt(start: Int, dst: FloatArray, n: Int) {
         java.util.Arrays.fill(dst, 0, n * 2, 0f)
         val ts = tracks
         val g = gains
+        val lv = FloatArray(ts.size)
         for (t in ts.indices) {
             val gain = g.getOrElse(t) { 0f }
-            if (gain <= 0f) continue
             val tr = ts[t]
             val pcm = tr.pcm
             val f0 = maxOf(0, -start)
             val f1 = minOf(n, tr.frames - start)
-            val k = gain / 32768f
-            for (f in f0 until f1) {
-                val i = (start + f) * 2
-                dst[f * 2] += pcm.get(i) * k
-                dst[f * 2 + 1] += pcm.get(i + 1) * k
+            var peak = 0
+            if (gain <= 0f) {  // not heard: only its level, from every 8th frame
+                var f = f0
+                while (f < f1) { val v = abs(pcm.get((start + f) * 2).toInt()); if (v > peak) peak = v; f += 8 }
+            } else {
+                val k = gain / 32768f
+                for (f in f0 until f1) {
+                    val i = (start + f) * 2
+                    val l = pcm.get(i).toInt(); val r = pcm.get(i + 1).toInt()
+                    dst[f * 2] += l * k
+                    dst[f * 2 + 1] += r * k
+                    val v = maxOf(abs(l), abs(r)); if (v > peak) peak = v
+                }
             }
+            lv[t] = peak / 32768f
         }
+        levels = lv
     }
 
     private fun targetGains(): FloatArray {

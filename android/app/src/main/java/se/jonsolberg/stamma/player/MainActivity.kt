@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     /** Run once when the next song has loaded (for the screenshots). */
     private var afterLoad: Runnable? = null
     private val muteBtns = ArrayList<TextView>()
+    private val meters = ArrayList<Meter>()
     private val soloBtns = ArrayList<TextView>()
 
     // ---------------- colours ----------------
@@ -197,6 +198,15 @@ class MainActivity : Activity() {
         transport.addView(row3, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         root.addView(transport, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
 
+        // keep clear of the status bar and the navigation buttons (Android 15 draws behind them)
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                else null
+            @Suppress("DEPRECATION")
+            v.setPadding(dp(14), dp(10) + (bars?.top ?: insets.systemWindowInsetTop),
+                dp(14), dp(10) + (bars?.bottom ?: insets.systemWindowInsetBottom))
+            insets
+        }
         setContentView(root)
         player.onEnd = { handler.post { refreshPlay() } }
         if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) demo(intent.getStringExtra("shot") ?: "mixer")
@@ -229,7 +239,9 @@ class MainActivity : Activity() {
             }
             timeLen.text = fmt(len.toDouble())
             if (playBtn.text != (if (player.playing) "⏸" else "▶")) refreshPlay()
-            handler.postDelayed(this, 50)
+            val lv = player.levels
+            meters.forEachIndexed { i, m -> m.set(if (player.playing) lv.getOrElse(i) { 0f } else 0f) }
+            handler.postDelayed(this, 33)
         }
     }
 
@@ -431,12 +443,26 @@ class MainActivity : Activity() {
                 val done = File(dir, "rate")
                 var rate = done.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0
                 if (rate == 0) {
+                    // the parts are decoded side by side (MP3 and FLAC take a while), all at 44.1 kHz
                     dir.deleteRecursively(); dir.mkdirs()
-                    song.parts.forEachIndexed { i, p ->
-                        val (_, r) = decodeToPcm(this, p.uri, p.fileName, File(dir, "$i.pcm"), rate) { f ->
-                            handler.post { bar?.isIndeterminate = false; bar?.progress = (((i + f) / song.parts.size) * 1000).toInt() }
+                    rate = 44100
+                    val n = song.parts.size
+                    val prog = FloatArray(n)
+                    val pool = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors().coerceIn(2, 6))
+                    try {
+                        val jobs = song.parts.mapIndexed { i, p ->
+                            pool.submit {
+                                decodeToPcm(this, p.uri, p.fileName, File(dir, "$i.pcm"), rate) { f ->
+                                    prog[i] = f
+                                    val total = prog.sum() / n
+                                    handler.post { bar?.isIndeterminate = false; bar?.progress = (total * 1000).toInt() }
+                                }
+                                prog[i] = 1f
+                            }
                         }
-                        if (rate == 0) rate = r
+                        jobs.forEach { it.get() }
+                    } finally {
+                        pool.shutdown()
                     }
                     done.writeText(rate.toString())
                 }
@@ -482,15 +508,16 @@ class MainActivity : Activity() {
         title.text = song.title
         val pos = getString(R.string.song_of, current + 1, songs.size)
         subtitle.text = listOfNotNull(song.bpm?.let { bpmText(it) }, if (songs.size > 1) pos else null).joinToString("  ·  ")
-        rows.removeAllViews(); muteBtns.clear(); soloBtns.clear()
+        rows.removeAllViews(); muteBtns.clear(); soloBtns.clear(); meters.clear()
         song.parts.forEachIndexed { i, p -> rows.addView(partRow(i, p.label)) }
     }
 
     private fun partRow(i: Int, name: String): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = round(CARD, 14, LINE) }
         row.setPadding(dp(10), dp(6), dp(8), dp(6))
-        val dot = View(this).apply { background = round(partColor(name), 3) }
-        row.addView(dot, LinearLayout.LayoutParams(dp(5), dp(30)))
+        val meter = Meter(this, partColor(name))
+        meters += meter
+        row.addView(meter, LinearLayout.LayoutParams(dp(7), dp(34)))
         row.addView(label(name, 14f, TEXT, true).apply { maxLines = 1 },
             LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
         val vol = SeekBar(this).apply { max = 100; progress = (player.volume.getOrElse(i) { 0.75f } * 100).toInt() }
@@ -640,3 +667,30 @@ class MainActivity : Activity() {
         const val REQ_FILES = 2
     }
 }
+
+/** A level meter like Stämma's on Windows: segments that light up from the bottom, in the part's colour. */
+class Meter(ctx: android.content.Context, private val color: Int) : View(ctx) {
+    private var level = 0f
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+    fun set(v: Float) {
+        // fast up, slow down, on a dB scale
+        val db = if (v > 0f) 20f * kotlin.math.log10(v) else -60f
+        val x = ((db + 48f) / 48f).coerceIn(0f, 1f)
+        val next = if (x > level) x else maxOf(x, level - 0.04f)
+        if (kotlin.math.abs(next - level) > 0.005f) { level = next; invalidate() }
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val segs = 10
+        val gap = height * 0.04f
+        val h = (height - gap * (segs - 1)) / segs
+        val lit = (level * segs + 0.5f).toInt()
+        for (i in 0 until segs) {
+            paint.color = if (i < lit) color else Color.parseColor("#2B3038")
+            val bottom = height - i * (h + gap)
+            c.drawRoundRect(0f, bottom - h, width.toFloat(), bottom, 2f, 2f, paint)
+        }
+    }
+}
+
