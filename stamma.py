@@ -645,8 +645,9 @@ class SaveDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("save")
         self.setWindowTitle("Save recording")
-        self.setMinimumWidth(460)
+        self.setFixedWidth(480)
         v = QVBoxLayout(self)
+        v.setSizeConstraint(QVBoxLayout.SetFixedSize)  # room for the wrapped hints
         v.setContentsMargins(22, 20, 22, 18)
         v.setSpacing(10)
         t = QLabel(f"Save the recording ({int(seconds) // 60}:{int(seconds) % 60:02d})")
@@ -663,6 +664,11 @@ class SaveDialog(QDialog):
         self.name = QLineEdit(name)
         self.name.selectAll()
         v.addWidget(self.name)
+        tip = QLabel("The song and its tempo (BPM) are filled in automatically; the BPM is also "
+                     "added to the name of every part.")
+        tip.setObjectName("hint")
+        tip.setWordWrap(True)
+        v.addWidget(tip)
 
         field("Save")
         self.mix = QCheckBox("The mix – exactly what you heard, in one file")
@@ -1159,7 +1165,8 @@ class MainWindow(QWidget):
         self.auto_btn.setCursor(Qt.PointingHandCursor)
         self.auto_btn.setToolTip("Record each song by itself, split at the pause between songs or when the\n"
                                  "player changes song. You can leave it recording a whole set: a song you\n"
-                                 "don't answer is saved automatically when the next one ends.")
+                                 "don't answer is saved automatically when the next one ends, named\n"
+                                 "after the song with its BPM.")
         self.auto_btn.toggled.connect(lambda on: self._auto_changed(on))
         self.auto_btn.setChecked(bool(self.settings.get("rec_auto", False)))
         self.rec_btn.setMinimumWidth(138)  # room for "Stop recording" without the row jumping
