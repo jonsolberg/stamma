@@ -666,7 +666,8 @@ class SaveDialog(QDialog):
         v.addWidget(self.name)
         tip = QLabel("The song and its tempo (BPM) are filled in automatically; the BPM is also "
                      "added to the name of every part."
-                     + (f" Saved in the album's folder: {album}" if album else ""))
+                     + (f" Saved in its own folder, inside the album's folder “{album}”." if album
+                        else " Saved in its own folder."))
         tip.setObjectName("hint")
         tip.setWordWrap(True)
         v.addWidget(tip)

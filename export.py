@@ -89,17 +89,15 @@ def save(rec, folder, name, keep_mix=True, keep_parts=True, fmt="WAV", project="
         rec.discard()
         return [], None
 
-    # one file: next to the others; several: in their own folder
-    if len(files) == 1 and not project:
-        dest_dir = folder
-        targets = [_unique(os.path.join(folder, f"{name}.wav"))]
+    # every recording in its own folder, with its files and project
+    dest_dir = _unique(os.path.join(folder, name))
+    os.makedirs(dest_dir, exist_ok=True)
+    if len(files) == 1:
+        targets = [os.path.join(dest_dir, f"{name}.wav")]
     else:
-        dest_dir = _unique(os.path.join(folder, name))
-        os.makedirs(dest_dir, exist_ok=True)
         tag = f" {bpm_text(bpm)}" if bpm else ""
         targets = [os.path.join(dest_dir, f"{i + 1:02d} {safe_name(label)}{tag}.wav")
                    for i, (_, label, _p) in enumerate(files)]
-    os.makedirs(folder, exist_ok=True)
 
     out = []
     for (key, label, src), dst in zip(files, targets):
