@@ -297,6 +297,7 @@ QMessageBox {{ background: {CARD}; }}
 QDialog#save {{ background: {CARD}; }}
 QLabel#dlgTitle {{ font-size: 16px; font-weight: 700; }}
 QLabel#hint {{ color: {MUTED}; font-size: 11px; }}
+QLabel#autoNote {{ color: {ACCENT}; font-size: 11px; font-weight: 600; }}
 QLineEdit {{
     background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px;
     padding: 7px 10px; font-size: 13px; selection-background-color: {rgba(ACCENT, 0.4)};
@@ -640,7 +641,7 @@ class DeviceCombo(QComboBox):
 class SaveDialog(QDialog):
     """Shown when a recording stops: name it and choose what to keep."""
 
-    def __init__(self, parent, name, seconds, nparts, settings):
+    def __init__(self, parent, name, seconds, nparts, settings, auto=False):
         super().__init__(parent)
         self.setObjectName("save")
         self.setWindowTitle("Save recording")
@@ -702,6 +703,12 @@ class SaveDialog(QDialog):
         self.hint.setWordWrap(True)
         v.addWidget(self.hint)
 
+        if auto:  # Auto record goes on with the next song while this waits
+            note = QLabel("Saving automatically, as shown here, when the next song ends")
+            note.setObjectName("autoNote")
+            note.setWordWrap(True)
+            v.addSpacing(2)
+            v.addWidget(note)
         v.addSpacing(8)
         buttons = QHBoxLayout()
         self.discard = QPushButton("Discard")
@@ -1736,7 +1743,9 @@ class MainWindow(QWidget):
         song = getattr(rec, "song", None)
         name = export.default_name(rec.stamp, bpm, *(song[1:] if song else ()))
         self._settle_pending()
-        dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), self.rec_choices())
+        dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), self.rec_choices(),
+                         auto=self.auto_btn.isChecked())
+        dlg.auto_saved = False
         dlg.setWindowModality(Qt.NonModal)
         self._pending = (dlg, rec, name, bpm)
 
@@ -1744,7 +1753,8 @@ class MainWindow(QWidget):
             if getattr(self, "_pending", None) and self._pending[0] is dlg:
                 self._pending = None
             if result == QDialog.Accepted:
-                self._write_recording(rec, dlg.name.text().strip() or name, dlg.choices(), bpm)
+                self._write_recording(rec, dlg.name.text().strip() or name, dlg.choices(), bpm,
+                                      auto=dlg.auto_saved)
             else:
                 rec.discard()
                 self._set_status("Recording thrown away")
@@ -1760,9 +1770,10 @@ class MainWindow(QWidget):
         p = getattr(self, "_pending", None)
         if p:
             dlg = p[0]
+            dlg.auto_saved = True
             dlg.accept()  # done() saves it
 
-    def _write_recording(self, rec, name, choices, bpm):
+    def _write_recording(self, rec, name, choices, bpm, auto=False):
         self.settings.update(choices)
         self._save_settings()
         import time
@@ -1777,7 +1788,7 @@ class MainWindow(QWidget):
                 convert=E.convert_wav, ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
                 log=E.log)
             secs = int(rec.frames / E.SR)
-            msg = (f"Saved “{export.safe_name(name)}” ({secs // 60}:{secs % 60:02d}, "
+            msg = (f"{'Saved automatically' if auto else 'Saved'} “{export.safe_name(name)}” ({secs // 60}:{secs % 60:02d}, "
                    f"{len(paths)} file{'s' if len(paths) != 1 else ''}) in {folder}")
             err = error or rec.error
             if err:
