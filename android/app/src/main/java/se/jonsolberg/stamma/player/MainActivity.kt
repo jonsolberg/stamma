@@ -632,7 +632,7 @@ class MainActivity : Activity() {
             player.loopA = (24 * player.rate); player.loopB = (40 * player.rate); player.loopOn = true
             setSpeed(0.9f)
             refreshLoop()
-            if (shot == "songs") chooseSong()
+            if (shot == "songs") chooseSong() else { player.playing = true; refreshPlay() }
         }
         afterLoad = after
         loadSong(0, false)
