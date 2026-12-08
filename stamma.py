@@ -1425,7 +1425,8 @@ class MainWindow(QWidget):
             "volume": {n: c.slider.value() for n, c in self.cards.items()},
             "split_guitar": self.split_btn.isChecked(),
             "split_vocals": self.vsplit_btn.isChecked(),
-            **{k: self.settings[k] for k in ("rec_mix", "rec_parts", "rec_format", "rec_project", "rec_zip")
+            **{k: self.settings[k] for k in ("rec_mix", "rec_parts", "rec_format", "rec_project", "rec_zip",
+                                                   "last_song_dir", "last_split_dir")
                if k in self.settings},
             "rec_auto": self.auto_btn.isChecked(),
 
@@ -1746,10 +1747,21 @@ class MainWindow(QWidget):
         self._refresh_devices()
         return next((i for i, n in self.outputs if n == self.out_box.currentText()), None)
 
+    def _last_dir(self, key, default):
+        """Where an Open dialog starts: where it was last time, if that folder is still there."""
+        d = self.settings.get(key)
+        return d if d and os.path.isdir(d) else default
+
+    def _remember_dir(self, key, folder):
+        self.settings[key] = folder
+        self._save_settings()
+
     def _open_song(self):
-        folder = QFileDialog.getExistingDirectory(self, "Play a saved song – choose its folder", self.rec_folder())
+        start = self._last_dir("last_song_dir", self.rec_folder())
+        folder = QFileDialog.getExistingDirectory(self, "Play a saved song – choose its folder", start)
         if not folder:
             return
+        self._remember_dir("last_song_dir", os.path.dirname(os.path.normpath(folder)))  # next time: the album or the songs around it
         files = [os.path.join(folder, f) for f in songfile.find_parts(folder)]
         if not files:
             QMessageBox.information(self, APP_NAME, "There are no audio files in that folder. "
@@ -1826,10 +1838,12 @@ class MainWindow(QWidget):
         self.play_btn.setText("Play" if e.paused else "Pause")
 
     def _split_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Split a music file into parts", os.path.expanduser("~"),
+        path, _ = QFileDialog.getOpenFileName(self, "Split a music file into parts",
+                                              self._last_dir("last_split_dir", os.path.expanduser("~")),
                                               "Music (*.wav *.flac *.mp3 *.ogg)")
         if not path:
             return
+        self._remember_dir("last_split_dir", os.path.dirname(path))
         e = self.engine
         if e.running:
             self.rec_btn.setChecked(False)
