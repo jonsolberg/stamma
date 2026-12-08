@@ -65,12 +65,28 @@ class MainActivity : Activity() {
     private val soloBtns = ArrayList<TextView>()
 
     // ---------------- colours ----------------
-    private val BG = Color.parseColor("#121418")
-    private val CARD = Color.parseColor("#1C1F25")
-    private val CARD_HI = Color.parseColor("#23272E")
-    private val LINE = Color.parseColor("#2B3038")
-    private val TEXT = Color.parseColor("#ECEEF2")
-    private val MUTED = Color.parseColor("#8C94A2")
+    private var dark = true
+    private var BG = Color.parseColor("#121418")
+    private var CARD = Color.parseColor("#1C1F25")
+    private var CARD_HI = Color.parseColor("#23272E")
+    private var LINE = Color.parseColor("#2B3038")
+    private var TEXT = Color.parseColor("#ECEEF2")
+    private var MUTED = Color.parseColor("#8C94A2")
+
+    /** "" follows the phone, or "dark" / "light". */
+    private fun applyTheme() {
+        val choice = prefs.getString("theme", "") ?: ""
+        val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        dark = when (choice) { "dark" -> true; "light" -> false; else -> night }
+        if (!dark) {
+            BG = Color.parseColor("#F3F4F6"); CARD = Color.parseColor("#FFFFFF"); CARD_HI = Color.parseColor("#ECEEF2")
+            LINE = Color.parseColor("#D8DCE2"); TEXT = Color.parseColor("#1A1D23"); MUTED = Color.parseColor("#5E6572")
+        }
+        setTheme(if (dark) R.style.Theme_Player else R.style.Theme_Player_Light)
+    }
+
+    override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(Lang.wrap(newBase))
     private val ACCENT = Color.parseColor("#F2A93B")
     private val RED = Color.parseColor("#F06A5D")
 
@@ -116,7 +132,18 @@ class MainActivity : Activity() {
     // ---------------- set-up ----------------
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyTheme()
         super.onCreate(savedInstanceState)
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
+        if (Build.VERSION.SDK_INT >= 30) {
+            val f = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else f, f)
+        } else if (!dark) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
         root.setPadding(dp(14), dp(10), dp(14), dp(10))
 
@@ -333,17 +360,41 @@ class MainActivity : Activity() {
         m.menu.add(0, 1, 0, R.string.open_folder)
         m.menu.add(0, 2, 1, R.string.open_files)
         m.menu.add(0, 3, 2, R.string.reset_mix)
-        m.menu.add(0, 4, 3, R.string.about)
+        m.menu.add(0, 5, 3, R.string.theme)
+        m.menu.add(0, 6, 4, R.string.language)
+        m.menu.add(0, 4, 5, R.string.about)
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> openFolder()
                 2 -> openFiles()
                 3 -> resetMix()
                 4 -> about()
+                5 -> chooseTheme()
+                6 -> chooseLanguage()
             }
             true
         }
         m.show()
+    }
+
+    private fun chooseTheme() {
+        val keys = arrayOf("", "dark", "light")
+        val names = arrayOf(getString(R.string.auto), getString(R.string.dark), getString(R.string.light))
+        val cur = keys.indexOf(prefs.getString("theme", "") ?: "").coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle(R.string.theme).setSingleChoiceItems(names, cur) { d, which ->
+            d.dismiss()
+            if (which != cur) { saveMix(); prefs.edit().putString("theme", keys[which]).commit(); recreate() }
+        }.show()
+    }
+
+    private fun chooseLanguage() {
+        val keys = arrayOf("", "sv", "en")
+        val names = arrayOf(getString(R.string.auto), "Svenska", "English")
+        val cur = keys.indexOf(Lang.current(this)).coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle(R.string.language).setSingleChoiceItems(names, cur) { d, which ->
+            d.dismiss()
+            if (which != cur) { saveMix(); Lang.set(this, keys[which]) }
+        }.show()
     }
 
     private fun about() {
@@ -515,7 +566,7 @@ class MainActivity : Activity() {
     private fun partRow(i: Int, name: String): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = round(CARD, 14, LINE) }
         row.setPadding(dp(10), dp(6), dp(8), dp(6))
-        val meter = Meter(this, partColor(name))
+        val meter = Meter(this, partColor(name), LINE)
         meters += meter
         row.addView(meter, LinearLayout.LayoutParams(dp(7), dp(34)))
         row.addView(label(name, 14f, TEXT, true).apply { maxLines = 1 },
@@ -669,7 +720,7 @@ class MainActivity : Activity() {
 }
 
 /** A level meter like Stämma's on Windows: segments that light up from the bottom, in the part's colour. */
-class Meter(ctx: android.content.Context, private val color: Int) : View(ctx) {
+class Meter(ctx: android.content.Context, private val color: Int, private val off: Int) : View(ctx) {
     private var level = 0f
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
 
@@ -687,7 +738,7 @@ class Meter(ctx: android.content.Context, private val color: Int) : View(ctx) {
         val h = (height - gap * (segs - 1)) / segs
         val lit = (level * segs + 0.5f).toInt()
         for (i in 0 until segs) {
-            paint.color = if (i < lit) color else Color.parseColor("#2B3038")
+            paint.color = if (i < lit) color else off
             val bottom = height - i * (h + gap)
             c.drawRoundRect(0f, bottom - h, width.toFloat(), bottom, 2f, 2f, paint)
         }

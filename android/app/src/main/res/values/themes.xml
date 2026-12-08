@@ -2,6 +2,8 @@
 <resources>
     <color name="bg">#121418</color>
     <color name="accent">#F2A93B</color>
+    <color name="bg_light">#F3F4F6</color>
+    <color name="accent_light">#C77A12</color>
     <style name="Theme.Player" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorPrimary">@color/bg</item>
@@ -13,5 +15,18 @@
     </style>
     <style name="Theme.Player.Dialog" parent="android:Theme.Material.Dialog.Alert">
         <item name="android:colorAccent">@color/accent</item>
+    </style>
+    <style name="Theme.Player.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg_light</item>
+        <item name="android:colorPrimary">@color/bg_light</item>
+        <item name="android:colorPrimaryDark">@color/bg_light</item>
+        <item name="android:colorAccent">@color/accent_light</item>
+        <item name="android:statusBarColor">@color/bg_light</item>
+        <item name="android:navigationBarColor">@color/bg_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:alertDialogTheme">@style/Theme.Player.Light.Dialog</item>
+    </style>
+    <style name="Theme.Player.Light.Dialog" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/accent_light</item>
     </style>
 </resources>
