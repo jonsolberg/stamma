@@ -675,7 +675,7 @@ class SaveDialog(QDialog):
         field("Save")
         self.mix = QCheckBox("The mix – exactly what you heard, in one file")
         self.parts = QCheckBox(f"Each part – {nparts} files at full volume, to mix yourself")
-        self.zip = QCheckBox("Also as one .zip – to open on the phone in Side B")
+        self.zip = QCheckBox("Also as one .zip – to open on the phone in Stämma Player or Side B")
         self.zip.setChecked(settings.get("rec_zip", False))
         self.mix.setChecked(settings.get("rec_mix", True))
         self.parts.setChecked(settings.get("rec_parts", False) and nparts > 0)
