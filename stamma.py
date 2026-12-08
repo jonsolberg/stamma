@@ -722,16 +722,19 @@ class SaveDialog(QDialog):
         self.adjustSize()
 
     def _discard(self):
+        self.reject()
+
+    def reject(self):  # Discard, Esc and the window's close button all ask first
         if QMessageBox.question(self, "Save recording", "Throw this recording away?") == QMessageBox.Yes:
-            self.reject()
+            super().reject()
 
     def _update(self):
         self.save.setEnabled(self.mix.isChecked() or self.parts.isChecked())
         if self.proj.currentData():
             self.hint.setText("One track per file, all starting at the same point. "
-                              "Auto record saves with these choices.")
+                              "Stämma keeps playing while this is open.")
         else:
-            self.hint.setText(export.ALL_FILES_NOTE + " Auto record saves with these choices.")
+            self.hint.setText(export.ALL_FILES_NOTE)
 
     def choices(self):
         return {"rec_mix": self.mix.isChecked(), "rec_parts": self.parts.isChecked(),
@@ -1680,7 +1683,6 @@ class MainWindow(QWidget):
             self._set_pill("Recording 0:00", RED)
         else:
             rec, e.recorder = e.recorder, None
-            auto = self._auto_recording
             self._auto_recording = False
             self.rec_btn.setText("Record")
             self.rec_btn.setIcon(make_icon("rec", RED, 13))
@@ -1688,7 +1690,7 @@ class MainWindow(QWidget):
             if rec is None:
                 return
             rec.stop()
-            self._save_recording(rec, ask=not auto)
+            self._save_recording(rec)
 
     def rec_choices(self):
         """What to keep from a recording: the last choices in the save dialog."""
@@ -1701,22 +1703,44 @@ class MainWindow(QWidget):
                 "rec_format": st.get("rec_format", "WAV"), "rec_project": st.get("rec_project", "")}
 
     def _save_recording(self, rec, ask=True):
+        """Show the save dialog for a stopped recording. It doesn't block: Stämma keeps
+        playing (and Auto record keeps recording the next song) while it is open. If the
+        next recording stops before it is answered, the open one is saved as it stands."""
         e = self.engine
         bpm = e.current_bpm() if self.cards["click"].is_on() or e.click_mode == "auto" else None
         if bpm and e.click_mode == "auto" and not e.click_ready():
             bpm = None  # Auto tempo hadn't found it yet
         name = export.default_name(rec.stamp, bpm)
-        choices = self.rec_choices()
-        if ask:
-            dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), choices)
-            if dlg.exec() != QDialog.Accepted:
+        self._settle_pending()
+        dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), self.rec_choices())
+        dlg.setWindowModality(Qt.NonModal)
+        self._pending = (dlg, rec, name, bpm)
+
+        def done(result):
+            if getattr(self, "_pending", None) and self._pending[0] is dlg:
+                self._pending = None
+            if result == QDialog.Accepted:
+                self._write_recording(rec, dlg.name.text().strip() or name, dlg.choices(), bpm)
+            else:
                 rec.discard()
                 self._set_status("Recording thrown away")
-                return
-            name = dlg.name.text().strip() or name
-            choices = dlg.choices()
-            self.settings.update(choices)
-            self._save_settings()
+            dlg.deleteLater()
+
+        dlg.finished.connect(done)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _settle_pending(self):
+        """Save a recording whose dialog is still open, with what the dialog shows now."""
+        p = getattr(self, "_pending", None)
+        if p:
+            dlg = p[0]
+            dlg.accept()  # done() saves it
+
+    def _write_recording(self, rec, name, choices, bpm):
+        self.settings.update(choices)
+        self._save_settings()
         import time
         self._sticky_until = time.monotonic() + 60
         self._set_status("Saving the recording…")
@@ -1744,6 +1768,20 @@ class MainWindow(QWidget):
         self._set_status(msg)
 
     def closeEvent(self, ev):
+        p = getattr(self, "_pending", None)
+        if p:  # an unanswered save dialog: keep that recording as the dialog shows it
+            dlg, prec, pname, pbpm = p
+            self._pending = None
+            c = dlg.choices()
+            try:
+                export.save(prec, self.rec_folder(), dlg.name.text().strip() or pname, c["rec_mix"],
+                            c["rec_parts"], "WAV", c["rec_project"], E.SR, bpm=pbpm,
+                            ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
+                            log=E.log)
+            except Exception:
+                E.log(traceback.format_exc())
+            dlg.blockSignals(True)
+            dlg.close()
         rec, self.engine.recorder = self.engine.recorder, None
         if rec is not None:  # closing while recording: keep it, with the last choices
             rec.stop()
