@@ -58,6 +58,8 @@ class MainActivity : Activity() {
     private lateinit var bBtn: TextView
     private lateinit var speedTxt: TextView
     private var dragging = false
+    /** Run once when the next song has loaded (for the screenshots). */
+    private var afterLoad: Runnable? = null
     private val muteBtns = ArrayList<TextView>()
     private val soloBtns = ArrayList<TextView>()
 
@@ -451,6 +453,7 @@ class MainActivity : Activity() {
                     loadMix(song)
                     if (play) { player.playing = true }
                     refreshPlay(); refreshLoop()
+                    afterLoad?.let { r -> afterLoad = null; r.run() }
                 }
             } catch (e: Exception) {
                 handler.post { dlg.dismiss(); toast(getString(R.string.load_failed, e.message ?: e.toString())) }
@@ -598,20 +601,20 @@ class MainActivity : Activity() {
             player.mute = BooleanArray(n) { it == 0 || it == 1 }   // the mix and the lead vocal off: sing along
             player.solo = BooleanArray(n)
             refreshFaders(); refreshMixButtons()
-            player.seek(72.0 * player.rate)
-            player.loopA = (64 * player.rate); player.loopB = (80 * player.rate); player.loopOn = true
+            player.seek(31.0 * player.rate)
+            player.loopA = (24 * player.rate); player.loopB = (40 * player.rate); player.loopOn = true
             setSpeed(0.9f)
             refreshLoop()
             if (shot == "songs") chooseSong()
         }
+        afterLoad = after
         loadSong(0, false)
-        handler.postDelayed(after, 4000)
     }
 
     /** A few minutes of quiet made-up audio, enough to show the mixer. */
     private fun demoWav(f: File, part: Int, bpm: Int) {
         val rate = 44100
-        val secs = 200
+        val secs = 60
         val frames = rate * secs
         f.outputStream().buffered(1 shl 16).use { os ->
             val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)

@@ -15,7 +15,7 @@ adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
 mkdir -p docs
 for shot in mixer songs empty; do
   adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot $shot
-  sleep 40
+  sleep 75
   adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
   adb exec-out screencap -p > docs/android-$shot.png
 done
