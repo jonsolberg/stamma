@@ -75,7 +75,8 @@ def default_name(stamp, bpm=None, artist="", title=""):
 
 
 def save(rec, folder, name, keep_mix=True, keep_parts=True, fmt="WAV", project="",
-         sample_rate=44100, bpm=None, convert=None, ableton_template=None, log=print, zip_copy=False):
+         sample_rate=44100, bpm=None, convert=None, ableton_template=None, log=print, zip_copy=False,
+         progress=lambda f: None):
     """rec: a stopped Recorder. Returns (list of saved paths, error text or None).
     The tempo (bpm), when known, is added to the name of every part."""
     error = None
@@ -100,11 +101,11 @@ def save(rec, folder, name, keep_mix=True, keep_parts=True, fmt="WAV", project="
                    for i, (_, label, _p) in enumerate(files)]
 
     out = []
-    for (key, label, src), dst in zip(files, targets):
+    for k, ((key, label, src), dst) in enumerate(zip(files, targets)):
         shutil.move(src, dst)
         if fmt != "WAV" and convert is not None:
             try:
-                new = convert(dst, fmt)
+                new = convert(dst, fmt, lambda f, k=k: progress((k + f) / len(files)))
                 os.remove(dst)
                 dst = new
             except Exception as e:

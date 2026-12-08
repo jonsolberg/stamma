@@ -340,27 +340,43 @@ class Recorder:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
-def convert_wav(path, fmt):
-    """Convert a 16-bit stereo WAV file to FLAC or MP3 next to it. Returns the new path."""
-    with wave.open(path, "rb") as w:
-        pcm = w.readframes(w.getnframes())
+def convert_wav(path, fmt, progress=lambda f: None):
+    """Convert a 16-bit stereo WAV file to FLAC or MP3 next to it, a piece at a time
+    (progress gets 0..1). Returns the new path."""
     new = os.path.splitext(path)[0] + "." + fmt.lower()
-    if fmt == "FLAC":
-        import soundfile
-        data = np.frombuffer(pcm, "<i2").reshape(-1, 2)
-        soundfile.write(new, data, SR, format="FLAC", subtype="PCM_16")
-    elif fmt == "MP3":
-        import lameenc
-        enc = lameenc.Encoder()
-        enc.set_bit_rate(320)
-        enc.set_in_sample_rate(SR)
-        enc.set_channels(2)
-        enc.set_quality(2)
-        with open(new, "wb") as f:
-            f.write(enc.encode(pcm))
-            f.write(enc.flush())
-    else:
-        raise ValueError(fmt)
+    chunk = SR * 10
+    with wave.open(path, "rb") as w:
+        total = max(w.getnframes(), 1)
+        done = 0
+        if fmt == "FLAC":
+            import soundfile
+            with soundfile.SoundFile(new, "w", SR, 2, "PCM_16", format="FLAC") as out:
+                while True:
+                    pcm = w.readframes(chunk)
+                    if not pcm:
+                        break
+                    data = np.frombuffer(pcm, "<i2").reshape(-1, 2)
+                    out.write(data)
+                    done += len(data)
+                    progress(done / total)
+        elif fmt == "MP3":
+            import lameenc
+            enc = lameenc.Encoder()
+            enc.set_bit_rate(320)
+            enc.set_in_sample_rate(SR)
+            enc.set_channels(2)
+            enc.set_quality(2)
+            with open(new, "wb") as f:
+                while True:
+                    pcm = w.readframes(chunk)
+                    if not pcm:
+                        break
+                    f.write(enc.encode(pcm))
+                    done += len(pcm) // 4
+                    progress(done / total)
+                f.write(enc.flush())
+        else:
+            raise ValueError(fmt)
     return new
 
 

@@ -988,6 +988,7 @@ class ClickCard(StemCard):
 
 
 class Bridge(QObject):
+    save_progress = Signal(str, float)  # (song name, 0..1, or -1 when done)
     song_ready = Signal(object)     # a songfile.Song to play
     split_ready = Signal(object)    # (Recorder with the parts, source path)
     saved_paths = Signal(object)    # paths of a saved split song, to play it
@@ -1017,6 +1018,7 @@ class MainWindow(QWidget):
         self.bridge.failed.connect(self._failed)
         self.bridge.saved.connect(self._saved)
         self.bridge.song_ready.connect(self._song_ready)
+        self.bridge.save_progress.connect(self._save_progress)
         self.bridge.split_ready.connect(self._split_ready)
         self.bridge.saved_paths.connect(lambda paths: self._load_song_files(
             [p for p in paths if p.lower().endswith(songfile.AUDIO)]))
@@ -1526,9 +1528,24 @@ class MainWindow(QWidget):
         self.orig_btn.setChecked(False)
         self.update_gains()
 
+    def _save_progress(self, name, f):
+        saving = getattr(self, "_saving", {})
+        if f < 0:
+            saving.pop(name, None)
+        else:
+            saving[name] = f
+        self._saving = saving
+
     def _update_notice(self):
         import time
         e = self.engine
+        saving = getattr(self, "_saving", {})
+        if saving:  # converting to MP3/FLAC takes a while: keep Stämma open
+            name, f = next(iter(saving.items()))
+            more = f" (+{len(saving) - 1} more)" if len(saving) > 1 else ""
+            self.notice.show_message(f"Saving “{name}”{more}…",
+                                     f"{int(f * 100)} % – please keep Stämma open until it's done.", f)
+            return
         if self.loading:
             self.notice.show_message("Starting…", self._load_text, None)
             return
@@ -1865,13 +1882,17 @@ class MainWindow(QWidget):
         folder = os.path.join(self.rec_folder(), rec.album) if rec.album else self.rec_folder()
         name = dlg.name.text().strip() or name
         self._set_status("Saving the parts…")
+        shown = export.safe_name(name)
+        self.bridge.save_progress.emit(shown, 0.0)
 
         def finish():
             paths, error = export.save(
                 rec, folder, name, keep_mix=choices["rec_mix"], keep_parts=True,
                 fmt=choices["rec_format"], project=choices["rec_project"], sample_rate=E.SR, bpm=rec.bpm,
                 convert=E.convert_wav, ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
-                log=E.log, zip_copy=choices.get("rec_zip", False))
+                log=E.log, zip_copy=choices.get("rec_zip", False),
+                progress=lambda f: self.bridge.save_progress.emit(shown, f))
+            self.bridge.save_progress.emit(shown, -1.0)
             self.bridge.saved.emit(f"Saved “{export.safe_name(name)}” ({len(paths)} files) in {folder}"
                                    + (f" · {error}" if error else ""))
             if paths:
@@ -2026,6 +2047,8 @@ class MainWindow(QWidget):
         import time
         self._sticky_until = time.monotonic() + 60
         self._set_status("Saving the recording…")
+        shown = export.safe_name(name)
+        self.bridge.save_progress.emit(shown, 0.0)
         folder = self.rec_folder()
         if getattr(rec, "album", ""):  # songs from the same album together
             folder = os.path.join(folder, rec.album)
@@ -2035,7 +2058,9 @@ class MainWindow(QWidget):
                 rec, folder, name, keep_mix=choices["rec_mix"], keep_parts=choices["rec_parts"],
                 fmt=choices["rec_format"], project=choices["rec_project"], sample_rate=E.SR, bpm=bpm,
                 convert=E.convert_wav, ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
-                log=E.log, zip_copy=choices.get("rec_zip", False))
+                log=E.log, zip_copy=choices.get("rec_zip", False),
+                progress=lambda f: self.bridge.save_progress.emit(shown, f))
+            self.bridge.save_progress.emit(shown, -1.0)
             secs = int(rec.frames / E.SR)
             msg = (f"{'Saved automatically' if auto else 'Saved'} “{export.safe_name(name)}” ({secs // 60}:{secs % 60:02d}, "
                    f"{len(paths)} file{'s' if len(paths) != 1 else ''}) in {folder}")
@@ -2052,6 +2077,12 @@ class MainWindow(QWidget):
         self._set_status(msg)
 
     def closeEvent(self, ev):
+        if getattr(self, "_saving", {}):
+            r = QMessageBox.question(self, APP_NAME, "A recording is still being saved. If you close "
+                                     "Stämma now, it will be incomplete. Close anyway?")
+            if r != QMessageBox.Yes:
+                ev.ignore()
+                return
         p = getattr(self, "_pending", None)
         if p:  # an unanswered save dialog: keep that recording as the dialog shows it
             dlg, prec, pname, pbpm = p
