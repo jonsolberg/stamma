@@ -1755,6 +1755,7 @@ class MainWindow(QWidget):
 
     def _song_ready(self, song):
         e = self.engine
+        self._auto_recording = False
         if e.running:
             self.rec_btn.setChecked(False)
             e.stop()
@@ -1907,8 +1908,8 @@ class MainWindow(QWidget):
     def _auto_record(self, now):
         """Start and stop recordings by themselves when Auto is on."""
         e = self.engine
-        if not (self.auto_btn.isChecked() and e.running) or self.loading:
-            return
+        if not (self.auto_btn.isChecked() and e.running) or self.loading or e.file_mode:
+            return  # Auto record is for music coming in live, not for a song played from a file
         playing = e.last_output_loud and now - e.last_output_loud < 0.15
         rec = e.recorder
         if rec is None and playing and not self.rec_btn.isChecked():
