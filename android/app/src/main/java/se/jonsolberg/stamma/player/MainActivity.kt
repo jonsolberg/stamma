@@ -162,6 +162,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)
+        TactusLink.init(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
         root.setPadding(dp(14), dp(10), dp(14), dp(10))
 
@@ -331,6 +332,13 @@ class MainActivity : Activity() {
         playBtn.setImageDrawable(tinted(if (player.playing) R.drawable.ic_pause else R.drawable.ic_play, Color.parseColor("#1A1D23")))
         if (player.playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        tellTactus()
+    }
+
+    /** The song's tempo (at the current speed) and play/stop to Tactus on a Garmin watch. */
+    private fun tellTactus() {
+        val bpm = songs.getOrNull(current)?.bpm ?: return
+        TactusLink.send(bpm * player.speed, "", player.playing)
     }
 
     private fun refreshLoop() {
@@ -343,6 +351,7 @@ class MainActivity : Activity() {
         player.speed = ((v * 20).roundToInt() / 20f).coerceIn(0.5f, 1.25f)
         speedTxt.text = "${(player.speed * 100).roundToInt()} %"
         speedTxt.setTextColor(if (player.speed == 1f) TEXT else ACCENT)
+        tellTactus()
     }
 
     private fun step(d: Int) {

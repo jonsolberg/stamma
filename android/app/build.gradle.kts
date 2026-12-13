@@ -17,8 +17,8 @@ android {
         applicationId = "se.jonsolberg.stamma.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.3.3"
+        versionCode = 9
+        versionName = "1.3.4"
     }
 
     signingConfigs {
@@ -53,6 +53,11 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+}
+
+dependencies {
+    // Tempo and play/stop to Tactus on a Garmin watch, through Garmin Connect
+    implementation("com.garmin.connectiq:ciq-companion-app-sdk:2.4.0@aar")
 }
 
 kotlin {

@@ -35,7 +35,7 @@ The AI ([Demucs](https://github.com/adefossez/demucs), `htdemucs_6s`) needs to h
 
 To listen normally again, set the music app's output back to *Default*.
 
-**Android:** install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) (allow installing from your browser or file app), then open a song folder, an album folder, the part files or a zip – also from Google Drive. Save songs with *Also as one .zip* to send them easily.
+**Android:** install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) (allow installing from your browser or file app), then open a song folder, an album folder, the part files or a zip – also from Google Drive. Save songs with *Also as one .zip* to send them easily. With a Garmin watch, the song's tempo and play/stop go to [Tactus](https://github.com/jonsolberg/tactus), so you feel the beat on your wrist.
 
 **Bluetooth headphones:** set Windows' input device (*Settings → System → Sound*) to something other than the headphones. Otherwise they switch to call mode when an app uses their microphone, and the music goes silent.
 
