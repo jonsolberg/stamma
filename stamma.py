@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoub
 
 import engine as E
 import export
+import harmony
 import media
 import songfile
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
@@ -258,6 +259,7 @@ QLabel#subtitle {{ color: {MUTED}; font-size: 12px; }}
 QLabel#field {{ color: {MUTED}; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }}
 QLabel#status {{ color: {MUTED}; font-size: 12px; }}
 QLabel#value {{ color: {MUTED}; font-size: 11px; font-weight: 600; }}
+QLabel#chordNow {{ font-size: 34px; font-weight: 700; color: {ACCENT}; }}
 QLabel#keychip {{ color: {DIM}; font-size: 10px; font-weight: 700; border: 1px solid {LINE}; border-radius: 4px; padding: 0 4px; }}
 QLabel#chip {{ color: {MUTED}; font-size: 11px; font-weight: 600; background: {CARD_HI}; border: 1px solid {LINE}; border-radius: 9px; padding: 2px 9px; }}
 QLabel#pill {{ font-size: 12px; font-weight: 600; border-radius: 13px; padding: 4px 12px; background: {CARD_HI}; border: 1px solid {LINE}; }}
@@ -1004,11 +1006,194 @@ class ClickCard(StemCard):
         return 0.0 if frac is None else float(np.exp(-frac * 7.0))
 
 
+class ChordLane(QWidget):
+    """The chords as blocks along time, with the bars of the click, the moment heard now
+    a third of the way in. Clicking a chord in a saved song plays from there."""
+    BEFORE, AFTER = 3.0, 9.0  # seconds shown before and after now
+
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.state = None
+        self.setMinimumHeight(64)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def _x(self, pos, now):
+        w = self.width()
+        return (pos - now) / (E.SR * (self.BEFORE + self.AFTER)) * w + w * self.BEFORE / (self.BEFORE + self.AFTER)
+
+    def mousePressEvent(self, ev):
+        st = self.state
+        e = self.panel.engine
+        if not st or not e.file_mode or st["now"] is None:
+            return
+        w = self.width()
+        pos = st["now"] + (ev.position().x() / w * (self.BEFORE + self.AFTER) - self.BEFORE) * E.SR
+        for a, b, c in st["timeline"]:  # a chord: from its start
+            if a <= pos < b and c is not None:
+                pos = a
+                break
+        e.seek(max(pos / E.SR - 0.05, 0))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(LINE), 1))
+        p.setBrush(QColor(BG2))
+        p.drawRoundedRect(r, 10, 10)
+        st = self.state
+        if not st or st["now"] is None:
+            return
+        now, h = st["now"], self.height()
+        p.setClipRect(r.adjusted(1, 1, -1, -1))
+        lo, hi = now - self.BEFORE * E.SR, now + self.AFTER * E.SR
+        # not analysed yet (live: what hasn't been separated)
+        ahead = st.get("ahead")
+        if ahead is not None and ahead < hi:
+            x = max(self._x(ahead, now), 0)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 60))
+            p.drawRect(QRectF(x, 0, self.width() - x, h))
+        # the chords
+        f = QFont(self.font())
+        f.setPixelSize(15)
+        f.setBold(True)
+        p.setFont(f)
+        spell, key = self.panel.spelling(st)
+        for a, b, c in st["timeline"]:
+            if b < lo or a > hi or c is None:
+                continue
+            x0, x1 = self._x(a, now) + 1.5, self._x(b, now) - 1.5
+            if x1 - x0 < 3:
+                continue
+            here = a <= now < b
+            box = QRectF(x0, 12, x1 - x0, h - 28)
+            fill = QColor(ACCENT if here else CARD_HI)
+            if here:
+                fill.setAlphaF(0.18)
+            p.setPen(QPen(QColor(ACCENT if here else LINE_HI), 1))
+            p.setBrush(fill)
+            p.drawRoundedRect(box, 7, 7)
+            text = self.panel.label(c, spell, key)
+            p.setPen(QColor(ACCENT if here else TEXT))
+            fm = p.fontMetrics()
+            shown = fm.elidedText(text, Qt.ElideRight, int(box.width()) - 8)
+            p.drawText(box.adjusted(7, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, shown)
+        # the bars and beats of the click
+        e = self.panel.engine
+        g = getattr(e, "beat_grid", None)
+        if g is not None and g.period and e.click_ready():
+            k = g.beat_number(lo)
+            while True:
+                b = g.beat_pos(k)
+                if b > hi:
+                    break
+                bar = (k - g.downbeat_k) % g.meter == 0
+                x = self._x(b, now)
+                c = QColor(MUTED if bar else LINE_HI)
+                c.setAlphaF(0.55 if bar else 1.0)
+                p.setPen(QPen(c, 1.2 if bar else 1))
+                p.drawLine(QPointF(x, 4 if bar else h - 12), QPointF(x, h - 4))
+                k += 1
+        # key changes
+        for a, tonic, minor in st.get("keys") or []:
+            if a > 0 and lo <= a <= hi:
+                x = self._x(a, now)
+                f2 = QFont(self.font()); f2.setPixelSize(10); f2.setBold(True)
+                p.setFont(f2)
+                p.setPen(QColor(MUTED))
+                p.drawText(QPointF(x + 3, h - 3), "Key: " + harmony.key_name(tonic, minor))
+        # now
+        x = self._x(now, now)
+        p.setPen(QPen(QColor(ACCENT), 2))
+        p.drawLine(QPointF(x, 3), QPointF(x, h - 3))
+
+
+class ChordPanel(QFrame):
+    """The chord heard now, the next one, the key, and the chords along time."""
+
+    def __init__(self, engine, numbers=False):
+        super().__init__()
+        self.setObjectName("panel")
+        self.engine = engine
+        self.message = ""
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(14)
+        left = QVBoxLayout()
+        left.setSpacing(2)
+        self.now = QLabel("–")
+        self.now.setObjectName("chordNow")
+        self.now.setMinimumWidth(150)
+        self.next = QLabel()
+        self.next.setObjectName("status")
+        self.key = QLabel()
+        self.key.setObjectName("value")
+        left.addWidget(self.now)
+        left.addWidget(self.next)
+        left.addWidget(self.key)
+        left.addStretch()
+        lay.addLayout(left)
+        self.lane = ChordLane(self)
+        lay.addWidget(self.lane, 1)
+        side = QVBoxLayout()
+        side.setSpacing(6)
+        self.numbers = QPushButton("I – IV – V")
+        self.numbers.setObjectName("toggle")
+        self.numbers.setCheckable(True)
+        self.numbers.setChecked(numbers)
+        self.numbers.setCursor(Qt.PointingHandCursor)
+        self.numbers.setToolTip("Show the chords as numbers in the key (Roman numerals)")
+        self.numbers.toggled.connect(lambda _: self.refresh())
+        side.addWidget(self.numbers)
+        side.addStretch()
+        lay.addLayout(side)
+
+    def spelling(self, st):
+        key = st.get("key") if st else None
+        return (harmony.key_spell(*key) if key else harmony.MIXED), key
+
+    def label(self, chord, spell, key):
+        if self.numbers.isChecked() and key:
+            return harmony.roman(chord, *key)
+        return harmony.name(chord, spell)
+
+    def refresh(self):
+        e = self.engine
+        st = e.chord_state()
+        self.lane.state = st
+        self.lane.update()
+        if st is None:
+            self.now.setText("–")
+            self.next.setText("Press Start, or open a saved song")
+            self.key.setText("")
+            return
+        spell, key = self.spelling(st)
+        cur, nxt = harmony.chord_at(st["timeline"], st["now"]) if st["now"] is not None else (None, None)
+        self.now.setText(self.label(cur[2], spell, key) if cur else "–")
+        if self.message and e.file_mode:
+            self.next.setText(self.message)
+        elif nxt:
+            text = "Next  " + self.label(nxt[2], spell, key)
+            g = getattr(e, "beat_grid", None)
+            if g is not None and g.period and e.click_ready():
+                n = int(round((nxt[0] - st["now"]) / g.period))
+                if n >= 1:
+                    text += f"  ·  in {n} beat{'s' if n != 1 else ''}"
+            self.next.setText(text)
+        else:
+            self.next.setText("Listening for chords…" if not e.file_mode else "")
+        self.key.setText(("KEY  " + harmony.key_name(*key).upper()) if key else "")
+
+
 class Bridge(QObject):
     save_progress = Signal(str, float)  # (song name, 0..1, or -1 when done)
     song_ready = Signal(object)     # a songfile.Song to play
     split_ready = Signal(object)    # (Recorder with the parts, source path)
     saved_paths = Signal(object)    # paths of a saved split song, to play it
+    chords_ready = Signal(object, object)  # (the song, its chords and keys in seconds)
+    chords_progress = Signal(object, str)  # (the song, a message)
     saved = Signal(str)
     status = Signal(str)
     started = Signal()
@@ -1037,6 +1222,8 @@ class MainWindow(QWidget):
         self.bridge.song_ready.connect(self._song_ready)
         self.bridge.save_progress.connect(self._save_progress)
         self.bridge.split_ready.connect(self._split_ready)
+        self.bridge.chords_ready.connect(self._chords_ready)
+        self.bridge.chords_progress.connect(self._chords_progress)
         self.bridge.saved_paths.connect(lambda paths: self._load_song_files(
             [p for p in paths if p.lower().endswith(songfile.AUDIO)]))
         self.settings = self._load_settings()
@@ -1186,6 +1373,15 @@ class MainWindow(QWidget):
         self.vsplit_btn.setChecked(bool(self.settings.get("split_vocals", False)))
         self.vsplit_btn.toggled.connect(lambda on: self._split_changed("vocals", on))
         quick.addWidget(self.vsplit_btn)
+        quick.addSpacing(8)
+        self.chords_btn = QPushButton("Chords")
+        self.chords_btn.setObjectName("toggle")
+        self.chords_btn.setIcon(make_icon("sparkle", MUTED, 15))
+        self.chords_btn.setIconSize(QSize(15, 15))
+        self.chords_btn.setCheckable(True)
+        self.chords_btn.setCursor(Qt.PointingHandCursor)
+        self.chords_btn.setToolTip("Show the chords and the key of the music (K)")
+        quick.addWidget(self.chords_btn)
         quick.addStretch()
         self.rec_btn = QPushButton("Record")
         self.rec_btn.setObjectName("rec")
@@ -1237,6 +1433,11 @@ class MainWindow(QWidget):
         self.orig_btn.toggled.connect(lambda _: self.update_gains())
         quick.addWidget(self.orig_btn)
         root.addLayout(quick)
+        self.chord_panel = ChordPanel(self.engine, bool(self.settings.get("chord_numbers", False)))
+        self.chord_panel.setVisible(bool(self.settings.get("show_chords", False)))
+        self.chords_btn.setChecked(not self.chord_panel.isHidden())
+        self.chords_btn.toggled.connect(self._show_chords)
+        root.addWidget(self.chord_panel)
         # 1–9 follow the channels from left to right, split channels included;
         # Shift + the number solos that channel
         for i in range(9):
@@ -1248,6 +1449,7 @@ class MainWindow(QWidget):
                   activated=lambda: self.rec_btn.isEnabled() and self.rec_btn.toggle())
         QShortcut(QKeySequence("G"), self, activated=self.split_btn.toggle)
         QShortcut(QKeySequence("V"), self, activated=self.vsplit_btn.toggle)
+        QShortcut(QKeySequence("K"), self, activated=self.chords_btn.toggle)
         QShortcut(QKeySequence("Space"), self, activated=self.toggle)
 
         # -- player (a saved song) -------------------------------------------------------
@@ -1379,6 +1581,9 @@ class MainWindow(QWidget):
         self.status_timer.start()
         self.resize(1040, 720)
         self.setMinimumSize(960, 660)
+        if not self.chord_panel.isHidden():
+            scr = self.screen().availableGeometry().height() if self.screen() else 900
+            self.resize(1040, min(720 + self.chord_panel.sizeHint().height() + 14, scr - 40))
         self._show_split()
 
     # -- devices --------------------------------------------------------------------
@@ -1475,6 +1680,8 @@ class MainWindow(QWidget):
                                                    "last_song_dir", "last_split_dir")
                if k in self.settings},
             "rec_auto": self.auto_btn.isChecked(),
+            "show_chords": self.chords_btn.isChecked(),
+            "chord_numbers": self.chord_panel.numbers.isChecked(),
 
             "quality": self.quality_box.currentText(),
         }
@@ -1639,6 +1846,8 @@ class MainWindow(QWidget):
         self._auto_record(now)
         self._update_player()
         self.click_card.refresh()
+        if self.chord_panel.isVisible():
+            self.chord_panel.refresh()
         self._update_notice()
         lv = self.engine.levels
         for name, c in self.cards.items():
@@ -1870,6 +2079,76 @@ class MainWindow(QWidget):
         self.chip.setText("Song")
         self._set_status(f"Playing “{song.name}” – turn parts on and off as you like.")
         e.play(True)
+        self._find_song_chords(song)
+
+    # -- chords ----------------------------------------------------------------------------
+    def _show_chords(self, on):
+        self.chord_panel.setVisible(on)
+        if on:
+            self.chord_panel.refresh()
+            self._room_for_chords()
+
+    MIXER_HEIGHT = 330  # the mixer's comfortable height
+
+    def _room_for_chords(self):
+        """Make the window taller so the chord panel doesn't squeeze the mixer (as far as the screen allows)."""
+        if self.windowState() & (Qt.WindowMaximized | Qt.WindowFullScreen):
+            return
+        self.layout().activate()  # the panel laid out, so the mixer's height is what it will be
+        want = self.height() + max(0, self.MIXER_HEIGHT - self.mixer_area.height())
+        scr = self.screen().availableGeometry().height() if self.screen() else want
+        want = min(want, scr - 40)
+        if want > self.height():
+            self.resize(self.width(), want)
+
+    def _find_song_chords(self, song):
+        """A saved song's chords: from its chords.json, or found now (first quickly, then with
+        the AI model) and saved there for next time."""
+        folder = getattr(song, "folder", None)
+        saved = harmony.load(folder) if folder else None
+        if saved:
+            self._chords_ready(song, saved)
+            return
+        self.chord_panel.message = "Finding the chords…"
+        tracks = {E.TRACKS[i]: data for i, data in song.tracks.items()}
+
+        def run():
+            try:  # a quick first guess with Plektrum's way, so there is something to see
+                quick = harmony.quick_song_chords(tracks, E.SR)
+                self.bridge.chords_ready.emit(song, dict(quick, quick=True))
+                if not harmony.model_available():
+                    self.bridge.chords_progress.emit(song, "")
+                    return
+                result = harmony.analyse(
+                    {n: x.astype(np.float32) / 32768 for n, x in tracks.items()}, E.SR,
+                    progress=lambda f: self.bridge.chords_progress.emit(
+                        song, f"Finding the chords with AI – {int(f * 100)} %"))
+                if folder:
+                    try:
+                        harmony.save(folder, result)
+                    except OSError:
+                        E.log(traceback.format_exc())
+                self.bridge.chords_ready.emit(song, result)
+            except Exception:
+                E.log(traceback.format_exc())
+                self.bridge.chords_progress.emit(song, "Could not find the chords")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _chords_ready(self, song, result):
+        e = self.engine
+        if not e.file_mode or getattr(e, "song", None) is not song:
+            return  # another song by now
+        sr = E.SR
+        e.song_chords = {"chords": [(a * sr, b * sr, harmony.parse(lab) if isinstance(lab, str) else lab)
+                                    for a, b, lab in result["chords"]],
+                         "keys": [(a * sr, t, m) for a, t, m in result["keys"]]}
+        if not result.get("quick"):
+            self.chord_panel.message = ""
+
+    def _chords_progress(self, song, msg):
+        if getattr(self.engine, "song", None) is song:
+            self.chord_panel.message = msg
 
     def _play_pause(self):
         e = self.engine
@@ -2219,6 +2498,18 @@ def selftest(out_file):
         rec = songfile.split_file(eng, src, [(4, "Drums", "drums")], tempfile.mkdtemp())
         assert rec.frames == len(x), rec.frames
         rec.discard()
+        # chords: the AI model and the live chord finder find C major, then A minor
+        t = np.arange(E.SR * 4) / E.SR
+        tone = lambda f: sum(np.sin(2 * np.pi * f * h * t) / h ** 1.3 for h in range(1, 6))
+        chord = lambda notes: sum(tone(440 * 2 ** ((m - 69) / 12)) for m in notes)
+        keys_part = np.concatenate([chord([60, 64, 67]), chord([57, 60, 64])]).astype(np.float32) * 0.05
+        bass_part = np.concatenate([tone(65.41), tone(55.0)]).astype(np.float32) * 0.2
+        song = {"piano": keys_part, "bass": bass_part}
+        assert harmony.model_available(), "the chord model is missing"
+        got = [lab for _, _, lab in harmony.analyse(song, E.SR)["chords"]]
+        assert "C:maj" in got and "A:min" in got, got
+        quick = [harmony.name(c) for _, _, c in harmony.quick_song_chords(song, E.SR)["chords"]]
+        assert "C" in quick and "Am" in quick, quick
         if sys.platform == "win32":  # song names from Windows' media controls are bundled
             assert media.NowPlaying(log=lambda m: None).available, "winrt is missing"
         if ON_LINUX:

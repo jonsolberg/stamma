@@ -218,4 +218,6 @@ def load_song(paths, labels, progress=lambda f: None):
     folder = os.path.dirname(paths[0])
     name = os.path.basename(folder)
     bpm = bpm_of(name) or next((bpm_of(os.path.basename(p)) for p in paths if bpm_of(os.path.basename(p))), None)
-    return Song(BPM.sub("", name).strip() or name, tracks, length, bpm)
+    song = Song(BPM.sub("", name).strip() or name, tracks, length, bpm)
+    song.folder = folder
+    return song

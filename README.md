@@ -19,6 +19,7 @@
 - A mixer channel per part with meter, volume, on/off and solo; **Split vocals** (lead / backing) and **Split guitar** (left / centre / right)
 - **Click** that finds the tempo from the band, or tap or type a BPM; **Original** to compare
 - **Record** as WAV, FLAC or MP3 (a progress bar shows while it saves); **Auto** records a whole set, one song at a time; a zip per song for the phone ([Stämma Player](#installation) or [Side B](https://github.com/jonsolberg/Side-B))
+- **Chords**: the chord now and next, the key, and the chords along the bars – live, or found with AI for saved songs
 - **Open…** plays a saved song, or splits a music file into parts
 - Runs on the processor, or much faster on an NVIDIA graphics card ([graphics card version](#graphics-card-version-nvidia))
 
@@ -49,12 +50,13 @@ To listen normally again, set the music app's output back to *Default*.
 | **All / None** | Turn every part on or off |
 | **Split guitar / Split vocals** | Replace the channel with Guitar L, C, R or Lead vocal, Backing vocals |
 | **Click** | A click on every beat, with a light that flashes on the beat. *Auto tempo* finds the tempo from the drums, bass and other instruments (the click starts once it has settled) and follows the drummer; type a BPM, **Tap** along (`T`) or use **½×** / **2×** if it picked half or double (Auto tempo keeps that for the song) |
+| **Chords** | Shows the chord you hear, the next one and the key. Live, Stämma finds the chords from the bass and the chord instruments before you hear them. For a saved song, an AI model finds them (and key changes) the first time you play it and saves them in `chords.json`. Click a chord to play from there; **I – IV – V** shows the chords as numbers in the key |
 | **Original** | Play the unprocessed music |
 | **Record** | When you stop, name it and choose what to keep. Saved in *Music\\Stämma* (**Recordings** opens the folder) |
 | **Delay** | Low (3 s), Normal (5 s) or Safe (8 s) – shorter needs a faster computer |
 | **Quality** | High runs the AI twice per block for a little less bleed – for the graphics card version |
 
-**Keyboard:** `1`–`9` turn channels on and off from left to right (the number is shown on each channel) · `Shift`+number solo · `A` all · `G` split guitar · `V` split vocals · `C` click · `T` tap tempo · `O` original · `R` record · `Space` start/stop
+**Keyboard:** `1`–`9` turn channels on and off from left to right (the number is shown on each channel) · `Shift`+number solo · `A` all · `G` split guitar · `V` split vocals · `C` click · `K` chords · `T` tap tempo · `O` original · `R` record · `Space` start/stop
 
 The splits use where the sound sits in the stereo mix, so they work best on mixes with the lead in the centre and other parts on the sides, and not at all on mono recordings. Guitar and keys are the hardest parts for the AI and can bleed into each other.
 
@@ -78,6 +80,7 @@ GitHub Actions ([build.yml](.github/workflows/build.yml)) builds the installer w
 ## Credits
 
 - [Demucs](https://github.com/adefossez/demucs) by Alexandre Défossez and Meta AI (MIT License): the music source separation model
+- [ChordNet](https://github.com/music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition) by Junyan Jiang, Ke Chen, Wei Li and Gus Xia, packaged as [lv-chordia](https://pypi.org/project/lv-chordia/) (MIT License): the chord recognition model; [librosa](https://librosa.org/) (ISC License)
 - [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio: the virtual audio cable
 - [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/) (LGPL v3): the user interface
 - [PyTorch](https://pytorch.org/), [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) and [NumPy](https://numpy.org/)

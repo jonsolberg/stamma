@@ -5,14 +5,19 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = [("assets", "assets"), ("LICENSE", ".")]
 datas += [(f, "model") for f in glob.glob("model/*.yaml") + glob.glob("model/*.safetensors")]
+datas += [(f, "model/chords") for f in glob.glob("model/chords/*.safetensors")]
+datas += [("chordnet/submission_chord_list.txt", "chordnet"), ("chordnet/LICENSE-lv-chordia", "chordnet")]
 datas += collect_data_files("demucs")
+datas += collect_data_files("librosa")  # its lazy-loaded modules are described in .pyi files
 
 hiddenimports = [
     "demucs.apply", "demucs.hf", "demucs.htdemucs", "demucs.hdemucs", "demucs.demucs",
     "demucs.transformer", "demucs.spec", "demucs.states", "demucs.utils",
     "safetensors", "safetensors.torch", "yaml", "soundfile", "lameenc", "ableton", "tempo", "export", "media", "songfile", "mutagen",
-    "linux_audio",
+    "linux_audio", "harmony", "chordnet", "chordnet.complex_chord",
+    "librosa", "librosa.core", "librosa.core.constantq", "soxr",
 ]
+hiddenimports += collect_submodules("librosa")
 WINDOWS = sys.platform == "win32"
 
 try:  # song names: Windows' media controls, or MPRIS over D-Bus on Linux (optional)

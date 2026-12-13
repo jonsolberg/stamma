@@ -1,0 +1,598 @@
+"""
+Stämma – chords and key.
+
+ - Chord names, spelling and key finding come from Plektrum's theory and Listen code.
+ - LiveChords finds chords while listening, from the separated parts (Plektrum's
+   chromagram, chord templates and ChordFinder, fed the clean bass and harmony parts).
+ - analyse() runs the ChordNet AI model (chordnet/) over a whole saved song and finds
+   its key and key changes. The result is kept next to the song as chords.json.
+
+Copyright (C) 2026 Jon Solberg
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+"""
+
+import json
+import os
+
+import numpy as np
+
+CHORDS_FILE = "chords.json"
+FORMAT = 1
+
+# ---------------------------------------------------------------------------
+# Names (Plektrum's theory.js)
+# ---------------------------------------------------------------------------
+
+SHARP = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+FLAT = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"]
+MIXED = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
+FLAT_MAJOR = {5, 10, 3, 8, 1}  # F B♭ E♭ A♭ D♭
+PC_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]  # as ChordNet and chords.json write them
+PC = {n: i for i, n in enumerate(PC_NAMES)}
+PC.update({"Db": 1, "D#": 3, "Gb": 6, "G#": 8, "A#": 10, "Cb": 11, "Fb": 4, "E#": 5, "B#": 0})
+
+# ChordNet's chord kinds -> the suffix shown, and which family it is in (for finding the key)
+KINDS = {
+    "maj": ("", "M"), "min": ("m", "m"), "7": ("7", "M"), "maj7": ("maj7", "M"), "min7": ("m7", "m"),
+    "dim": ("dim", "d"), "aug": ("aug", "a"), "sus4": ("sus4", "s"), "sus2": ("sus2", "s"),
+    "sus4(b7)": ("7sus4", "s"), "9": ("9", "M"), "maj9": ("maj9", "M"), "min9": ("m9", "m"),
+    "11": ("11", "M"), "13": ("13", "M"), "dim7": ("dim7", "d"), "hdim7": ("m7♭5", "d"),
+    "maj6": ("6", "M"), "min6": ("m6", "m"), "minmaj7": ("m(maj7)", "m"), "5": ("5", "s"),
+}
+BASS_IV = {"1": 0, "b2": 1, "2": 2, "b3": 3, "3": 4, "4": 5, "#4": 6, "b5": 6, "5": 7, "#5": 8,
+           "b6": 8, "6": 9, "bb7": 9, "b7": 10, "7": 11}
+SUFFIX_FAMILY = {sfx: fam for sfx, fam in KINDS.values()}
+
+
+def key_spell(tonic, minor):
+    """Sharps or flats for a key, as Plektrum spells it."""
+    maj = (tonic + 3) % 12 if minor else tonic
+    return FLAT if maj in FLAT_MAJOR else (MIXED if maj == 0 else SHARP)
+
+
+def parse(label):
+    """'A:min7' or 'C:maj/3' (ChordNet) -> (root, suffix, bass) with pitch classes, or None for no chord."""
+    if not label or label in ("N", "X"):
+        return None
+    root, _, kind = label.partition(":")
+    kind, _, bass = (kind or "maj").partition("/")
+    r = PC.get(root)
+    if r is None:
+        return None
+    sfx = KINDS.get(kind, (kind, "M"))[0]
+    b = (r + BASS_IV[bass]) % 12 if bass in BASS_IV and BASS_IV[bass] else None
+    return r, sfx, b
+
+
+def name(chord, spell=MIXED):
+    """(root, suffix, bass) -> 'F♯m7' or 'C/E'."""
+    if chord is None:
+        return ""
+    r, sfx, b = chord
+    out = spell[r % 12] + sfx
+    if b is not None and b != r:
+        out += "/" + spell[b % 12]
+    return out
+
+
+ROMAN = ["I", "♭II", "II", "♭III", "III", "IV", "♯IV", "V", "♭VI", "VI", "♭VII", "VII"]
+ROMAN_MINOR = ["I", "♭II", "II", "III", "♯III", "IV", "♯IV", "V", "VI", "♯VI", "VII", "♯VII"]
+
+
+def roman(chord, tonic, minor):
+    """The chord as a Roman numeral in the key: 'vi', 'V7', '♭VII'."""
+    if chord is None:
+        return ""
+    r, sfx, b = chord
+    iv = (r - tonic) % 12
+    num = (ROMAN_MINOR if minor else ROMAN)[iv]
+    fam = SUFFIX_FAMILY.get(sfx, "M")
+    rest = sfx
+    if fam in ("m", "d"):
+        num = num.lower()
+        rest = rest[1:] if rest.startswith("m") and not rest.startswith("maj") else rest
+        if rest == "dim":
+            rest = "°"
+        elif rest == "dim7":
+            rest = "°7"
+        elif rest == "7♭5":
+            rest = "ø7"
+    elif sfx == "aug":
+        rest = "+"
+    out = num + rest
+    if b is not None and b != r:
+        out += "/" + (ROMAN_MINOR if minor else ROMAN)[(b - tonic) % 12]
+    return out
+
+
+def key_name(tonic, minor):
+    return key_spell(tonic, minor)[tonic] + (" minor" if minor else " major")
+
+
+# ---------------------------------------------------------------------------
+# Key (Plektrum's Hear.key and Hear.keyFromChords)
+# ---------------------------------------------------------------------------
+
+MAJ_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+MIN_PROFILE = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+DIATONIC = {False: {(0, "M"), (2, "m"), (4, "m"), (5, "M"), (7, "M"), (9, "m"), (11, "d")},
+            True: {(0, "m"), (2, "d"), (3, "M"), (5, "m"), (7, "m"), (7, "M"), (8, "M"), (10, "M")}}
+
+
+def key_profile_scores(chroma):
+    """Krumhansl–Kessler: {(tonic, minor): correlation} for a long-term chromagram."""
+    out = {}
+    c = np.asarray(chroma, float)
+    if c.sum() <= 0:
+        return out
+    for t in range(12):
+        for minor in (False, True):
+            p = np.roll(MIN_PROFILE if minor else MAJ_PROFILE, t)
+            out[(t, minor)] = float(np.corrcoef(c, p)[0, 1])
+    return out
+
+
+def key_from_chords(segs, chroma=None):
+    """segs: [(root, suffix, length)] in order. Returns [(score, tonic, minor)] best first.
+    Relative keys share their notes; the home chord (where the song starts, ends and returns)
+    tells them apart."""
+    total = sum(s[2] for s in segs)
+    ks = key_profile_scores(chroma) if chroma is not None else {}
+    fam = lambda sfx: SUFFIX_FAMILY.get(sfx, "M")
+    out = []
+    for t in range(12):
+        for minor in (False, True):
+            dia = DIATONIC[minor]
+            home_fam = "m" if minor else "M"
+            fit = home = 0.0
+            for r, sfx, ln in segs:
+                iv, f = (r - t) % 12, fam(sfx)
+                f = "M" if f in ("s", "a") and (iv, "M") in dia else f
+                fit += (1 if (iv, f) in dia else -0.6) * ln
+                if iv == 0 and f == home_fam:
+                    home += ln
+            score = (fit / total + 0.6 * home / total) if total else 0.0
+            is_home = lambda s: (s[0] - t) % 12 == 0 and fam(s[1]) == home_fam
+            if segs and is_home(segs[0]):
+                score += 0.15
+            if segs and is_home(segs[-1]):
+                score += 0.2
+            score += 0.25 * ks.get((t, minor), 0.0)
+            out.append((score, t, minor))
+    return sorted(out, reverse=True)
+
+
+def find_keys(chords, min_len=20.0, change_penalty=24.0):
+    """The key and its changes over a song. chords: [(start s, end s, (root, suffix, bass) or None)].
+    Returns [(start s, tonic, minor)]. A new key has to hold for a while (about 20 s) to count."""
+    segs = [(a, b, c) for a, b, c in chords if c is not None and b > a]
+    if not segs:
+        return []
+    fam = lambda sfx: SUFFIX_FAMILY.get(sfx, "M")
+    # 1. which family of seven notes the chords fit, over time (relative keys share one)
+    n = len(segs)
+    emit = np.zeros((n, 12))
+    for i, (a, b, (r, sfx, _)) in enumerate(segs):
+        f = fam(sfx)
+        for t in range(12):  # t = the major key's tonic
+            iv, ivm = (r - t) % 12, (r - t - 9) % 12  # in the major key and its relative minor
+            if f in ("s", "a"):
+                f = "M"
+            ok = (iv, f) in DIATONIC[False] or (ivm, f) in DIATONIC[True]
+            emit[i, t] = (1.0 if ok else -0.6) * (b - a)
+    dp = emit[0].copy()
+    back = np.zeros((n, 12), int)
+    for i in range(1, n):
+        best = int(np.argmax(dp))
+        stay = dp >= dp[best] - change_penalty
+        back[i] = np.where(stay, np.arange(12), best)
+        dp = np.maximum(dp, dp[best] - change_penalty) + emit[i]
+    path = np.empty(n, int)
+    path[-1] = int(np.argmax(dp))
+    for i in range(n - 1, 0, -1):
+        path[i - 1] = back[i, path[i]]
+    # 2. regions; too short ones join their neighbour
+    regions = []
+    for i in range(n):
+        if regions and regions[-1][2] == path[i]:
+            regions[-1][1] = i
+        else:
+            regions.append([i, i, path[i]])
+    changed = True
+    while changed and len(regions) > 1:
+        changed = False
+        for j, (i0, i1, _) in enumerate(regions):
+            if segs[i1][1] - segs[i0][0] < min_len:
+                k = j - 1 if j > 0 else j + 1
+                lo, hi = min(regions[j][0], regions[k][0]), max(regions[j][1], regions[k][1])
+                regions[min(j, k)] = [lo, hi, regions[k][2]]
+                del regions[max(j, k)]
+                changed = True
+                break
+    # 3. major or its relative minor, per region
+    out = []
+    for i0, i1, _ in regions:
+        part = [(r, sfx, b - a) for a, b, (r, sfx, _) in segs[i0:i1 + 1]]
+        _, t, minor = key_from_chords(part)[0]
+        if out and out[-1][1:] == (t, minor):
+            continue
+        out.append((0.0 if not out else segs[i0][0], t, minor))
+    return out
+
+
+def key_at(keys, t):
+    k = None
+    for a, tonic, minor in keys:
+        if a <= t:
+            k = (tonic, minor)
+    return k
+
+
+# ---------------------------------------------------------------------------
+# Whole songs: the AI model
+# ---------------------------------------------------------------------------
+
+_recogniser = None
+
+
+def model_available():
+    try:
+        import chordnet
+        return chordnet.available()
+    except Exception:
+        return False
+
+
+HARMONY_PARTS = ("piano", "guitar", "guitar_l", "guitar_c", "guitar_r", "other")
+
+
+def _mono(x):
+    x = np.asarray(x)
+    x = x.astype(np.float32) / 32768 if x.dtype == np.int16 else x.astype(np.float32, copy=False)
+    return x.mean(axis=1) if x.ndim == 2 else x
+
+
+def _add(a, b):
+    if a is None or b is None:
+        return b if a is None else a
+    n = max(len(a), len(b))
+    out = np.zeros(n, np.float32)
+    out[:len(a)] += a
+    out[:len(b)] += b
+    return out
+
+
+def _parts(tracks):
+    """(bass, chord instruments) as mono signals from a song's parts; the mix if that is all there is."""
+    bass = _mono(tracks["bass"]) if "bass" in tracks else None
+    harm = None
+    for n in HARMONY_PARTS:
+        if n in tracks:
+            harm = _add(harm, _mono(tracks[n]))
+    if bass is None and harm is None and "original" in tracks:
+        harm = _mono(tracks["original"])
+    return bass, harm
+
+
+def quick_song_chords(song_tracks, sr):
+    """A whole song with the live chord finder: a first chart in a second or two."""
+    bass, harm = _parts(song_tracks)
+    if harm is None:
+        harm = bass
+    if harm is None:
+        return {"chords": [], "keys": []}
+    if bass is None:
+        bass = harm
+    lc = LiveChords(sr)
+    n = sr * 3
+    for i in range(0, len(harm), n):
+        lc.feed(harm[i:i + n], bass[i:i + n] if i < len(bass) else np.zeros(len(harm[i:i + n]), np.float32), i)
+    chords = [(max(a, 0) / sr, b / sr, c) for a, b, c in lc.timeline()]
+    return {"chords": chords, "keys": find_keys(chords)}
+
+
+def analyse(song_tracks, sr, progress=lambda f: None):
+    """Chords and key of a saved song. song_tracks: {name: (n, 2) or (n,) audio} with the
+    separated parts. The bass and the chord instruments are heard; vocals and drums left out."""
+    global _recogniser
+    import chordnet
+    if _recogniser is None:
+        _recogniser = chordnet.ChordRecogniser()
+    bass, harm = _parts(song_tracks)
+    mono = _add(bass, harm)
+    if mono is None:
+        return {"chords": [], "keys": []}
+    peak = float(np.abs(mono).max()) or 1.0
+    labels = _recogniser.recognise(mono / peak * 0.9, sr, progress)
+    chords = [(round(a, 3), round(b, 3), lab) for a, b, lab in labels]
+    keys = find_keys([(a, b, parse(lab)) for a, b, lab in chords])
+    return {"chords": chords, "keys": [(round(a, 3), t, m) for a, t, m in keys]}
+
+
+def save(folder, result):
+    data = {"format": FORMAT, "model": "ChordNet (ISMIR 2019) via lv-chordia 1.1.0",
+            "chords": [[a, b, lab] for a, b, lab in result["chords"]],
+            "keys": [[a, PC_NAMES[t], "minor" if m else "major"] for a, t, m in result["keys"]]}
+    path = os.path.join(folder, CHORDS_FILE)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(path + ".tmp", path)
+    return path
+
+
+def load(folder):
+    """A song's saved chords, or None."""
+    try:
+        with open(os.path.join(folder, CHORDS_FILE), encoding="utf-8") as f:
+            data = json.load(f)
+        if data.get("format") != FORMAT:
+            return None
+        chords = [(float(a), float(b), str(lab)) for a, b, lab in data["chords"]]
+        keys = [(float(a), PC[t], m == "minor") for a, t, m in data["keys"]]
+        return {"chords": chords, "keys": keys}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Live: Plektrum's Listen, on the separated parts
+# ---------------------------------------------------------------------------
+
+SHAPES = [  # Plektrum's Hear.SHAPES: intervals with weights, and a bias
+    ("", [(0, 1), (4, 0.9), (7, 0.8)], 0.02),
+    ("m", [(0, 1), (3, 0.9), (7, 0.8)], 0.015),
+    ("7", [(0, 1), (4, 0.85), (7, 0.7), (10, 0.75)], -0.03),
+    ("maj7", [(0, 1), (4, 0.85), (7, 0.7), (11, 0.75)], -0.035),
+    ("m7", [(0, 1), (3, 0.85), (7, 0.7), (10, 0.75)], -0.03),
+    ("sus4", [(0, 1), (5, 0.9), (7, 0.8)], -0.04),
+    ("sus2", [(0, 1), (2, 0.9), (7, 0.8)], -0.045),
+    ("dim", [(0, 1), (3, 0.9), (6, 0.85)], -0.05),
+    ("5", [(0, 1), (7, 0.95)], -0.06),
+]
+
+
+def _templates():
+    rows, info = [], []
+    for r in range(12):
+        for sfx, iv, bias in SHAPES:
+            v = np.zeros(12)
+            for i, w in iv:
+                v[(r + i) % 12] = w
+            rows.append(v / np.linalg.norm(v))
+            info.append((r, sfx, bias))
+    return np.array(rows), info
+
+
+TEMPLATES, TEMPLATE_INFO = _templates()
+TEMPLATE_BIAS = np.array([b for _, _, b in TEMPLATE_INFO])
+
+
+def peak_chroma(mag, sr, n_fft, lo=65.0, hi=2100.0):
+    """Plektrum's Hear.chroma for many frames at once. mag: (frames, bins) magnitude spectra.
+    Clear spectral peaks add to their pitch class; broadband noise counts for little."""
+    frames, bins = mag.shape
+    out = np.zeros((frames, 12))
+    k0 = max(2, int(lo * n_fft / sr))
+    k1 = min(bins - 2, int(np.ceil(hi * n_fft / sr)))
+    k = np.arange(k0, k1 + 1)
+    w = np.maximum(3, np.round(k * 0.06)).astype(int)
+    cs = np.concatenate([np.zeros((frames, 1)), np.cumsum(mag, axis=1)], axis=1)
+    a, b = np.maximum(k - w, 0), np.minimum(k + w, bins - 1)
+    loc = (cs[:, b + 1] - cs[:, a]) / (b - a + 1)
+    m, ml, mr = mag[:, k], mag[:, k - 1], mag[:, k + 1]
+    is_peak = (m > ml) & (m >= mr) & (m >= loc * 1.6)
+    den = ml - 2 * m + mr
+    shift = np.where(den != 0, 0.5 * (ml - mr) / np.where(den != 0, den, 1), 0)
+    f = (k + shift) * sr / n_fft
+    e = np.where(is_peak, m - loc, 0)
+    pmax = e.max(axis=1, keepdims=True)
+    keep = is_peak & (e >= pmax * 0.04) & (e > 0)
+    midi = 69 + 12 * np.log2(np.maximum(f, 1e-6) / 440)
+    near = np.round(midi)
+    dev = np.abs(midi - near)
+    keep &= dev <= 0.35
+    wgt = np.sqrt(np.maximum(e, 0)) * (1 - dev * 1.5) * np.where(f < 260, 1.3, 1.0)
+    fi, ki = np.nonzero(keep)
+    np.add.at(out, (fi, (near[fi, ki].astype(int) % 12)), wgt[fi, ki])
+    return out
+
+
+def lowest_note(mag, sr, n_fft, lo=36.0, hi=150.0, top=400.0):
+    """Plektrum's Hear.bass: the pitch class of the lowest clear note per frame (-1 if none)."""
+    frames = mag.shape[0]
+    out = np.full(frames, -1)
+    k0 = max(2, int(lo * n_fft / sr))
+    k1 = int(np.ceil(hi * n_fft / sr))
+    k2 = int(np.ceil(top * n_fft / sr))
+    mx = mag[:, k0:k2 + 1].max(axis=1)
+    k = np.arange(k0 + 1, k1 + 1)
+    m, ml, mr = mag[:, k], mag[:, k - 1], mag[:, k + 1]
+    ok = (m > ml) & (m >= mr) & (m >= 0.22 * mx[:, None]) & (mx[:, None] > 0)
+    den = ml - 2 * m + mr
+    f = (k + np.where(den != 0, 0.5 * (ml - mr) / np.where(den != 0, den, 1), 0)) * sr / n_fft
+    midi = 69 + 12 * np.log2(np.maximum(f, 1e-6) / 440)
+    ok &= np.abs(midi - np.round(midi)) <= 0.35
+    for i in np.nonzero(ok.any(axis=1))[0]:
+        j = int(np.argmax(ok[i]))
+        out[i] = int(np.round(midi[i, j])) % 12
+    return out
+
+
+def rank(chroma, bass_pc):
+    """Plektrum's Hear.rank: (best index, its score, bass for a slash chord or None, scores)."""
+    s = chroma.sum()
+    if s <= 1e-9:
+        return None
+    c = chroma / (np.linalg.norm(chroma) or 1)
+    sc = TEMPLATES @ c + TEMPLATE_BIAS
+    if bass_pc >= 0:
+        roots = np.array([r for r, _, _ in TEMPLATE_INFO])
+        has = TEMPLATES[:, bass_pc] > 0
+        sc = sc + np.where(roots == bass_pc, 0.07, np.where(has, 0.015, -0.07))
+    i = int(np.argmax(sc))
+    r = TEMPLATE_INFO[i][0]
+    slash = bass_pc if bass_pc >= 0 and bass_pc != r and TEMPLATES[i, bass_pc] > 0 else None
+    return i, float(sc[i]), slash, sc
+
+
+class LiveChords:
+    """Chords while listening, from the separated parts, ahead of what is heard.
+
+    feed() gets each newly separated block (bass part and the chord instruments) with its
+    position in the input. Plektrum's ChordFinder turns frame-by-frame guesses into steady
+    chords: a new chord has to win clearly for a moment, very short ones are left out."""
+
+    N_FFT, BASS_FFT, HOP = 8192, 32768, 2048
+    HOLD, MIN_SEG, DECAY = 0.35, 0.6, 0.25
+    LAG = 0.2  # seconds the smoothing makes a change late; chords are placed this much earlier
+
+    def __init__(self, sr):
+        self.sr = sr
+        self.reset()
+
+    def reset(self):
+        self.harm_tail = np.zeros(0, np.float32)
+        self.bass_tail = np.zeros(0, np.float32)
+        self.tail_pos = None
+        self.sm = np.zeros(12)
+        self.long = np.zeros(12)
+        self.bass_votes = np.zeros(12)
+        self.cur = None    # [index, start pos, bass or None]
+        self.cand = None   # (index, bass, since pos)
+        self.silent = 0.0
+        self.segs = []     # [start pos, end pos, (root, suffix, bass)]
+        self.analysed_to = None
+        self.song_start = 0  # after a pause in the music: the key is found from this song only
+
+    def feed(self, harmony, bass, pos):
+        """harmony, bass: mono blocks starting at input position `pos`."""
+        sr, H = self.sr, self.HOP
+        if self.tail_pos is None or self.tail_pos + len(self.harm_tail) != pos:
+            self.harm_tail = np.zeros(self.BASS_FFT, np.float32)  # a gap: start from silence
+            self.bass_tail = np.zeros(self.BASS_FFT, np.float32)
+            self.tail_pos = pos - self.BASS_FFT
+        harm = np.concatenate([self.harm_tail, harmony.astype(np.float32)])
+        bas = np.concatenate([self.bass_tail, bass.astype(np.float32)])
+        n = (len(harm) - self.BASS_FFT) // H
+        if n <= 0:
+            self.harm_tail, self.bass_tail = harm, bas
+            return
+        ends = self.BASS_FFT + H * np.arange(1, n + 1)  # each frame ends here (in harm)
+        idx = ends[:, None] - self.N_FFT + np.arange(self.N_FFT)[None, :]
+        mag = np.abs(np.fft.rfft(harm[idx] * np.hanning(self.N_FFT), axis=1))
+        chroma = peak_chroma(mag, sr, self.N_FFT)
+        bidx = ends[:, None] - self.BASS_FFT + np.arange(self.BASS_FFT)[None, :]
+        bmag = np.abs(np.fft.rfft(bas[bidx] * np.hanning(self.BASS_FFT), axis=1))
+        bass_pcs = lowest_note(bmag, sr, self.BASS_FFT)
+        db = 20 * np.log10(np.sqrt(np.mean(harm[idx[:, -H:]] ** 2, axis=1)) + 1e-9)
+        dt = H / sr
+        a = 1 - np.exp(-dt / self.DECAY)
+        base = self.tail_pos
+        for i in range(n):
+            # the frame is centred half a short window before its end
+            t = base + ends[i] - self.N_FFT // 2
+            self._push(chroma[i], bass_pcs[i], float(db[i]), t, dt, a)
+        used = n * H
+        self.harm_tail = harm[used:]
+        self.bass_tail = bas[used:]
+        self.tail_pos = base + used
+        self.analysed_to = base + ends[-1] - self.N_FFT // 2
+
+    def _push(self, chroma, bass_pc, db, t, dt, a):
+        self.sm += a * (chroma - self.sm)
+        self.long = self.long * 0.9995 + chroma * dt
+        self.bass_votes *= np.exp(-dt / self.DECAY)
+        if bass_pc >= 0:
+            self.bass_votes[bass_pc] += 1
+        if db < -55 or chroma.sum() <= 1e-9:
+            self.silent += dt
+            if self.silent > 0.8 and self.cur:
+                self._close(t)
+            if self.silent > 1.5:
+                self.song_start = t
+                self.long[:] = 0
+            return
+        self.silent = 0.0
+        bsum = self.bass_votes.sum()
+        bpc = int(np.argmax(self.bass_votes)) if bsum > 0 and self.bass_votes.max() >= bsum * 0.45 else -1
+        r = rank(self.sm, bpc)
+        if r is None:
+            return
+        i, score, slash, sc = r
+        if self.cur and self.cur[0] == i:
+            self.cand = None
+            self.cur[2] = slash
+            return
+        cur_score = float(sc[self.cur[0]]) if self.cur else -1.0
+        if score < 0.55 or score - cur_score < 0.02:
+            self.cand = None
+            return
+        if not self.cand or self.cand[0] != i:
+            self.cand = (i, slash, t)
+        if (t - self.cand[2]) / self.sr >= self.HOLD:
+            start = self.cand[2] - int(self.LAG * self.sr)
+            if self.cur:
+                start = max(start, self.cur[1] + 1)
+            self._close(start)
+            self.cur = [i, start, slash]
+            self.cand = None
+
+    def _close(self, t):
+        if not self.cur:
+            return
+        i, start, slash = self.cur
+        self.cur = None
+        if (t - start) / self.sr < self.MIN_SEG:
+            return
+        r, sfx, _ = TEMPLATE_INFO[i]
+        chord = (r, sfx, slash)
+        if self.segs and self.segs[-1][2][:2] == chord[:2] and abs(self.segs[-1][1] - start) < self.sr:
+            self.segs[-1][1] = t
+        else:
+            self.segs.append([start, t, chord])
+        del self.segs[:-200]
+
+    def timeline(self):
+        """[(start pos, end pos, chord)], the chord sounding at the end of what was analysed included."""
+        out = [tuple(s) for s in self.segs]
+        if self.cur and self.analysed_to is not None:
+            i, start, slash = self.cur
+            r, sfx, _ = TEMPLATE_INFO[i]
+            out.append((start, self.analysed_to, (r, sfx, slash)))
+        return out
+
+    def key(self, now, span=90.0):
+        """The key from the last minute and a half of chords (and the notes heard)."""
+        segs = [(c[0], c[1], (e - s) / self.sr) for s, e, c in self.timeline()
+                if e > max(now - span * self.sr, self.song_start) and s <= now]
+        if sum(s[2] for s in segs) < 8:
+            return None
+        _, t, minor = key_from_chords(segs, self.long)[0]
+        return t, minor
+
+
+def chord_at(timeline, pos):
+    """(chord sounding at pos, the next chord and where it starts) in a timeline of
+    (start, end, chord) in the same units as pos."""
+    cur, nxt = None, None
+    for a, b, c in timeline:
+        if a <= pos < b:
+            cur = (a, b, c)
+        elif a > pos and c is not None:
+            if cur is None or c != cur[2]:
+                nxt = (a, b, c)
+                break
+    return cur, nxt
+

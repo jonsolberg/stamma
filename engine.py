@@ -35,8 +35,10 @@ import traceback
 
 import numpy as np
 
+import harmony
+
 APP_NAME = "Stämma"
-APP_VERSION = "1.12.0"
+APP_VERSION = "1.13.0"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
@@ -429,6 +431,8 @@ class Engine:
         self.bpm_log = collections.deque(maxlen=200)  # (input position, tempo) per block
         self.started_at = 0.0
         self.last_output = 0.0  # time.monotonic() of the last playback callback
+        self.live_chords = None   # chords found while listening (harmony.LiveChords)
+        self.song_chords = None   # a saved song's chords: {"chords": [(start, end, chord)] in samples, "keys": ...}
 
     # -- model --------------------------------------------------------------
     def load_model(self, progress=lambda s: None):
@@ -516,6 +520,8 @@ class Engine:
         self.detected_bpm = None
         self.seg_map.clear()
         self.play_pos = None
+        self.live_chords = harmony.LiveChords(SR)
+        self.song_chords = None
 
         in_ch = min(2, sd.query_devices(in_dev)["max_input_channels"])
         self.running = True
@@ -546,6 +552,8 @@ class Engine:
         self.play_index = 0
         self.paused = True
         self.file_mode = True
+        self.live_chords = None
+        self.song_chords = None
         self.beat_grid = BeatGrid(SR)  # the click: tempo found from the song's own parts
         self.beat_grid.set_meter(getattr(self, "meter_choice", "Auto"))
         self.tick = make_tick(SR)
@@ -876,6 +884,41 @@ class Engine:
                     g.ignore_before = start + i  # the new song starts here
                 self._silent_len = 0
 
+    HARMONY = [n for n, _, _ in STEMS if n in ("piano", "guitar", "other")]
+
+    def _find_chords(self, stems, pos):
+        """Live: chords in a newly separated block, found before it is heard."""
+        lc = self.live_chords
+        if lc is None:
+            return
+        try:
+            names = [n for n, _, _ in STEMS]
+            harm = stems[:, [names.index(n) for n in self.HARMONY]].sum(axis=1).mean(axis=1)
+            lc.feed(harm, stems[:, names.index("bass")].mean(axis=1), pos)
+        except Exception:
+            log(traceback.format_exc())
+
+    def chord_state(self):
+        """What the chord display shows: {"now": position heard now, "timeline": [(start, end, chord)],
+        "keys": [(start, tonic, minor)] or None, "key": (tonic, minor) or None, "ahead": analysed up to}
+        with positions in samples of the input (live) or the song. None when nothing plays."""
+        if not self.running:
+            return None
+        now = self._pos_at(time.monotonic())
+        if self.file_mode:
+            if self.paused or now is None:
+                now = self.song_pos * SR
+            sc = self.song_chords
+            if sc is None:
+                return {"now": now, "timeline": [], "keys": [], "key": None, "ahead": None}
+            return {"now": now, "timeline": sc["chords"], "keys": sc["keys"],
+                    "key": harmony.key_at(sc["keys"], now), "ahead": None}
+        lc = self.live_chords
+        if lc is None or now is None:
+            return {"now": now, "timeline": [], "keys": [], "key": None, "ahead": None}
+        return {"now": now, "timeline": lc.timeline(), "keys": [], "key": lc.key(now),
+                "ahead": lc.analysed_to}
+
     def click_ready(self):
         """True when the click plays: always when set by hand, with Auto tempo once it has locked."""
         g = getattr(self, "beat_grid", None)
@@ -911,6 +954,7 @@ class Engine:
                 vi = [n for n, _, _ in STEMS].index("vocals")
                 seg[:, ns + 3:ns + 5] = split_vocals(stems[:, vi])[L:L + H + F]
                 self._track_silence(win[L:L + H], next_pos)
+                self._find_chords(stems[L:L + H], next_pos)
                 seg[:, -2] = self._click(stems, next_pos, L, H + F, music=win[L:L + H + F])[:, None]
                 self.bpm_log.append((next_pos, self.current_bpm() if self.click_ready() else None))
                 seg[:, -1] = win[L:L + H + F]
