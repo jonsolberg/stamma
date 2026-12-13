@@ -82,3 +82,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" dist/stamma_amd64.deb --clobber
+
+  test-newer-ubuntu:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stamma-linux
+      - name: Install the package and listen live to a test player
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ./stamma_amd64.deb pulseaudio python3-numpy
+          pulseaudio -D --exit-idle-time=-1
+          sleep 2
+          pactl load-module module-null-sink sink_name=speakers sink_properties=device.description=Speakers
+          pactl set-default-sink speakers
+          python3 -c "
+          import numpy as np, wave
+          sr = 44100; t = np.arange(sr * 120) / sr
+          x = (np.sin(2 * np.pi * 55 * t) * np.exp(-((t * 2) % 1) * 12)) * 0.5 + 0.2 * np.sin(2 * np.pi * 330 * t)
+          d = (np.stack([x, x], 1) * 32767).astype('<i2')
+          w = wave.open('test.wav', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(sr); w.writeframes(d.tobytes()); w.close()"
+          paplay --property=application.name=TestPlayer test.wav &
+          sleep 2
+          STAMMA_TEST_APP=TestPlayer QT_QPA_PLATFORM=offscreen stamma --selftest "$PWD/selftest.txt" || code=$?
+          cat selftest.txt
+          exit ${code:-0}
