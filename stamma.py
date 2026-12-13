@@ -76,7 +76,24 @@ DELAY_LABELS = {  # short label -> preset key in engine
 
 AUTO_STOP_SILENCE = 0.6  # seconds of (near) silence that end a song in an automatic recording
 VBCABLE_URL = "https://vb-audio.com/Cable/"
+LA_ANY = "Apps sent to Stämma"  # = linux_audio.ANY_APP
 MIXER_URI = "ms-settings:apps-volume"
+ON_LINUX = sys.platform.startswith("linux")
+
+
+def open_sound_settings():
+    """The place where apps' sound is routed: Windows' volume mixer, or on Linux
+    pavucontrol if it is installed, else the system's sound settings."""
+    if not ON_LINUX:
+        QDesktopServices.openUrl(QUrl(MIXER_URI))
+        return
+    import shutil
+    import subprocess
+    for cmd in (["pavucontrol", "--tab=1"], ["gnome-control-center", "sound"],
+                ["systemsettings", "kcm_pulseaudio"], ["xdg-open", "settings://sound"]):
+        if shutil.which(cmd[0]):
+            subprocess.Popen(cmd, start_new_session=True)
+            return
 FONTS = '"Segoe UI Variable Text", "Segoe UI", "Inter", sans-serif'
 
 
@@ -1069,12 +1086,16 @@ class MainWindow(QWidget):
         self.banner.setObjectName("banner")
         bl = QHBoxLayout(self.banner)
         bl.setContentsMargins(14, 10, 10, 10)
-        btxt = QLabel("Stämma listens to your music through the free VB-CABLE virtual audio "
+        btxt = QLabel("Stämma listens to your music through PipeWire or PulseAudio, but neither "
+                      "answers. Install pipewire-pulse or pulseaudio-utils (pactl) and open Stämma "
+                      "again." if ON_LINUX else
+                      "Stämma listens to your music through the free VB-CABLE virtual audio "
                       "cable, which isn't installed yet. Install it, restart Windows and "
                       "open Stämma again.")
         btxt.setObjectName("bannerText")
         btxt.setWordWrap(True)
         bget = QPushButton("Get VB-CABLE")
+        bget.setVisible(not ON_LINUX)
         bget.setCursor(Qt.PointingHandCursor)
         bget.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(VBCABLE_URL)))
         bl.addWidget(btxt, 1)
@@ -1302,12 +1323,14 @@ class MainWindow(QWidget):
                                     "Meant for computers with an NVIDIA graphics card.")
         self.quality_box.setCurrentText(self.settings.get("quality", "Standard")
                                         if self.settings.get("quality") in QUALITY_PRESETS else "Standard")
-        mixer = QPushButton("Volume mixer")
+        mixer = QPushButton("Sound settings" if ON_LINUX else "Volume mixer")
         mixer.setIcon(make_icon("sliders", MUTED, 15))
         mixer.setIconSize(QSize(15, 15))
-        mixer.setToolTip("Open the Windows volume mixer to send an app's sound to CABLE Input")
+        mixer.setToolTip("Open the sound settings, to send an app's sound to Stämma yourself"
+                         if ON_LINUX else
+                         "Open the Windows volume mixer to send an app's sound to CABLE Input")
         mixer.setCursor(Qt.PointingHandCursor)
-        mixer.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(MIXER_URI)))
+        mixer.clicked.connect(open_sound_settings)
         pl.addWidget(mixer, 1, 4)
         pl.setColumnStretch(0, 4)
         pl.setColumnStretch(1, 4)
@@ -1369,6 +1392,8 @@ class MainWindow(QWidget):
         except Exception:
             E.log(traceback.format_exc())
             return False
+        if E.LINUX:  # an app that is quiet right now is still a fine choice: it's moved when it plays
+            self._keep_app(cur_in)
         for box, items, cur in ((self.in_box, self.inputs, cur_in), (self.out_box, self.outputs, cur_out)):
             names = [n for _, n in items]
             box.blockSignals(True)
@@ -1377,22 +1402,40 @@ class MainWindow(QWidget):
             if cur in names:
                 box.setCurrentText(cur)
             box.blockSignals(False)
-        self.banner.setVisible(not any("CABLE Output" in n for _, n in self.inputs))
+        self.banner.setVisible(not self._can_listen())
         return True
 
+    def _can_listen(self):
+        return E.LINUX if ON_LINUX else any("CABLE Output" in n for _, n in self.inputs)
+
+    def _keep_app(self, app):
+        if app and self.inputs and app not in [n for _, n in self.inputs]:
+            self.inputs.append((self.inputs[0][0], app))
+
     def _fill_devices(self):
+        if ON_LINUX:  # left over from a Stämma that didn't close properly: give the sound back
+            try:
+                import linux_audio
+                if linux_audio.available():
+                    linux_audio.remove_sink()
+            except Exception:
+                E.log(traceback.format_exc())
         try:
             self.inputs, self.outputs, default_out = E.list_devices()
         except Exception as e:
             E.log(traceback.format_exc())
             self.inputs, self.outputs, default_out = [], [], None
             self._set_status(f"Could not list sound devices: {e}")
+        s_in, s_out = self.settings.get("input"), self.settings.get("output")
+        if E.LINUX:
+            self._keep_app(s_in)
         in_names = [n for _, n in self.inputs]
         out_names = [n for _, n in self.outputs]
         self.in_box.addItems(in_names)
         self.out_box.addItems(out_names)
         cable = next((n for n in in_names if "CABLE Output" in n), None)
-        s_in, s_out = self.settings.get("input"), self.settings.get("output")
+        if E.LINUX:  # the first app playing, else "Apps sent to Stämma"
+            cable = in_names[1] if len(in_names) > 1 else (in_names[0] if in_names else None)
         if s_in in in_names:
             self.in_box.setCurrentText(s_in)
         elif cable:
@@ -1401,8 +1444,11 @@ class MainWindow(QWidget):
             self.out_box.setCurrentText(s_out)
         elif default_out in out_names:
             self.out_box.setCurrentText(default_out)
-        self.banner.setVisible(cable is None)
-        if cable:
+        self.banner.setVisible(not self._can_listen())
+        if ON_LINUX:
+            self._set_status("Choose the app to listen to, press Start and play some music."
+                             if E.LINUX else "Stämma needs PipeWire or PulseAudio to listen.")
+        elif cable:
             self._set_status("Send your music to “CABLE Input” in the Windows volume mixer, "
                              "then press Start.")
         else:
@@ -1574,7 +1620,9 @@ class MainWindow(QWidget):
         elif not sound_in and not sound_out:
             self.notice.show_message(
                 "Waiting for music…",
-                "Press play in your music app.\nIts output must be set to “CABLE Input”.",
+                ("Press play in " + (self.in_box.currentText() if self.in_box.currentText() != LA_ANY
+                                     else "your music app") + "." if ON_LINUX else
+                 "Press play in your music app.\nIts output must be set to “CABLE Input”."),
                 None)
         else:
             self.notice.hide()
@@ -1663,10 +1711,13 @@ class MainWindow(QWidget):
         self.start_btn.setText("Starting…")
         self._set_pill("Starting", ACCENT)
 
+        listen_app, play_on = self.in_box.currentText(), self.out_box.currentText()
+
         def run():
             try:
                 self.engine.load_model(self.bridge.status.emit)
-                self.engine.start(in_idx, out_idx, hop, shifts)
+                self.engine.start(in_idx, out_idx, hop, shifts,
+                                  listen_app=listen_app, play_on=play_on)
                 self.bridge.started.emit()
             except Exception as e:
                 E.log(traceback.format_exc())
@@ -1720,9 +1771,16 @@ class MainWindow(QWidget):
                 return
             silent = now - max(e.last_input_sound, e.started_at)
             if silent > 3:
-                self._set_status("No sound is coming from “" + self.in_box.currentText() + "”. "
-                                 "Play some music, and in the Volume mixer set your music app's "
-                                 "output to “CABLE Input”.")
+                if ON_LINUX and self.in_box.currentText() == LA_ANY:
+                    self._set_status("No sound yet. In Sound settings, send your music app to "
+                                     "“Stämma”, or choose the app under Listen to.")
+                elif ON_LINUX:
+                    self._set_status("No sound is coming from " + self.in_box.currentText() +
+                                     ". Press play there.")
+                else:
+                    self._set_status("No sound is coming from “" + self.in_box.currentText() + "”. "
+                                     "Play some music, and in the Volume mixer set your music app's "
+                                     "output to “CABLE Input”.")
                 return
             self._update_pill()
             dev = "graphics card" if e.device == "cuda" else "processor"
@@ -1793,7 +1851,7 @@ class MainWindow(QWidget):
             QMessageBox.warning(self, APP_NAME, "Choose where to play.")
             return
         try:
-            e.start_playback(out_idx, song)
+            e.start_playback(out_idx, song, play_on=self.out_box.currentText())
         except Exception as ex:
             E.log(traceback.format_exc())
             QMessageBox.critical(self, APP_NAME, f"Could not play the song:\n\n{ex}")
@@ -2125,6 +2183,9 @@ class MainWindow(QWidget):
                 E.log(traceback.format_exc())
         self._save_settings()
         self.engine.stop()
+        if E.LINUX:  # remove Stämma's own output again
+            import linux_audio
+            linux_audio.remove_sink()
         super().closeEvent(ev)
 
 
@@ -2160,12 +2221,33 @@ def selftest(out_file):
         rec.discard()
         if sys.platform == "win32":  # song names from Windows' media controls are bundled
             assert media.NowPlaying(log=lambda m: None).available, "winrt is missing"
+        if ON_LINUX:
+            import jeepney  # noqa: F401  song names over D-Bus are bundled
+            import linux_audio
+            app = os.environ.get("STAMMA_TEST_APP")
+            if app:  # the build plays music from a test app: listen to it live
+                assert linux_audio.available(), "no PipeWire/PulseAudio"
+                ins, outs, default_out = E.list_devices()
+                assert app in [n for _, n in ins], ("app not found", ins)
+                eng.start(ins[0][0], outs[0][0], 3.0, listen_app=app, play_on=default_out)
+                t1 = time.time()
+                while time.time() - t1 < 90 and not eng.last_output_sound:
+                    time.sleep(0.5)
+                heard_in, heard_out = eng.last_input_sound > 0, eng.last_output_sound > 0
+                moved = [s for n, _, s in linux_audio.playing_apps() if n == app]
+                eng.stop()
+                back = [s for n, _, s in linux_audio.playing_apps() if n == app]
+                linux_audio.remove_sink()
+                assert heard_in and heard_out, ("live listening", heard_in, heard_out)
+                assert moved != back, ("app was not moved and back", moved, back)
+                msg_live = f" live={time.time() - t1:.0f}s"
         voc = E.split_vocals(y[:, 0])
         assert np.allclose(voc.sum(axis=1), y[:, 0], atol=1e-4)
         parts = E.split_guitar(y[:, 3])
         assert parts.shape == (E.SR * 7, 3, 2) and np.allclose(parts.sum(axis=1), y[:, 3], atol=1e-4)
         msg = (f"ok device={eng.device} shape={y.shape} finite={bool(np.isfinite(y).all())} "
                f"seconds={time.time() - t0:.1f}")
+        msg += locals().get("msg_live", "")
         code = 0 if y.shape == (E.SR * 7, len(STEMS), 2) and np.isfinite(y).all() else 1
     except Exception:
         msg, code = "fail\n" + traceback.format_exc(), 1
@@ -2186,9 +2268,13 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyleSheet(build_qss())
-    f = QFont("Segoe UI Variable Text")
-    f.setPointSizeF(9.5)
-    app.setFont(f)
+    if ON_LINUX:  # the desktop's own font; the .desktop file gives the window its icon
+        app.setDesktopFileName("stamma")
+        app.setWindowIcon(QIcon(E.resource_path("assets", "icon.png")))
+    else:
+        f = QFont("Segoe UI Variable Text")
+        f.setPointSizeF(9.5)
+        app.setFont(f)
     try:
         w = MainWindow()
     except Exception as e:

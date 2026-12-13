@@ -1,0 +1,84 @@
+name: Build Linux package
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to rebuild the package for (e.g. v1.12.0). Leave empty to only build."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04   # the oldest Ubuntu it should run on
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libportaudio2 libasound2-plugins pulseaudio pulseaudio-utils \
+            libxcb-cursor0 libegl1 libxkbcommon-x11-0 fakeroot dbus-x11
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt pyinstaller pillow
+
+      - name: Download the AI model
+        run: python tools/fetch_model.py model
+
+      - name: Build app
+        run: pyinstaller --noconfirm stamma.spec
+
+      - name: Self-test the built app, listening live to a test player
+        run: |
+          pulseaudio -D --exit-idle-time=-1
+          sleep 2
+          pactl load-module module-null-sink sink_name=speakers sink_properties=device.description=Speakers
+          pactl set-default-sink speakers
+          python - <<'PY'
+          import numpy as np, soundfile as sf
+          sr = 44100; t = np.arange(sr * 120) / sr
+          beat = (np.sin(2 * np.pi * 55 * t) * np.exp(-((t * 2) % 1) * 12)) * 0.5
+          tone = 0.2 * np.sin(2 * np.pi * 330 * t) * (np.sin(np.pi * t / 4) ** 2)
+          x = beat + tone
+          sf.write("test.wav", np.stack([x, x], 1), sr)
+          PY
+          paplay --property=application.name=TestPlayer test.wav &
+          sleep 2
+          STAMMA_TEST_APP=TestPlayer QT_QPA_PLATFORM=offscreen dist/Stamma/Stamma --selftest "$PWD/selftest.txt" || code=$?
+          cat selftest.txt
+          exit ${code:-0}
+
+      - name: Build package
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then TAG="${{ github.event.release.tag_name }}"; else TAG="${{ inputs.tag }}"; fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          VERSION="${TAG#v}"
+          installer/linux/build-deb.sh "${VERSION:-0.0.0~dev}"
+
+      - name: Check that the package installs
+        run: |
+          sudo apt-get install -y -q ./dist/stamma_amd64.deb
+          test -x /opt/stamma/Stamma && test -f /usr/share/applications/stamma.desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stamma-linux
+          path: dist/stamma_amd64.deb
+
+      - name: Attach the package to the release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/stamma_amd64.deb --clobber

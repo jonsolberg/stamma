@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Stämma
+Comment=Hear each instrument in any song on your computer
+Exec=/opt/stamma/Stamma
+Icon=stamma
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+StartupWMClass=stamma

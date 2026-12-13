@@ -1,5 +1,6 @@
-# PyInstaller build spec for Stämma (Windows). Run: pyinstaller stamma.spec
+# PyInstaller build spec for Stämma (Windows and Linux). Run: pyinstaller stamma.spec
 import glob
+import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = [("assets", "assets"), ("LICENSE", ".")]
@@ -10,10 +11,12 @@ hiddenimports = [
     "demucs.apply", "demucs.hf", "demucs.htdemucs", "demucs.hdemucs", "demucs.demucs",
     "demucs.transformer", "demucs.spec", "demucs.states", "demucs.utils",
     "safetensors", "safetensors.torch", "yaml", "soundfile", "lameenc", "ableton", "tempo", "export", "media", "songfile", "mutagen",
+    "linux_audio",
 ]
+WINDOWS = sys.platform == "win32"
 
-try:  # song names from Windows' media controls (optional)
-    hiddenimports += collect_submodules("winrt")
+try:  # song names: Windows' media controls, or MPRIS over D-Bus on Linux (optional)
+    hiddenimports += collect_submodules("winrt" if WINDOWS else "jeepney")
     hiddenimports += collect_submodules("mutagen")
 except Exception:
     pass
@@ -25,14 +28,19 @@ a = Analysis(
     excludes=["tkinter", "matplotlib", "IPython", "pandas", "notebook", "pytest"],
     noarchive=False,
 )
+if not WINDOWS:
+    # Linux: PortAudio and ALSA come from the system (the .deb depends on them), so ALSA's
+    # PulseAudio plugin always matches the library that loads it
+    a.binaries = [b for b in a.binaries
+                  if not b[0].split("/")[-1].startswith(("libasound.so", "libportaudio.so"))]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
     name="Stamma",
-    icon="assets/stamma.ico",
+    icon="assets/stamma.ico" if WINDOWS else None,
     console=False,
     upx=False,
-    version="installer/version_info.txt",
+    version="installer/version_info.txt" if WINDOWS else None,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="Stamma", upx=False)

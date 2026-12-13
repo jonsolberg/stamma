@@ -120,7 +120,10 @@ LATENCY_PRESETS = {
     "Safe (about 8 s)": 6.0,
 }
 
-SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "Stamma")
+if sys.platform == "win32":
+    SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "Stamma")
+else:  # Linux: ~/.config/stamma
+    SETTINGS_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "stamma")
 SETTINGS_FILE = os.path.join(SETTINGS_DIR, "settings.json")
 LOG_FILE = os.path.join(SETTINGS_DIR, "stamma.log")
 
@@ -473,8 +476,15 @@ class Engine:
         self.gvec = np.asarray(gvec, np.float32)
 
     # -- streaming -------------------------------------------------------------
-    def start(self, in_dev, out_dev, hop_seconds, shifts=0):
+    def start(self, in_dev, out_dev, hop_seconds, shifts=0, listen_app=None, play_on=None):
+        """listen_app / play_on: on Linux, the app to listen to and the output to play on
+        (names as list_devices gives them); in_dev and out_dev are then PortAudio's "pulse"."""
         import sounddevice as sd
+        if LINUX:
+            import linux_audio as la
+            self.router = la.Router(listen_app, log=log)
+            self.router.start()
+            la.use_devices(source=la.MONITOR, sink=linux_sink(play_on))
         self.hop = int(hop_seconds * SR)
         self.fade = int(FADE * SR)
         self.right = int(RIGHT_CTX * SR)
@@ -526,8 +536,11 @@ class Engine:
             raise
 
     # -- playing a saved song ----------------------------------------------------------
-    def start_playback(self, out_dev, song):
+    def start_playback(self, out_dev, song, play_on=None):
         """Play a saved song (songfile.Song) through the mixer instead of listening live."""
+        if LINUX:
+            import linux_audio as la
+            la.use_devices(sink=linux_sink(play_on))
         import sounddevice as sd
         self.song = song
         self.play_index = 0
@@ -680,6 +693,12 @@ class Engine:
         self.stop_recording()
         self.running = False
         self.file_mode = False
+        router, self.router = getattr(self, "router", None), None
+        if router is not None:  # Linux: the app goes back to where it played before
+            try:
+                router.stop()
+            except Exception:
+                log(traceback.format_exc())
         for s in (self.in_stream, self.out_stream):
             if s is not None:
                 try:
@@ -913,6 +932,37 @@ class Engine:
 # Devices
 # ---------------------------------------------------------------------------
 
+# Linux: PipeWire/PulseAudio through PortAudio's "pulse" device; what to listen to is an app
+LINUX = False
+_LINUX_SINKS = {}  # output name shown -> PulseAudio sink name
+
+
+def linux_sink(label):
+    return _LINUX_SINKS.get(label)
+
+
+def _linux_devices(sd):
+    """Inputs are the apps playing sound right now (plus 'Apps sent to Stämma'),
+    outputs are the real speakers and headphones."""
+    import linux_audio as la
+    devs = sd.query_devices()
+    pulse = next((i for i, d in enumerate(devs) if d["name"] == "pulse"), None)
+    if pulse is None:
+        pulse = next((i for i, d in enumerate(devs) if d["name"] == "default"), None)
+    if pulse is None:
+        return [], [], None
+    ins = [(pulse, la.ANY_APP)] + [(pulse, name) for name, _, _ in la.playing_apps()]
+    _LINUX_SINKS.clear()
+    outs = []
+    for name, desc in la.sinks():
+        label = desc if desc not in _LINUX_SINKS else f"{desc} ({name})"
+        _LINUX_SINKS[label] = name
+        outs.append((pulse, label))
+    d = la.default_sink()
+    default_out = next((l for l, n in _LINUX_SINKS.items() if n == d), None)
+    return ins, outs, default_out
+
+
 def list_devices(refresh=False):
     """Return (inputs, outputs, default_out_name) as lists of (index, name).
 
@@ -926,6 +976,12 @@ def list_devices(refresh=False):
             sd._initialize()
         except Exception:
             log(traceback.format_exc())
+    global LINUX
+    if sys.platform.startswith("linux"):
+        import linux_audio as la
+        LINUX = la.available()
+        if LINUX:
+            return _linux_devices(sd)
     devices = sd.query_devices()
     apis = sd.query_hostapis()
     # On Windows the MME API resamples for us, so 44.1 kHz always works.
