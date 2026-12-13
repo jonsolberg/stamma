@@ -938,7 +938,7 @@ class MainActivity : Activity() {
             // made-up chords: a bar each of C, G, A minor and F
             val bar = 4 * 60.0 / bpm
             val prog = listOf(Chord(0, ""), Chord(7, ""), Chord(9, "m"), Chord(5, ""))
-            val segs = (0 until (60 / bar).toInt()).map { i -> ChordSeg(i * bar, (i + 1) * bar, prog[i % 4]) }
+            val segs = (0 until (60 / bar).toInt() / 4 * 4 - 3).map { i -> ChordSeg(i * bar, (i + 1) * bar, prog[i % 4]) }
             val json = File(dir, Library.CHORDS).apply { writeText(SongChords(segs, Harmony.findKeys(segs), true).toJson()) }
             Song("$title $bpm BPM", parts.mapIndexed { i, p ->
                 val f = File(dir, "%02d %s %d BPM.wav".format(i + 1, p, bpm))

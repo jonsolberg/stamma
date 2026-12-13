@@ -151,7 +151,11 @@ class ChordView(ctx: Context, private val colors: Colors) : View(ctx) {
             var t = text(s.chord)
             val room = box.width() - 12 * d
             while (t.isNotEmpty() && paint.measureText(t) > room) t = t.dropLast(1)
-            c.drawText(t, x0 + 6 * d, (top + bottom) / 2 + 5 * d, paint)
+            // the name stays clear of the line that marks now
+            val nowX = xAt(now)
+            var tx = x0 + 6 * d
+            if (here && nowX + 4 * d > tx && nowX < x1 - paint.measureText(t) - 6 * d) tx = nowX + 6 * d
+            c.drawText(t, tx, (top + bottom) / 2 + 5 * d, paint)
         }
         // key changes
         paint.textSize = 9 * d
