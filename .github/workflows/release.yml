@@ -1,0 +1,28 @@
+name: Publish release
+
+# Publishes a release for the version in engine.py and builds its files. A release made with the
+# Actions token doesn't start the other workflows, so they are started here with the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "Release notes"
+        required: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          V=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' engine.py)
+          TAG="v$V"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Stämma $V" --notes "$NOTES"
+          for w in build.yml build-linux.yml android.yml; do gh workflow run "$w" --ref main -f tag="$TAG"; done
