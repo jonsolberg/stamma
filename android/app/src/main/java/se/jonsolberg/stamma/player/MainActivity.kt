@@ -447,16 +447,22 @@ class MainActivity : Activity() {
 
     /** Buttons at the bottom of a card: the last one is the main one. */
     private fun actions(box: LinearLayout, d: Dialog, vararg items: Pair<String, (() -> Unit)?>) {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        // more than two buttons: one under the other, full width, so no word is cut or wrapped
+        val stacked = items.size > 2
+        val row = LinearLayout(this).apply {
+            orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL; gravity = Gravity.END
+        }
         items.forEachIndexed { i, (text, act) ->
             val main = i == items.size - 1
             val b = label(text, 14f, if (main) DARK_TEXT else TEXT, true).apply {
                 gravity = Gravity.CENTER
                 background = round(if (main) ACCENT else CARD_HI, 20)
                 setPadding(dp(18), 0, dp(18), 0)
+                maxLines = 1
                 setOnClickListener { d.dismiss(); act?.invoke() }
             }
-            row.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { leftMargin = dp(8) })
+            row.addView(b, if (stacked) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = if (i == 0) 0 else dp(8) }
+                else LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { leftMargin = dp(8) })
         }
         box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
     }
@@ -504,7 +510,6 @@ class MainActivity : Activity() {
 
     private fun menu(anchor: View) = popup(anchor,
         getString(R.string.reset_mix) to { resetMix() },
-        getString(R.string.theme) to { chooseTheme() },
         getString(R.string.language) to { chooseLanguage() },
         getString(R.string.about) to { about() })
 
