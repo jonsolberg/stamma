@@ -6,9 +6,9 @@
 
 *Stämma* is Swedish for one part in a piece of music, as in *basstämma* (the bass part).
 
-<p align="center"><img src="docs/screenshot.png" width="560" alt="Stämma on Windows: a mixer channel per part"> <img src="docs/android-mixer.png" width="160" alt="Stämma Player on Android"></p>
+<p align="center"><img src="docs/screenshot.png" width="560" alt="Stämma on Windows: a mixer channel per part, and the chords"> <img src="docs/android-mixer.png" width="160" alt="Stämma Player on Android"></p>
 
-1. **Listen** – play Spotify, YouTube or any app on your PC and hear it split as it plays, with a click that follows the band.
+1. **Listen** – play Spotify, YouTube or any app on your PC and hear it split as it plays, with a click that follows the band and the chords as they come.
 2. **Save** – keep the mix and every part, named after the song with its BPM and sorted by album, plus a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig. A music file can be split without playing it.
 3. **Practise** – play the parts in Stämma on the PC or in **Stämma Player** on your phone: mute, solo, loop and slow down. Or open them in **[Side B](https://github.com/jonsolberg/Side-B)**, my Android portastudio, and record your own part on top.
 
@@ -25,7 +25,7 @@
 
 The AI ([Demucs](https://github.com/adefossez/demucs), `htdemucs_6s`) needs to hear a little ahead, so **live sound is 3–8 seconds behind the music**.
 
-<p align="center"><img src="docs/screenshot-song.png" width="440" alt="Playing a saved song"> <img src="docs/save-dialog.png" width="280" alt="Saving a recording"></p>
+<p align="center"><img src="docs/screenshot-song.png" width="440" alt="Playing a saved song, with its chords and a key change"> <img src="docs/save-dialog.png" width="280" alt="Saving a recording"></p>
 
 ## Installation
 
