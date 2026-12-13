@@ -2135,6 +2135,33 @@ class MainWindow(QWidget):
 
         threading.Thread(target=run, daemon=True).start()
 
+    def _queue_chords(self, paths, labels):
+        """A saved recording's chords are found in the background (not while listening live,
+        where the separation needs the computer), so they are in its folder and zip for the phone."""
+        files = [p for p in paths if p.lower().endswith(songfile.AUDIO)]
+        if not files or not harmony.model_available():
+            return
+        if getattr(self, "_chord_queue", None) is None:
+            import queue
+            self._chord_queue = queue.Queue()
+            threading.Thread(target=self._chord_worker, daemon=True).start()
+        self._chord_queue.put((files, labels))
+
+    def _chord_worker(self):
+        while True:
+            files, labels = self._chord_queue.get()
+            folder = os.path.dirname(files[0])
+            while self.engine.running and not self.engine.file_mode:
+                time.sleep(5)
+            if harmony.load(folder):
+                continue
+            try:
+                song = songfile.load_song(files, labels)
+                tracks = {E.TRACKS[i]: x.astype(np.float32) / 32768 for i, x in song.tracks.items()}
+                harmony.save(folder, harmony.analyse(tracks, E.SR))
+            except Exception:
+                E.log(traceback.format_exc())
+
     def _chords_ready(self, song, result):
         e = self.engine
         if not e.file_mode or getattr(e, "song", None) is not song:
@@ -2403,6 +2430,7 @@ class MainWindow(QWidget):
         folder = self.rec_folder()
         if getattr(rec, "album", ""):  # songs from the same album together
             folder = os.path.join(folder, rec.album)
+        labels = self._labels()
 
         def finish():
             paths, error = export.save(
@@ -2419,6 +2447,7 @@ class MainWindow(QWidget):
             if err:
                 msg += " · " + err
             self.bridge.saved.emit(msg)
+            self._queue_chords(paths, labels)
 
         threading.Thread(target=finish, daemon=True).start()
 

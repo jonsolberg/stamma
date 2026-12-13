@@ -19,7 +19,8 @@ class Part(val fileName: String, val uri: Uri) {
     val label: String get() = Library.label(fileName)
 }
 
-class Song(val name: String, val parts: List<Part>) {
+/** [chords]: the chords.json Stämma saved with the song, if there is one. */
+class Song(val name: String, val parts: List<Part>, val chords: Uri? = null) {
     /** Identifies the song between sessions (for its cached audio and its mixer settings). */
     val key: String get() = (name + "|" + parts.joinToString("|") { it.uri.toString() }).hashCode().toUInt().toString(16)
     val bpm: Float? get() = Library.bpmOf(name) ?: parts.firstNotNullOfOrNull { Library.bpmOf(it.fileName) }
@@ -28,12 +29,12 @@ class Song(val name: String, val parts: List<Part>) {
 
     fun toJson() = JSONObject().put("name", name).put("parts", JSONArray().apply {
         parts.forEach { put(JSONObject().put("file", it.fileName).put("uri", it.uri.toString())) }
-    })
+    }).apply { chords?.let { put("chords", it.toString()) } }
 
     companion object {
         fun fromJson(o: JSONObject) = Song(o.getString("name"), o.getJSONArray("parts").let { a ->
             (0 until a.length()).map { a.getJSONObject(it).let { p -> Part(p.getString("file"), Uri.parse(p.getString("uri"))) } }
-        })
+        }, o.optString("chords").takeIf { it.isNotEmpty() }?.let { Uri.parse(it) })
     }
 }
 
@@ -42,6 +43,7 @@ class Song(val name: String, val parts: List<Part>) {
  * a zip of either, or audio files picked one by one (also from Google Drive).
  */
 object Library {
+    const val CHORDS = "chords.json"
     private val AUDIO = setOf("wav", "flac", "mp3", "m4a", "aac", "ogg", "opus")
     val BPM = Regex("""(\d{2,3}(?:\.\d)?) BPM""")
 
@@ -61,17 +63,19 @@ object Library {
     fun fromFiles(ctx: Context, uris: List<Uri>): List<Song> {
         val songs = ArrayList<Song>()
         val parts = ArrayList<Part>()
+        var chords: Uri? = null
         for (u in uris) {
             val n = displayName(ctx, u) ?: continue
             when {
                 n.lowercase().endsWith(".zip") -> songs += fromZip(ctx, u, n)
                 isAudio(n) -> parts += Part(n, u)
+                n.equals(CHORDS, true) -> chords = u
             }
         }
         if (parts.isNotEmpty()) {
             val name = if (parts.size == 1) parts[0].fileName.substringBeforeLast('.')
             else parts.firstNotNullOfOrNull { BPM.find(it.fileName)?.value }?.let { "Stämma $it" } ?: "Stämma"
-            songs += Song(name, parts.sortedBy { it.fileName })
+            songs += Song(name, parts.sortedBy { it.fileName }, chords)
         }
         return songs
     }
@@ -84,7 +88,9 @@ object Library {
             val kids = children(ctx, tree, docId)
             val audio = kids.filter { !it.isDir && isAudio(it.name) && !it.name.startsWith(".") }
                 .map { Part(it.name, DocumentsContract.buildDocumentUriUsingTree(tree, it.id)) }
-            if (audio.isNotEmpty()) songs += Song(name, audio.sortedBy { it.fileName })
+            val chords = kids.firstOrNull { !it.isDir && it.name.equals(CHORDS, true) }
+                ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it.id) }
+            if (audio.isNotEmpty()) songs += Song(name, audio.sortedBy { it.fileName }, chords)
             if (depth < 2) kids.filter { it.isDir && !it.name.startsWith(".") }.sortedBy { it.name }
                 .forEach { walk(it.id, it.name, depth + 1) }
         }
@@ -97,6 +103,7 @@ object Library {
         val dir = File(ctx.filesDir, "zips/${System.currentTimeMillis()}").apply { mkdirs() }
         val base = zipName.substringBeforeLast('.')
         val byFolder = LinkedHashMap<String, MutableList<Part>>()
+        val chordsIn = HashMap<String, Uri>()
         ctx.contentResolver.openInputStream(zip)!!.use { input ->
             ZipInputStream(input.buffered(1 shl 16)).use { z ->
                 while (true) {
@@ -109,6 +116,12 @@ object Library {
                         out.parentFile?.mkdirs()
                         out.outputStream().use { z.copyTo(it, 1 shl 16) }
                         byFolder.getOrPut(folder) { ArrayList() }.add(Part(name, Uri.fromFile(out)))
+                    } else if (!e.isDirectory && name.equals(CHORDS, true) && !path.contains("..")) {
+                        val folder = path.substringBeforeLast('/', "")
+                        val out = File(dir, path)
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { z.copyTo(it, 1 shl 16) }
+                        chordsIn[folder] = Uri.fromFile(out)
                     }
                     z.closeEntry()
                 }
@@ -116,7 +129,7 @@ object Library {
         }
         if (byFolder.isEmpty()) dir.deleteRecursively()
         return byFolder.map { (folder, parts) ->
-            Song(if (folder.isEmpty()) base else folder.substringAfterLast('/'), parts.sortedBy { it.fileName })
+            Song(if (folder.isEmpty()) base else folder.substringAfterLast('/'), parts.sortedBy { it.fileName }, chordsIn[folder])
         }
     }
 

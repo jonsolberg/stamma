@@ -329,7 +329,38 @@ def save(folder, result):
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
     os.replace(path + ".tmp", path)
+    _add_to_zip(folder, path)
     return path
+
+
+def _add_to_zip(folder, path):
+    """The zip saved for the phone next to the song folder gets the chords too."""
+    import zipfile
+    z = os.path.normpath(folder) + ".zip"
+    if not os.path.isfile(z):
+        return
+    arc = os.path.basename(os.path.normpath(folder)) + "/" + CHORDS_FILE
+    try:
+        with zipfile.ZipFile(z) as zf:
+            names = zf.namelist()
+        if arc not in names:
+            with zipfile.ZipFile(z, "a", zipfile.ZIP_STORED) as zf:
+                zf.write(path, arc)
+            return
+        tmp = z + ".tmp"  # replace the old chords: copy the zip without them
+        with zipfile.ZipFile(z) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as dst:
+            for info in src.infolist():
+                if info.filename != arc:
+                    with src.open(info) as f_in, dst.open(info, "w") as f_out:
+                        while True:
+                            b = f_in.read(1 << 20)
+                            if not b:
+                                break
+                            f_out.write(b)
+            dst.write(path, arc)
+        os.replace(tmp, z)
+    except (OSError, zipfile.BadZipFile):
+        pass
 
 
 def load(folder):

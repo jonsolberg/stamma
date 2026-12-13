@@ -18,7 +18,7 @@
 - **Click** that follows the band, or tap or type a BPM
 - **Record** each song as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig; **Auto** records a whole set
 - **Split a music file** without playing it
-- **Practise on the phone** in Stämma Player (mute, solo, loop, slow down) or [Side B](https://github.com/jonsolberg/Side-B)
+- **Practise on the phone** in Stämma Player (mute, solo, loop, slow down, with the chords) or [Side B](https://github.com/jonsolberg/Side-B)
 - Runs on the processor, or faster on an NVIDIA graphics card ([see below](#graphics-card-version-nvidia))
 
 ## Installation
@@ -34,7 +34,7 @@ To listen normally again, set the app's output back to *Default*. With Bluetooth
 
 **Ubuntu:** `sudo apt install ./stamma_amd64.deb`, pick the app under **Listen to** and press **Start**. No cable needed.
 
-**Android:** install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) and open a song folder, album folder or zip (save with *Also as one .zip*). With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/tactus).
+**Android:** install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) and open a song folder, album folder or zip (save with *Also as one .zip*). Tap a chord to play from it, long-press it to repeat it. With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/tactus).
 
 ## Usage
 

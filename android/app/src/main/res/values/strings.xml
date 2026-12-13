@@ -11,7 +11,7 @@
     <string name="close">Close</string>
     <string name="reset_mix">Reset the mixer</string>
     <string name="about">About</string>
-    <string name="about_text">Plays the parts Stämma split a song into – vocals, bass, keys, guitar, drums and more – so you can turn each one up, down or off and play along.\n\nM mutes a part, S plays only the soloed parts (long-press S for just that one). Loop start and Loop end repeat a part; the speed changes the tempo without changing the pitch (tap the percentage for 100 %).\n\nFree and open source (GPL v3), by Jon Solberg.</string>
+    <string name="about_text">Plays the parts Stämma split a song into – vocals, bass, keys, guitar, drums and more – so you can turn each one up, down or off and play along. Above the transport you see the chords: tap one to play from it, long-press to repeat it, tap the chord name to show numbers in the key.\n\nM mutes a part, S plays only the soloed parts (long-press S for just that one). Loop start and Loop end repeat a part; the speed changes the tempo without changing the pitch (tap the percentage for 100 %).\n\nFree and open source (GPL v3), by Jon Solberg.</string>
     <string name="support">❤️ Support me</string>
     <string name="no_file_app">No app for picking files was found</string>
     <string name="finding">Looking for songs…</string>
@@ -29,4 +29,5 @@
     <string name="loop_end">Loop\nend</string>
     <string name="loop_title">Repeat a part</string>
     <string name="loop_explain">1. Play the song and tap Loop start where the part begins.\n2. Tap Loop end where it ends. The part now repeats until you stop.\n3. Repeat turns the repeating off and on. Long-press it to clear the loop.\n\nTip: slow it down with − and + and mute your own instrument.</string>
+    <string name="chords_finding">Finding the chords…</string>
 </resources>

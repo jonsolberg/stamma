@@ -59,6 +59,9 @@ class MainActivity : Activity() {
     private lateinit var aBtn: TextView
     private lateinit var bBtn: TextView
     private lateinit var speedTxt: TextView
+    private lateinit var chordView: ChordView
+    /** Which song the chords being found are for (a newer song makes older results stale). */
+    @Volatile private var chordsFor: Song? = null
     private var dragging = false
     /** Run once when the next song has loaded (for the screenshots). */
     private var afterLoad: Runnable? = null
@@ -192,6 +195,15 @@ class MainActivity : Activity() {
         // transport
         transport = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = round(CARD, 20, if (dark) 0 else LINE) }
         transport.setPadding(dp(12), dp(10), dp(12), dp(12))
+        chordView = ChordView(this, ChordView.Colors(TEXT, MUTED, ACCENT, BG, CARD_HI)).apply {
+            visibility = View.GONE
+            swedish = Lang.shown(this@MainActivity) == "sv"
+            numbers = prefs.getBoolean("chord_numbers", false)
+            onNumbers = { prefs.edit().putBoolean("chord_numbers", it).apply() }
+            onSeek = { t -> player.seek(t * player.rate) }
+            onLoop = { seg -> loopChord(seg) }
+        }
+        transport.addView(chordView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)).apply { bottomMargin = dp(6) })
         val posRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         timeNow = label("0:00", 13f, MUTED)
         timeLen = label("0:00", 13f, MUTED)
@@ -305,6 +317,7 @@ class MainActivity : Activity() {
                 posBar.progress = if (len > 0) (player.pos * 1000 / len).toInt() else 0
             }
             timeLen.text = fmt(len.toDouble())
+            if (chordView.visibility == View.VISIBLE) chordView.tick(player.pos / player.rate)
             if (shownPlaying != player.playing) refreshPlay()
             val lv = player.levels
             meters.forEachIndexed { i, m -> m.set(if (player.playing) lv.getOrElse(i) { 0f } else 0f) }
@@ -339,6 +352,18 @@ class MainActivity : Activity() {
     private fun tellTactus() {
         val bpm = songs.getOrNull(current)?.bpm ?: return
         TactusLink.send(bpm * player.speed, "", player.playing)
+    }
+
+    /** Long-press on a chord: repeat it, or with a loop already on, stretch the loop to it. */
+    private fun loopChord(seg: ChordSeg) {
+        val a = (seg.start * player.rate).toInt(); val b = (seg.end * player.rate).toInt()
+        if (player.loopOn && player.loopA >= 0 && player.loopB > player.loopA) {
+            player.loopA = minOf(player.loopA, a); player.loopB = maxOf(player.loopB, b)
+        } else {
+            player.loopA = a; player.loopB = b; player.loopOn = true
+            player.seek(a.toDouble())
+        }
+        refreshLoop()
     }
 
     private fun refreshLoop() {
@@ -694,6 +719,7 @@ class MainActivity : Activity() {
                     saveLibrary()
                     showSong(song)
                     loadMix(song)
+                    loadChords(song, dir, tracks, rate)
                     if (play) { player.playing = true }
                     refreshPlay(); refreshLoop()
                     afterLoad?.let { r -> afterLoad = null; r.run() }
@@ -702,6 +728,78 @@ class MainActivity : Activity() {
                 handler.post { dlg.dismiss(); toast(getString(R.string.load_failed, e.message ?: e.toString())) }
             }
         }
+    }
+
+    /**
+     * The song's chords: the chords.json Stämma saved with it, else found here once from the
+     * bass and the chord instruments (kept with the song's cached audio).
+     */
+    private fun loadChords(song: Song, dir: File, tracks: List<Track>, rate: Int) {
+        chordsFor = song
+        chordView.chords = null
+        chordView.message = getString(R.string.chords_finding)
+        chordView.visibility = View.VISIBLE
+        Thread {
+            val cache = File(dir, Library.CHORDS)
+            var found: SongChords? = null
+            try {
+                song.chords?.let { u -> contentResolver.openInputStream(u)?.use { found = SongChords.fromJson(it.reader().readText()) } }
+            } catch (_: Exception) { }
+            if (found == null && cache.exists()) found = SongChords.fromJson(cache.readText())
+            if (found == null) {
+                try {
+                    val labels = tracks.map { it.name.lowercase() }
+                    val bassIdx = labels.indices.filter { labels[it] == "bass" }
+                    var harmIdx = labels.indices.filter { labels[it] in HARMONY || labels[it].startsWith("guitar") }
+                    if (harmIdx.isEmpty()) harmIdx = labels.indices.filter { labels[it] == "mix" }
+                    if (harmIdx.isEmpty()) harmIdx = labels.indices.toList()
+                    val harm = halfRate(tracks, harmIdx, filter = true)
+                    val bass = if (bassIdx.isEmpty()) null else halfRate(tracks, bassIdx, filter = false)
+                    if (chordsFor === song) {
+                        found = ChordFinder(rate / 2).find(harm, bass)
+                        cache.writeText(found!!.toJson())
+                    }
+                } catch (e: Throwable) { android.util.Log.w("StammaPlayer", "chords", e) }
+            }
+            val result = found
+            handler.post {
+                if (chordsFor !== song) return@post
+                chordView.message = ""
+                if (result == null || result.chords.none { it.chord != null }) chordView.visibility = View.GONE
+                else chordView.chords = result
+            }
+        }.apply { priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /** The parts [idx] mixed to mono at half the rate (with a low-pass first when [filter]). */
+    private fun halfRate(tracks: List<Track>, idx: List<Int>, filter: Boolean): FloatArray {
+        val frames = idx.maxOf { tracks[it].frames }
+        val out = FloatArray(frames / 2)
+        val k = 1f / (32768f * idx.size)
+        fun mono(f: Int): Float {
+            var s = 0
+            for (t in idx) { val tr = tracks[t]; if (f < tr.frames) s += tr.pcm.get(f * 2) + tr.pcm.get(f * 2 + 1) }
+            return s * k * 0.5f
+        }
+        if (!filter) {
+            for (o in out.indices) out[o] = (mono(o * 2) + mono(o * 2 + 1)) * 0.5f
+            return out
+        }
+        // a half-band low-pass (31 taps): mix once, then filter
+        val x = FloatArray(frames) { mono(it) }
+        val taps = 31; val half = taps / 2
+        val h = FloatArray(taps) { i ->
+            val m = i - half
+            val sinc = if (m == 0) 0.5 else kotlin.math.sin(Math.PI * 0.5 * m) / (Math.PI * m)
+            (sinc * (0.54 - 0.46 * kotlin.math.cos(2 * Math.PI * i / (taps - 1)))).toFloat()
+        }
+        for (o in out.indices) {
+            val c = o * 2
+            var s = 0f
+            for (i in 0 until taps) { val j = c + i - half; if (j in 0 until frames) s += x[j] * h[i] }
+            out[o] = s
+        }
+        return out
     }
 
     private fun findBar(v: ViewGroup): ProgressBar? {
@@ -837,11 +935,16 @@ class MainActivity : Activity() {
         val parts = listOf("Mix", "Lead vocal", "Backing vocals", "Bass", "Keys", "Guitar L", "Guitar C", "Guitar R", "Drums", "Other")
         val list = listOf("Morning Song" to 124, "Paper Boats" to 92, "Northbound" to 140).map { (title, bpm) ->
             val dir = File(album, "$title $bpm BPM").apply { mkdirs() }
+            // made-up chords: four bars each of A minor, F, C and G
+            val bar = 4 * 60.0 / bpm
+            val prog = listOf(Chord(9, "m"), Chord(5, ""), Chord(0, ""), Chord(7, ""))
+            val segs = (0 until (60 / bar).toInt()).map { i -> ChordSeg(i * bar, (i + 1) * bar, prog[i % 4]) }
+            val json = File(dir, Library.CHORDS).apply { writeText(SongChords(segs, Harmony.findKeys(segs), true).toJson()) }
             Song("$title $bpm BPM", parts.mapIndexed { i, p ->
                 val f = File(dir, "%02d %s %d BPM.wav".format(i + 1, p, bpm))
                 demoWav(f, i, bpm)
                 Part(f.name, Uri.fromFile(f))
-            })
+            }, Uri.fromFile(json))
         }
         songs = list
         player.onEnd = null
@@ -886,6 +989,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        val HARMONY = setOf("keys", "other", "guitar")
         const val REQ_TREE = 1
         const val REQ_FILES = 2
     }
