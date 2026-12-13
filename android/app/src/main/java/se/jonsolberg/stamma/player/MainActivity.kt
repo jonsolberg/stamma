@@ -935,9 +935,9 @@ class MainActivity : Activity() {
         val parts = listOf("Mix", "Lead vocal", "Backing vocals", "Bass", "Keys", "Guitar L", "Guitar C", "Guitar R", "Drums", "Other")
         val list = listOf("Morning Song" to 124, "Paper Boats" to 92, "Northbound" to 140).map { (title, bpm) ->
             val dir = File(album, "$title $bpm BPM").apply { mkdirs() }
-            // made-up chords: four bars each of A minor, F, C and G
+            // made-up chords: a bar each of C, G, A minor and F
             val bar = 4 * 60.0 / bpm
-            val prog = listOf(Chord(9, "m"), Chord(5, ""), Chord(0, ""), Chord(7, ""))
+            val prog = listOf(Chord(0, ""), Chord(7, ""), Chord(9, "m"), Chord(5, ""))
             val segs = (0 until (60 / bar).toInt()).map { i -> ChordSeg(i * bar, (i + 1) * bar, prog[i % 4]) }
             val json = File(dir, Library.CHORDS).apply { writeText(SongChords(segs, Harmony.findKeys(segs), true).toJson()) }
             Song("$title $bpm BPM", parts.mapIndexed { i, p ->
