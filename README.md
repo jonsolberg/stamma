@@ -12,7 +12,7 @@
 2. **Save** – keep the mix and every part, named after the song with its BPM and sorted by album, plus a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig. A music file can be split without playing it.
 3. **Practise** – play the parts in Stämma on the PC or in **Stämma Player** on your phone: mute, solo, loop and slow down. Or open them in **[Side B](https://github.com/jonsolberg/Side-B)**, my Android portastudio, and record your own part on top.
 
-> **Download:** **[Stämma for Windows](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** (Windows 10/11, 64-bit) · **[Stämma Player for Android](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** (Android 8 or later)
+> **Download:** **[Stämma for Windows](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** (Windows 10/11, 64-bit) · **[Stämma for Ubuntu](https://github.com/jonsolberg/stamma/releases/latest/download/stamma_amd64.deb)** (22.04 or later) · **[Stämma Player for Android](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** (Android 8 or later)
 
 ## Features
 
@@ -34,6 +34,8 @@ The AI ([Demucs](https://github.com/adefossez/demucs), `htdemucs_6s`) needs to h
 4. In Stämma, set **Listen to** to *CABLE Output* and **Play on** to your headphones or speakers, then press **Start**.
 
 To listen normally again, set the music app's output back to *Default*.
+
+**Ubuntu (22.04 or later):** no cable needed. Download [stamma_amd64.deb](https://github.com/jonsolberg/stamma/releases/latest/download/stamma_amd64.deb) and install it with `sudo apt install ./stamma_amd64.deb`. In Stämma, pick the app under **Listen to** (it shows the apps playing sound) and your speakers or headphones under **Play on**, then press **Start**. Stämma moves the app's sound to itself while it listens and back when you stop. Runs on the processor.
 
 **Android:** install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) (allow installing from your browser or file app), then open a song folder, an album folder, the part files or a zip – also from Google Drive. Save songs with *Also as one .zip* to send them easily. With a Garmin watch, the song's tempo and play/stop go to [Tactus](https://github.com/jonsolberg/tactus), so you feel the beat on your wrist.
 
