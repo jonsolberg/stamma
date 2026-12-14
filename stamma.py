@@ -323,6 +323,8 @@ QPushButton#seg {{ border-radius: 0; padding: 7px 14px; }}
 QPushButton#segL {{ border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: none; }}
 QPushButton#segR {{ border-top-left-radius: 0; border-bottom-left-radius: 0; }}
 QPushButton#segL:checked, QPushButton#segR:checked {{ background: {rgba(ACCENT, 0.16)}; border-color: {rgba(ACCENT, 0.6)}; color: {ACCENT}; }}
+QPushButton#segL:checked {{ border-right: 1px solid {rgba(ACCENT, 0.6)}; }}
+QPushButton#segL:checked + QPushButton#segR {{ border-left: none; }}
 QPushButton#rec:checked {{ background: {rgba(RED, 0.18)}; border-color: {rgba(RED, 0.7)}; color: {RED}; }}
 QComboBox#small {{ min-width: 0; padding: 6px 8px; }}
 QPushButton#mini {{ padding: 5px 4px; font-size: 11px; }}
