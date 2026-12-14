@@ -26,7 +26,7 @@ import time
 import traceback
 
 import numpy as np
-from PySide6.QtCore import Qt, QEvent, QTimer, QObject, Signal, QUrl, QRectF, QPointF, QSize, QStandardPaths
+from PySide6.QtCore import Qt, QEvent, QTimer, QPropertyAnimation, QEasingCurve, QAbstractAnimation, QObject, Signal, QUrl, QRectF, QPointF, QSize, QStandardPaths
 from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPixmap, QPalette,
                            QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoubleSpinBox,
@@ -1984,6 +1984,9 @@ class ChordSheet(QWidget):
         self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         self.scroll.setWidget(self.view)
         self.scroll.verticalScrollBar().actionTriggered.connect(self._scrolled)
+        self._anim = QPropertyAnimation(self.scroll.verticalScrollBar(), b"value", self)
+        self._anim.setDuration(450)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self.scroll.viewport().installEventFilter(self)
         body = QHBoxLayout()
         body.setSpacing(10)
@@ -2063,7 +2066,7 @@ class ChordSheet(QWidget):
         self._user_scrolled = time.monotonic()  # leave the scrolling to the user for a while
 
     def eventFilter(self, obj, ev):
-        if ev.type() in (QEvent.Wheel, QEvent.MouseButtonPress):  # the user scrolls or clicks in the sheet
+        if ev.type() == QEvent.Wheel:  # the user scrolls the sheet
             self._scrolled()
         return False
 
@@ -2169,13 +2172,42 @@ class ChordSheet(QWidget):
             self._content = (len(tl), tl[-1][1] if tl else None)
             self._built, self._grid = t, grid
             self._build(tl, grid, e.file_mode)
-        if self.view.set_now(st["now"] if st else None) and self.view.current >= 0 \
-                and t - self._user_scrolled > 5.0:
-            r = self.view.cell(self.view.current)
-            sb = self.scroll.verticalScrollBar()
-            top, h = sb.value(), self.scroll.viewport().height()
-            if r.top() < top or r.bottom() > top + h:  # only when the bar heard now is out of sight
-                sb.setValue(int(max(r.top() - self.view.GAP - (self.view.ROW_H + self.view.GAP), 0)))
+        self.view.set_now(st["now"] if st else None)
+        self._follow(st["now"] if st else None, t)
+
+    def _follow(self, now, t):
+        """Keep the row heard now in sight with at least the next row below it. The sheet moves
+        in the middle of a bar, not as a bar (and often a chord) starts, and glides there."""
+        v = self.view
+        cur = v.current
+        if cur < 0 or now is None or t - self._user_scrolled < 5.0:
+            return
+        per = getattr(v, "per_row", v.PER_ROW)
+        pitch = v.ROW_H + v.GAP
+        row = cur // per
+        sb = self.scroll.verticalScrollBar()
+        anim = self._anim
+        top = anim.endValue() if anim.state() == QAbstractAnimation.Running else sb.value()
+        h = self.scroll.viewport().height()
+        rows_seen = max(int((h - v.GAP) // pitch), 1)
+        row_top = v.GAP + row * pitch
+        ahead_bottom = row_top + min(2, rows_seen) * pitch  # this row and the next
+        lost = row_top + v.ROW_H < top or row_top > top + h  # out of sight (after a seek)
+        if not lost and row_top >= top and ahead_bottom <= top + h:
+            return
+        if not lost:
+            a, b = v.items[cur][0], v.items[cur][1]
+            frac = (now - a) / (b - a) if b > a else 0.5
+            if not 0.4 <= frac <= 0.75:  # wait for the middle of the bar
+                return
+        want = row - 1 if rows_seen >= 3 else row  # one row of what has been, the rest to come
+        target = int(min(max(want * pitch, 0), sb.maximum()))
+        if target == top:
+            return
+        anim.stop()
+        anim.setStartValue(sb.value())
+        anim.setEndValue(target)
+        anim.start()
 
     def _build(self, tl, grid, file_mode):
         segs = [s for s in tl if s[2] is not None]
