@@ -1499,8 +1499,8 @@ class Fretboard(QWidget):
         self.scale = None   # (root, intervals)
         self.chord = set()
         self.spell = harmony.MIXED
-        self.setMinimumHeight(150)
-        self.setMinimumWidth(520)
+        self.setMinimumHeight(220)
+        self.setMinimumWidth(560)
 
     def set(self, scale, chord, spell):
         if (scale, chord, spell) != (self.scale, self.chord, self.spell):
@@ -1511,36 +1511,47 @@ class Fretboard(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        left, right, top, bot = 34, 12, 14, 24
+        left, right, top, bot = 34, 14, 16, 34
         fw = (w - left - right) / (self.FRETS + 0.6)  # fret 0 (open) gets a narrower column
         sx = lambda f: left + (0.3 if f == 0 else f + 0.1) * fw  # where a note on fret f sits
         dy = (h - top - bot) / 5
         sy = lambda s: top + s * dy  # s = 0: high e at the top, as in tab
         nut = left + 0.6 * fw
-        p.setPen(QPen(QColor(LINE_HI), 1))
+        end = left + (self.FRETS + 0.6) * fw
+        # the neck, a shade lighter than the panel, with its inlays
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#2C3139"))
+        p.drawRoundedRect(QRectF(nut, sy(0) - dy * 0.45, end - nut, 5 * dy + dy * 0.9), 4, 4)
+        p.setBrush(QColor("#3C424D"))
+        mid = (sy(0) + sy(5)) / 2
+        for fr in (3, 5, 7, 9, 15):
+            p.drawEllipse(QPointF(sx(fr), mid), 5, 5)
+        p.drawEllipse(QPointF(sx(12), mid - dy), 5, 5)
+        p.drawEllipse(QPointF(sx(12), mid + dy), 5, 5)
+        p.setPen(QPen(QColor("#6E7686"), 1.5))
         for f in range(1, self.FRETS + 1):
             x = left + (f + 0.6) * fw
-            p.drawLine(QPointF(x, top), QPointF(x, sy(5)))
-        p.setPen(QPen(QColor(MUTED), 3))
-        p.drawLine(QPointF(nut, top - 2), QPointF(nut, sy(5) + 2))
+            p.drawLine(QPointF(x, sy(0) - dy * 0.45), QPointF(x, sy(5) + dy * 0.45))
+        p.setPen(QPen(QColor("#E3E6EB"), 4))
+        p.drawLine(QPointF(nut, sy(0) - dy * 0.45), QPointF(nut, sy(5) + dy * 0.45))
         for s in range(6):
-            p.setPen(QPen(QColor(DIM), 1 + s * 0.25))
-            p.drawLine(QPointF(nut, sy(s)), QPointF(left + (self.FRETS + 0.6) * fw, sy(s)))
-        f = QFont(self.font()); f.setPixelSize(10); f.setBold(True); p.setFont(f)
-        p.setPen(QColor(DIM))
+            p.setPen(QPen(QColor("#A9B1BE"), 1 + s * 0.35))
+            p.drawLine(QPointF(nut, sy(s)), QPointF(end, sy(s)))
+        f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); p.setFont(f)
+        p.setPen(QColor(MUTED))
         for fr in (3, 5, 7, 9, 12, 15):
-            p.drawText(QRectF(sx(fr) - 12, h - bot + 4, 24, 16), Qt.AlignCenter, str(fr))
+            p.drawText(QRectF(sx(fr) - 12, sy(5) + dy * 0.45 + 3, 24, 16), Qt.AlignCenter, str(fr))
         tuning = list(reversed(harmony.GUITAR_TUNING))  # high e first
+        p.setPen(QColor(TEXT))
         for s, open_pc in enumerate(tuning):
-            p.setPen(QColor(MUTED))
-            p.drawText(QRectF(0, sy(s) - 8, left - 14, 16), Qt.AlignRight | Qt.AlignVCenter,
+            p.drawText(QRectF(0, sy(s) - 8, left - 16, 16), Qt.AlignRight | Qt.AlignVCenter,
                        self.spell[open_pc])
         if not self.scale:
             return
         root, ivs = self.scale
         notes = {(root + i) % 12 for i in ivs}
-        r = min(dy * 0.42, fw * 0.42, 10)
-        f.setPixelSize(max(int(r * 1.05), 8)); p.setFont(f)
+        r = min(dy * 0.40, fw * 0.36, 14)
+        f.setPixelSize(max(int(r * 0.95), 9)); p.setFont(f)
         for s, open_pc in enumerate(tuning):
             for fr in range(self.FRETS + 1):
                 pc = (open_pc + fr) % 12
@@ -1549,16 +1560,19 @@ class Fretboard(QWidget):
                     continue
                 c = QPointF(sx(fr), sy(s))
                 if in_scale:
-                    p.setPen(QPen(QColor(GREEN if in_chord else (ACCENT if pc == root else LINE_HI)),
-                                  2 if in_chord else 1))
-                    p.setBrush(QColor(ACCENT) if pc == root else QColor(CARD_HI))
+                    if in_chord:  # a note of the chord heard now: a green ring around it
+                        p.setPen(QPen(QColor(GREEN), 2.5))
+                        p.setBrush(Qt.NoBrush)
+                        p.drawEllipse(c, r + 3, r + 3)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(ACCENT) if pc == root else QColor("#DDE1E7"))
                     p.drawEllipse(c, r, r)
-                    p.setPen(QColor(BG) if pc == root else QColor(TEXT))
-                    p.drawText(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), Qt.AlignCenter, self.spell[pc])
+                    p.setPen(QColor("#15171B"))
+                    p.drawText(QRectF(c.x() - r - 2, c.y() - r, 2 * r + 4, 2 * r), Qt.AlignCenter, self.spell[pc])
                 else:  # a chord note outside the scale: small and hollow
-                    p.setPen(QPen(QColor(GREEN), 1.5))
-                    p.setBrush(Qt.NoBrush)
-                    p.drawEllipse(c, r * 0.45, r * 0.45)
+                    p.setPen(QPen(QColor(GREEN), 2))
+                    p.setBrush(QColor("#2C3139"))
+                    p.drawEllipse(c, r * 0.5, r * 0.5)
         p.end()
 
 
@@ -1721,8 +1735,8 @@ class ChordSheet(QWidget):
         sl.addWidget(self.why)
         self.board = Fretboard()
         sl.addWidget(self.board)
-        legend = QLabel("Filled: the root  ·  Ringed green: notes of the chord heard now (small rings: "
-                        "chord notes outside the scale)")
+        legend = QLabel("Orange: the root  ·  Green ring: a note of the chord heard now  ·  Small green circle: "
+                        "a chord note outside the scale")
         legend.setObjectName("status")
         sl.addWidget(legend)
         lay.addWidget(solo)
@@ -1733,7 +1747,7 @@ class ChordSheet(QWidget):
         self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         self.scroll.setWidget(self.view)
         lay.addWidget(self.scroll, 1)
-        self.resize(900, 640)
+        self.resize(980, 720)
 
     def label(self, chord):
         return self.panel.label(chord, self.spell, self.key)
