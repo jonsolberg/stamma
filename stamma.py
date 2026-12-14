@@ -1491,6 +1491,44 @@ class ChordPanel(QFrame):
         self._update_solo(st, spell, key)
 
 
+def rounded_outline(path, radius):
+    """A path of straight edges (a union of rectangles) with its corners rounded."""
+    out = QPainterPath()
+    for poly in path.simplified().toFillPolygons():
+        pts = [QPointF(q) for q in poly]
+        if len(pts) > 1 and pts[0] == pts[-1]:
+            pts.pop()
+        clean = []  # leave out repeated points and points on a straight line
+        for q in pts:
+            if clean and (q - clean[-1]).manhattanLength() < 0.01:
+                continue
+            clean.append(q)
+        changed = True
+        while changed and len(clean) > 3:
+            changed = False
+            for i in range(len(clean)):
+                a, b, c = clean[i - 1], clean[i], clean[(i + 1) % len(clean)]
+                if abs((b.x() - a.x()) * (c.y() - b.y()) - (b.y() - a.y()) * (c.x() - b.x())) < 0.01:
+                    del clean[i]
+                    changed = True
+                    break
+        n = len(clean)
+        if n < 3:
+            continue
+
+        def toward(a, b, d):
+            v = b - a
+            ln = (v.x() ** 2 + v.y() ** 2) ** 0.5
+            return a + v * (min(d, ln / 2) / ln) if ln else a
+        out.moveTo(toward(clean[0], clean[1], radius))
+        for i in range(1, n + 1):
+            prev, v, nxt = clean[i - 1], clean[i % n], clean[(i + 1) % n]
+            out.lineTo(toward(v, prev, radius))
+            out.quadTo(v, toward(v, nxt, radius))
+        out.closeSubpath()
+    return out
+
+
 class Fretboard(QWidget):
     """A guitar neck, frets 0–17, with the notes of a scale: the root orange, the notes of the
     chord heard now ringed in green (small green circles: chord notes outside the scale). The
@@ -1660,7 +1698,7 @@ class Fretboard(QWidget):
             fill.setAlphaF(0.14 if sel is not None else 0.0)
             p.setBrush(fill if sel is not None else Qt.NoBrush)
             p.setPen(QPen(col, 2.2))
-            p.drawPath(path.simplified())
+            p.drawPath(rounded_outline(path, 9))
         f.setPixelSize(max(int(r * 0.95), 9)); p.setFont(f)
         for s, open_pc in enumerate(tuning):
             for fr in range(self.FRETS + 1):
