@@ -2214,21 +2214,27 @@ class ChordSheet(QWidget):
         return self.panel.label(chord, self.spell, self.key)
 
     def _set_shapes(self, chords):
-        """One card per chord of the song: its name and guitar shape."""
+        """One card per guitar shape of the song: its name(s) and the shape. Chords played with
+        the same shape (D and D/F♯ here) share a card."""
         # within a song the cards only grow: a chord found once keeps its card (re-reading the
         # chords as the song plays could otherwise take one away and put it back, and the
         # columns would keep changing)
-        known = [c for c, _, _ in self.cards] if not self._fresh_shapes else []
+        known = [c for cs, _, _ in self.cards for c in cs] if not self._fresh_shapes else []
         self._fresh_shapes = False
         chords = known + [c for c in chords if c not in known]
-        sig = [(c, self.label(c)) for c in chords]
-        if sig == [(c, n.text()) for c, _, n in self.cards]:
+        groups = {}  # shape -> chords, in the order they first come
+        for c in chords:
+            shape = harmony.guitar_shape(c)
+            key = ("shape", tuple(shape[0]), shape[1]) if shape else ("chord", c)
+            groups.setdefault(key, []).append(c)
+        sig = [(tuple(cs), "  ·  ".join(self.label(c) for c in cs)) for cs in groups.values()]
+        if sig == [(tuple(cs), n.text()) for cs, _, n in self.cards]:
             return
         for _, fr, _ in self.cards:
             fr.deleteLater()
         self.cards = []
         self._marked = None
-        for c, text in sig:
+        for cs, text in sig:
             fr = QFrame(self.shapes)
             v = QVBoxLayout(fr)
             v.setContentsMargins(10, 6, 10, 8)
@@ -2237,7 +2243,7 @@ class ChordSheet(QWidget):
             name.setStyleSheet("font-size: 16px; font-weight: 700; background: transparent; border: none;")
             v.addWidget(name)
             shape = ChordShape()
-            shape.set_chord(c)
+            shape.set_chord(cs[0])
             shape.setStyleSheet("background: transparent; border: none;")
             if shape.shape is None:
                 shape.hide()
@@ -2247,25 +2253,26 @@ class ChordSheet(QWidget):
                 v.addWidget(none)
             v.addWidget(shape, 0, Qt.AlignLeft)
             self._card_style(fr, name, False)
-            self.cards.append((c, fr, name))
+            self.cards.append((cs, fr, name))
         self.shapes.set_cards([fr for _, fr, _ in self.cards])
 
     def _card_style(self, fr, name, on):
         fr.setObjectName("card")
         fr.setStyleSheet(f"QFrame#card {{ background: {rgba(ACCENT, 0.14) if on else CARD_HI}; "
                          f"border: 1px solid {ACCENT if on else LINE}; border-radius: 10px; }}")
-        name.setStyleSheet(f"font-size: 16px; font-weight: 700; background: transparent; border: none; "
+        size = 16 if len(name.text()) <= 9 else 13  # two names on one card: a little smaller
+        name.setStyleSheet(f"font-size: {size}px; font-weight: 700; background: transparent; border: none; "
                            f"color: {ACCENT if on else TEXT};")
 
     def _mark_shape(self, chord):
         """Light the card of the chord heard now (a passing chord not on the sheet leaves it be)."""
         if chord is None or chord == self._marked:
             return
-        hit = [k for k, (c, _, _) in enumerate(self.cards) if c == chord]
+        hit = [k for k, (cs, _, _) in enumerate(self.cards) if chord in cs]
         if not hit:
             return
-        for k, (c, fr, name) in enumerate(self.cards):
-            if c == self._marked or k == hit[0]:
+        for k, (cs, fr, name) in enumerate(self.cards):
+            if self._marked in cs or k == hit[0]:
                 self._card_style(fr, name, k == hit[0])
         self._marked = chord
 
