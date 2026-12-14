@@ -76,6 +76,7 @@ GitHub Actions builds the Windows installer, the Ubuntu package and the Android 
 
 - [Demucs](https://github.com/adefossez/demucs) by Alexandre Défossez and Meta AI (MIT License): the music source separation model
 - [ChordNet](https://github.com/music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition) by Junyan Jiang, Ke Chen, Wei Li and Gus Xia, packaged as [lv-chordia](https://pypi.org/project/lv-chordia/) (MIT License): the chord recognition model; [librosa](https://librosa.org/) (ISC License)
+- [Beat This!](https://github.com/CPJKU/beat_this) by Francesco Foscarin, Jan Schlüter and Gerhard Widmer, JKU Linz (MIT License): the beat tracking model for the click
 - [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio: the virtual audio cable
 - [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/) (LGPL v3): the user interface
 - [PyTorch](https://pytorch.org/), [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) and [NumPy](https://numpy.org/)

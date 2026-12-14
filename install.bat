@@ -42,6 +42,7 @@ echo.
 echo Downloading the AI model ...
 "%VPY%" -c "from demucs.pretrained import get_model; get_model('htdemucs_6s')" || goto :fail
 "%VPY%" tools\fetch_chord_model.py model || goto :fail
+"%VPY%" tools\fetch_beat_model.py model || goto :fail
 
 echo.
 echo Done. Start the app with Stamma.bat

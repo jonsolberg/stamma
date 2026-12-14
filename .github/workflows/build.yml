@@ -35,6 +35,7 @@ jobs:
         run: |
           python tools/fetch_model.py model
           python tools/fetch_chord_model.py model
+          python tools/fetch_beat_model.py model
 
       - name: Build app
         run: pyinstaller --noconfirm stamma.spec

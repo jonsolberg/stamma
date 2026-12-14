@@ -7,6 +7,8 @@ datas = [("assets", "assets"), ("LICENSE", ".")]
 datas += [(f, "model") for f in glob.glob("model/*.yaml") + glob.glob("model/*.safetensors")]
 datas += [(f, "model/chords") for f in glob.glob("model/chords/*.safetensors")]
 datas += [("chordnet/submission_chord_list.txt", "chordnet"), ("chordnet/LICENSE-lv-chordia", "chordnet")]
+datas += [(f, "model/beats") for f in glob.glob("model/beats/*.safetensors") + glob.glob("model/beats/*.json")]
+datas += [("beatthis/LICENSE-beat-this", "beatthis")]
 datas += collect_data_files("demucs")
 datas += collect_data_files("librosa")  # its lazy-loaded modules are described in .pyi files
 
@@ -15,6 +17,7 @@ hiddenimports = [
     "demucs.transformer", "demucs.spec", "demucs.states", "demucs.utils",
     "safetensors", "safetensors.torch", "yaml", "soundfile", "lameenc", "ableton", "tempo", "export", "media", "songfile", "mutagen",
     "linux_audio", "harmony", "chordnet", "chordnet.complex_chord",
+    "beats", "beatthis", "beatthis.model", "beatthis.roformer", "einops", "rotary_embedding_torch",
     "librosa", "librosa.core", "librosa.core.constantq", "soxr",
 ]
 hiddenimports += collect_submodules("librosa")

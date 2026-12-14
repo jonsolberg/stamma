@@ -5,6 +5,8 @@ PySide6-Essentials>=6.6
 soundfile
 librosa>=0.10
 safetensors
+einops
+rotary-embedding-torch
 lameenc
 mutagen
 winrt-runtime; sys_platform == "win32"

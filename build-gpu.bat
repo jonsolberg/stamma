@@ -41,6 +41,7 @@ echo.
 echo Downloading the AI model ...
 "%VPY%" tools\fetch_model.py model || goto :fail
 "%VPY%" tools\fetch_chord_model.py model || goto :fail
+"%VPY%" tools\fetch_beat_model.py model || goto :fail
 
 echo.
 echo Building the app ...

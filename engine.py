@@ -252,6 +252,7 @@ class StemFifo:
 
 
 from tempo import BeatGrid, make_tick, make_accent  # noqa: E402
+import beats as beatfind  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Recording
@@ -519,7 +520,8 @@ class Engine:
         self.measured_latency = None
         self.last_output = time.monotonic()
         self.out_latency = 0.0
-        self.beat_grid = BeatGrid(SR)
+        # the click: beats found with AI when the model is there, else from the parts' rhythm
+        self.beat_grid = beatfind.LiveGrid(SR) if beatfind.available() else BeatGrid(SR)
         self.beat_grid.set_meter(getattr(self, "meter_choice", "Auto"))
         self.tick = make_tick(SR)
         self.accent = make_accent(SR)
@@ -535,6 +537,7 @@ class Engine:
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
         threading.Thread(target=self._ai_chords, daemon=True).start()
+        threading.Thread(target=self._beat_worker, daemon=True).start()
         try:
             self.in_stream = sd.InputStream(device=in_dev, samplerate=SR, channels=in_ch,
                                             dtype="float32", blocksize=BLOCK,
@@ -585,6 +588,8 @@ class Engine:
         self.play_pos = None
         self.play_lock = threading.Lock()
         self.running = True
+        if beatfind.available():
+            threading.Thread(target=self._song_beats, args=(song,), daemon=True).start()
         self.worker = threading.Thread(target=self._feed, daemon=True)
         self.worker.start()
         try:
@@ -857,12 +862,17 @@ class Engine:
         """Click audio for input positions [next_pos, next_pos + length)."""
         di = [n for n, _, _ in STEMS].index("drums")
         g = self.beat_grid
-        names = [n for n, _, _ in STEMS]
-        bass = stems[:, names.index("bass")].mean(axis=1)
-        harmony = stems[:, [names.index(n) for n in ("piano", "guitar", "other")]].sum(axis=1).mean(axis=1)
-        g.update(stems[:, di], next_pos - L, self.click_mode, self.manual_bpm, self.tap_anchor,
-                 bass=bass, harmony=harmony)
-        self.detected_bpm = g.tracker.bpm
+        if isinstance(g, beatfind.BeatList):  # beats from the AI model (found in their own thread)
+            if isinstance(g, beatfind.LiveGrid):
+                g.set_mode(self.click_mode, self.manual_bpm, self.tap_anchor)
+            self.detected_bpm = g.bpm
+        else:
+            names = [n for n, _, _ in STEMS]
+            bass = stems[:, names.index("bass")].mean(axis=1)
+            harmony = stems[:, [names.index(n) for n in ("piano", "guitar", "other")]].sum(axis=1).mean(axis=1)
+            g.update(stems[:, di], next_pos - L, self.click_mode, self.manual_bpm, self.tap_anchor,
+                     bass=bass, harmony=harmony)
+            self.detected_bpm = g.tracker.bpm
         if not self.click_ready():
             return np.zeros(length, np.float32)  # stay quiet until the tempo has settled
         out = g.render(next_pos, length, self.tick, self.accent)
@@ -935,6 +945,75 @@ class Engine:
                 log(traceback.format_exc())
                 time.sleep(2)
 
+    def beat_finder(self, big=False):
+        """The beat model (loaded once): the big one for saved songs and on a graphics card."""
+        name = "final0" if big or self.device != "cpu" else None
+        cache = self.__dict__.setdefault("_beat_finders", {})
+        if name not in cache:
+            cache[name] = beatfind.BeatFinder(self.device, name)
+        return cache[name]
+
+    BEAT_WINDOW = 12  # seconds of music the beat model hears each time, live
+
+    def _beat_worker(self):
+        """Live: the beat model hears the latest music every second or two (less often if the
+        computer is busy separating), and the click is steered onto what it hears."""
+        last, cost = -1, 0.3
+        while self.running and not self.file_mode:
+            g = self.beat_grid
+            if not isinstance(g, beatfind.LiveGrid):
+                time.sleep(0.5)
+                continue
+            end = self.ring.written
+            step = max(1.5 * SR, cost * 3 * SR)
+            if self.load > 0.9:
+                step = max(step, 4 * SR)
+            if end - last < step or end < 4 * SR:
+                time.sleep(0.05)
+                continue
+            last = end
+            try:
+                finder = self.beat_finder()
+                n = int(min(self.BEAT_WINDOW * SR, end))
+                mono = self.ring.read(end - n, n).mean(axis=1)
+                t0 = time.perf_counter()
+                b, d = finder.find(mono, SR)
+                cost = time.perf_counter() - t0
+                if self.beat_grid is g:
+                    g.update(b + (end - n), d + (end - n), end - n, end)
+            except Exception:
+                log(traceback.format_exc())
+                time.sleep(3)
+
+    def _song_beats(self, song):
+        """A saved song: its beats from beats.json, or heard once now by the beat model (and
+        kept there). Until then the click finds the beat the old way."""
+        try:
+            folder = getattr(song, "folder", None)
+            saved = beatfind.load(folder) if folder else None
+            if saved is None:
+                if E_ORIGINAL in song.tracks:
+                    mono = song.tracks[E_ORIGINAL].mean(axis=1).astype(np.float32) / 32768
+                else:
+                    mono = np.zeros(song.length, np.float32)
+                    for t, data in song.tracks.items():
+                        if t < len(STEMS):
+                            mono[:len(data)] += data.mean(axis=1) / 32768
+                finder = self.beat_finder(big=True)
+                b, d = finder.find(mono, SR)
+                saved = (b / SR, d / SR)
+                if folder:
+                    try:
+                        beatfind.save(folder, saved[0], saved[1], finder.name)
+                    except OSError:
+                        log(traceback.format_exc())
+            if self.running and self.file_mode and self.song is song and len(saved[0]) > 1:
+                g = beatfind.SongGrid(SR, saved[0] * SR, saved[1] * SR)
+                g.set_meter(getattr(self, "meter_choice", "Auto"))
+                self.beat_grid = g
+        except Exception:
+            log(traceback.format_exc())
+
     def _find_chords(self, stems, pos):
         """Live: chords in a newly separated block, found before it is heard."""
         lc = self.live_chords
@@ -973,6 +1052,8 @@ class Engine:
         g = getattr(self, "beat_grid", None)
         if g is None or g.anchor is None:
             return False
+        if isinstance(g, beatfind.BeatList):
+            return g.ready()
         return self.click_mode != "auto" or (g.locked and bool(g.fit_pts))
 
     def _work(self):
