@@ -1680,7 +1680,7 @@ class Fretboard(QWidget):
             p.drawText(QRectF(x0, y - 1, x1 - x0, 14), Qt.AlignCenter, f"{k + 1}")
         root, ivs = self.scale
         notes = {(root + i) % 12 for i in ivs}
-        r = min(dy * 0.40, fw * 0.38, 14)
+        r = min(dy * 0.40, dy / 2 - 5, fw * 0.38, 14)  # room for the ring of a chord note between the strings
         f.setPixelSize(max(int(r * 0.95), 9)); p.setFont(f)
         for s, open_pc in enumerate(tuning):
             for fr in range(self.FRETS + 1):
@@ -1694,10 +1694,10 @@ class Fretboard(QWidget):
                 if in_scale:
                     if in_chord:  # a note of the chord heard now: a bright ring, set off by a dark one
                         p.setBrush(Qt.NoBrush)
-                        p.setPen(QPen(QColor(BG), 3))
-                        p.drawEllipse(c, r + 2, r + 2)
-                        p.setPen(QPen(QColor("#FFFFFF"), 3))
-                        p.drawEllipse(c, r + 5, r + 5)
+                        p.setPen(QPen(QColor(BG), 2))
+                        p.drawEllipse(c, r + 1, r + 1)
+                        p.setPen(QPen(QColor("#FFFFFF"), 2.5))
+                        p.drawEllipse(c, r + 3, r + 3)
                     p.setPen(Qt.NoPen)
                     blue = self.blue is not None and pc == self.blue
                     own = [k for k in sorted(self.selected) if (5 - s, fr) in self.positions[k]]
@@ -1708,9 +1708,9 @@ class Fretboard(QWidget):
                             p.setBrush(QColor(POS_COLORS[k % len(POS_COLORS)]))
                             p.drawPie(box, 1440 - n * span, -span)
                         if pc == root:  # the root keeps a thick orange ring
-                            p.setPen(QPen(QColor(ACCENT), 4))
+                            p.setPen(QPen(QColor(ACCENT), 3.5))
                             p.setBrush(Qt.NoBrush)
-                            p.drawEllipse(c, r, r)
+                            p.drawEllipse(c, r - 1.75, r - 1.75)  # inside the note, clear of the white ring
                     else:
                         p.setBrush(QColor(ACCENT) if pc == root else QColor(BLUE_NOTE if blue else "#DDE1E7"))
                         p.drawEllipse(c, r, r)
