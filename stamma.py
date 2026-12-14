@@ -1544,6 +1544,7 @@ class Fretboard(QWidget):
         self.spell = harmony.MIXED
         self.positions = []  # per position: {(string 0 = low E, fret)}
         self.selected = set()  # positions switched on; none: all of the neck
+        self.touched = False   # positions picked by hand (else position 1 is on)
         self.blue = None      # the blues scale's ♭5, shown in blue
         self.on_position = lambda k: None
         self.setMinimumHeight(260)
@@ -1564,6 +1565,8 @@ class Fretboard(QWidget):
                     self.positions.append(cells)
                 self.blue = (root + 6) % 12 if base != ivs else None
             self.selected = {k for k in self.selected if k < len(self.positions)}
+            if not self.touched and self.positions:  # until positions are picked by hand: position 1
+                self.selected = {0}
             self.update()
         if (chord, spell) != (self.chord, self.spell):
             self.chord, self.spell = chord, spell
@@ -1571,6 +1574,7 @@ class Fretboard(QWidget):
 
     def toggle_position(self, k):
         """Switch a position on or off; None: all off (the whole neck)."""
+        self.touched = True
         if k is None:
             self.selected = set()
         elif k == "all":
