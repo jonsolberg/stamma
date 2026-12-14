@@ -761,10 +761,47 @@ _MOVABLE = {  # kind -> (string the root is on, shape relative to the root's fre
 
 def guitar_shape(chord):
     """(root, suffix, bass) -> a simple guitar shape: (frets low E..high e, barre fret or None),
-    or None. Open chords where there is one, else an E- or A-shape barre as low as it goes."""
+    or None. Open chords where there is one, else an E- or A-shape barre as low as it goes.
+    A slash chord gets its bass note on the low E or A string where the hand can reach it
+    (D/F♯: 2x0232, C/G: 332010, F/A: x03211); where it can't, the chord's own shape."""
     if chord is None:
         return None
-    root, sfx, _ = chord
+    root, sfx, bass = chord
+    shape = _chord_shape(root, sfx)
+    if shape is None or bass is None or bass % 12 == root % 12:
+        return shape
+    return _with_bass(shape, bass % 12) or shape
+
+
+def _with_bass(shape, bass):
+    frets, barre = shape
+    held = [f for f in frets if f > 0]
+    lo, hi = (min(held), max(held)) if held else (0, 0)
+    first = next((i for i, f in enumerate(frets) if f >= 0), 6)  # the lowest string played now
+    best = None
+    for s in (0, 1, 2):  # the bass on the low E, A or D string; the strings below it not played
+        f = (bass - GUITAR_TUNING[s]) % 12
+        if f > 0 and held and max(hi, f) - min(lo, f) > 3:
+            continue  # out of reach of the shape
+        stretch = 0 if f == 0 or not held or lo <= f <= hi else min(abs(f - lo), abs(f - hi))
+        if best is None or (stretch, s) < best[:2]:
+            best = (stretch, s, f)
+    if best is None:
+        return None
+    _, s, f = best
+    out = list(frets)
+    for i in range(s):
+        out[i] = -1
+    for i in range(s + 1, first):
+        out[i] = -1
+    out[s] = f
+    if s == 0 and first > 1:
+        out[1] = -1  # damped by the thumb or the bass finger
+    b = barre if barre is not None and sum(1 for x in out if x == barre) > 1 else None
+    return out, b
+
+
+def _chord_shape(root, sfx):
     kind = _SHAPE_KIND.get(sfx)
     if kind is None:
         return None
