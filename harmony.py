@@ -781,3 +781,135 @@ def guitar_shape(chord):
         if best is None or (fret or 0) < (best[1] or 0):
             best = (frets, fret)
     return best
+
+
+# -- soloing scales -----------------------------------------------------------------------
+
+SCALES = {  # name -> intervals from the root
+    "minor pentatonic": (0, 3, 5, 7, 10),
+    "blues scale": (0, 3, 5, 6, 7, 10),
+    "major pentatonic": (0, 2, 4, 7, 9),
+    "major scale": (0, 2, 4, 5, 7, 9, 11),
+    "mixolydian": (0, 2, 4, 5, 7, 9, 10),
+    "natural minor": (0, 2, 3, 5, 7, 8, 10),
+    "dorian": (0, 2, 3, 5, 7, 9, 10),
+}
+DOMINANT = {"7", "9", "11", "13", "7sus4"}
+_TONES = {"": (0, 4, 7), "m": (0, 3, 7), "7": (0, 4, 7, 10), "maj7": (0, 4, 7, 11), "m7": (0, 3, 7, 10),
+          "dim": (0, 3, 6), "aug": (0, 4, 8), "sus4": (0, 5, 7), "sus2": (0, 2, 7), "7sus4": (0, 5, 7, 10),
+          "9": (0, 4, 7, 10, 2), "maj9": (0, 4, 7, 11, 2), "m9": (0, 3, 7, 10, 2), "11": (0, 4, 7, 10, 5),
+          "13": (0, 4, 7, 10, 9), "dim7": (0, 3, 6, 9), "m7♭5": (0, 3, 6, 10), "6": (0, 4, 7, 9),
+          "m6": (0, 3, 7, 9), "m(maj7)": (0, 3, 7, 11), "5": (0, 7)}
+
+
+def chord_tones(chord):
+    """(root, suffix, bass) -> the pitch classes of the chord."""
+    if chord is None:
+        return set()
+    r, sfx, b = chord
+    fam = SUFFIX_FAMILY.get(sfx, "M")
+    iv = _TONES.get(sfx, (0, 3, 7) if fam == "m" else (0, 3, 6) if fam == "d" else (0, 4, 7))
+    out = {(r + i) % 12 for i in iv}
+    if b is not None:
+        out.add(b % 12)
+    return out
+
+
+def is_blues(timeline, tonic):
+    """Dominant 7th chords on I, IV and V for much of the song: a blues (or blues rock)."""
+    total = dom = home = 0.0
+    for a, b, c in timeline:
+        if c is None or b <= a:
+            continue
+        total += b - a
+        if c[1] in DOMINANT and (c[0] - tonic) % 12 in (0, 5, 7):
+            dom += b - a
+            if (c[0] - tonic) % 12 == 0:
+                home += b - a
+    return total > 0 and dom / total >= 0.35 and home > 0
+
+
+def solo_scales(timeline, key):
+    """Scales to solo with in the key, best first: [(name, root, intervals, why)]."""
+    if not key:
+        return []
+    tonic, minor = key
+    s = lambda n, why, root=tonic: (n, root, SCALES[n], why)
+    if minor:
+        out = [s("minor pentatonic", "the safe choice: five notes that fit every chord in a minor key"),
+               s("blues scale", "minor pentatonic with the ♭5 blue note for a bluesy edge"),
+               s("natural minor", "all seven notes of the key, for melodic lines")]
+        if any(c is not None and (c[0] - tonic) % 12 == 5 and SUFFIX_FAMILY.get(c[1], "M") == "M"
+               for _, _, c in timeline):  # a major IV in a minor key
+            out.append(s("dorian", "the major 6th fits the major IV chord heard in the song"))
+        return out
+    if is_blues(timeline, tonic):
+        return [s("minor pentatonic", "the classic blues and rock sound over all the chords"),
+                s("blues scale", "add the ♭5 blue note, as a passing note"),
+                s("major pentatonic", "sweeter, country or Allman Brothers style; mix it with the minor"),
+                s("mixolydian", "the notes of the I7 chord's own scale")]
+    return [s("major pentatonic", "the safe choice: five notes that fit every chord in a major key"),
+            s("major scale", "all seven notes of the key, for melodic lines"),
+            s("minor pentatonic", "the relative minor's pentatonic: same notes, new starting point",
+              (tonic + 9) % 12)]
+
+
+# -- the chord sheet ------------------------------------------------------------------------
+
+def simplify(timeline, min_len):
+    """The chords without the very short ones (often only the change from one chord to the
+    next): a chord shorter than min_len joins its neighbours. Same units as the timeline."""
+    segs = [[a, b, c] for a, b, c in timeline if b > a]
+    while True:
+        short = [(segs[i][1] - segs[i][0], i) for i in range(len(segs)) if segs[i][1] - segs[i][0] < min_len]
+        if not short or len(segs) < 2:
+            break
+        _, i = min(short)
+        prev = segs[i - 1] if i > 0 else None
+        nxt = segs[i + 1] if i + 1 < len(segs) else None
+        if prev and nxt and prev[2] == nxt[2]:
+            prev[1] = nxt[1]
+            del segs[i:i + 2]
+        elif prev and (nxt is None or prev[1] - prev[0] >= nxt[1] - nxt[0]):
+            prev[1] = segs[i][1]
+            del segs[i]
+        else:
+            nxt[0] = segs[i][0]
+            del segs[i]
+    out = []
+    for a, b, c in segs:  # the same chord twice in a row is one chord
+        if out and out[-1][2] == c and abs(out[-1][1] - a) < 1e-6 * max(abs(a), 1):
+            out[-1] = (out[-1][0], b, c)
+        else:
+            out.append((a, b, c))
+    return out
+
+
+def bars(timeline, beats, meter):
+    """The chords bar by bar. beats: beat positions, beats[0] on beat 1 of a bar. Each beat
+    gets the chord heard most during it. Returns [(start, end, [(chord, first beat, beats)])]."""
+    out = []
+    j = 0
+    per_beat = []
+    for i in range(len(beats) - 1):
+        a, b = beats[i], beats[i + 1]
+        while j < len(timeline) and timeline[j][1] <= a:
+            j += 1
+        best, most = None, 0.0
+        k = j
+        while k < len(timeline) and timeline[k][0] < b:
+            ov = min(b, timeline[k][1]) - max(a, timeline[k][0])
+            if ov > most and timeline[k][2] is not None:
+                best, most = timeline[k][2], ov
+            k += 1
+        per_beat.append(best)
+    for s in range(0, len(per_beat), meter):
+        chunk = per_beat[s:s + meter]
+        runs = []
+        for n, c in enumerate(chunk):
+            if runs and runs[-1][0] == c:
+                runs[-1][2] += 1
+            else:
+                runs.append([c, n, 1])
+        out.append((beats[s], beats[min(s + meter, len(beats) - 1)], [tuple(r) for r in runs]))
+    return out

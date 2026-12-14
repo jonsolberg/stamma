@@ -32,7 +32,8 @@ from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPix
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoubleSpinBox,
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
                                QMessageBox, QSizePolicy, QGraphicsDropShadowEffect,
-                               QDialog, QCheckBox, QLineEdit, QMenu, QFileDialog, QSlider)
+                               QDialog, QCheckBox, QLineEdit, QMenu, QFileDialog, QSlider,
+                               QScrollArea)
 
 import engine as E
 import export
@@ -1375,6 +1376,11 @@ class ChordPanel(QFrame):
         texts.setSpacing(2)
         texts.addWidget(self.next)
         texts.addWidget(self.key)
+        self.solo = QLabel()
+        self.solo.setObjectName("value")
+        self.solo.setToolTip("A scale to solo with in the key. Open the chord sheet for more scales "
+                             "and where the notes are on the guitar neck.")
+        texts.addWidget(self.solo)
         texts.addStretch()
         under.addLayout(texts, 1)
         left.addLayout(under)
@@ -1385,7 +1391,7 @@ class ChordPanel(QFrame):
         holder.setLayout(left)
         holder.setFixedWidth(250)
         left.setContentsMargins(0, 0, 0, 0)
-        for lbl in (self.now, self.next, self.key):
+        for lbl in (self.now, self.next, self.key, self.solo):
             lbl.setMinimumWidth(0)
             lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(holder)
@@ -1401,7 +1407,15 @@ class ChordPanel(QFrame):
         self.numbers.setToolTip("Show the chords as numbers in the key (Roman numerals)")
         self.numbers.toggled.connect(lambda _: self.refresh())
         side.addWidget(self.numbers)
+        self.sheet_btn = QPushButton("Sheet")
+        self.sheet_btn.setObjectName("toggle")
+        self.sheet_btn.setCursor(Qt.PointingHandCursor)
+        self.sheet_btn.setToolTip("The song's chords bar by bar, and scales to solo with")
+        self.sheet_btn.clicked.connect(self.open_sheet)
+        side.addWidget(self.sheet_btn)
         side.addStretch()
+        self.sheet = None
+        self._solo_sig = None
         self.circle = FifthsCircle(self)
         lay.addWidget(self.circle, 0, Qt.AlignVCenter)
         lay.addLayout(side)
@@ -1415,9 +1429,34 @@ class ChordPanel(QFrame):
             return harmony.roman(chord, *key)
         return harmony.name(chord, spell)
 
+    def open_sheet(self):
+        if self.sheet is None:
+            self.sheet = ChordSheet(self)
+        self.sheet.show()
+        self.sheet.raise_()
+        self.sheet.activateWindow()
+        self.refresh()
+
+    def _update_solo(self, st, spell, key):
+        tl = st["timeline"] if st else []
+        sig = (len(tl), key, spell)
+        if sig == self._solo_sig:
+            return
+        self._solo_sig = sig
+        sc = harmony.solo_scales(tl, key)
+        short = {"minor pentatonic": "min pent", "major pentatonic": "maj pent", "blues scale": "blues",
+                 "major scale": "major", "natural minor": "minor", "mixolydian": "mixolydian", "dorian": "dorian"}
+        self.solo.setText(("SOLO  " + (spell[sc[0][1]] + " " + short.get(sc[0][0], sc[0][0])).upper()) if sc else "")
+        self.solo.setToolTip((f"Solo with the {spell[sc[0][1]]} {sc[0][0]}: {sc[0][3]}. " if sc else "")
+                             + "Open the chord sheet for more scales and where the notes are on the neck.")
+
     def refresh(self):
         e = self.engine
         st = e.chord_state()
+        if self.sheet is not None and self.sheet.isVisible():
+            sp, k = self.spelling(st)
+            cur = harmony.chord_at(st["timeline"], st["now"])[0] if st and st["now"] is not None else None
+            self.sheet.refresh(st, sp, k, cur)
         self.lane.state = st
         self.lane.update()
         if st is None:
@@ -1426,6 +1465,8 @@ class ChordPanel(QFrame):
             self.now.setText("–")
             self.next.setText("Press Start, or open a saved song")
             self.key.setText("")
+            self.solo.setText("")
+            self._solo_sig = None
             return
         spell, key = self.spelling(st)
         cur, nxt = harmony.chord_at(st["timeline"], st["now"]) if st["now"] is not None else (None, None)
@@ -1445,6 +1486,333 @@ class ChordPanel(QFrame):
         else:
             self.next.setText("Listening for chords…" if not e.file_mode else "")
         self.key.setText(("KEY  " + harmony.key_name(*key).upper()) if key else "")
+        self._update_solo(st, spell, key)
+
+
+class Fretboard(QWidget):
+    """A guitar neck, frets 0–15, with the notes of a scale: the root filled, the other notes
+    outlined, and the notes of the chord heard now ringed in green (also those not in the scale)."""
+    FRETS = 15
+
+    def __init__(self):
+        super().__init__()
+        self.scale = None   # (root, intervals)
+        self.chord = set()
+        self.spell = harmony.MIXED
+        self.setMinimumHeight(150)
+        self.setMinimumWidth(520)
+
+    def set(self, scale, chord, spell):
+        if (scale, chord, spell) != (self.scale, self.chord, self.spell):
+            self.scale, self.chord, self.spell = scale, chord, spell
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        left, right, top, bot = 34, 12, 14, 24
+        fw = (w - left - right) / (self.FRETS + 0.6)  # fret 0 (open) gets a narrower column
+        sx = lambda f: left + (0.3 if f == 0 else f + 0.1) * fw  # where a note on fret f sits
+        dy = (h - top - bot) / 5
+        sy = lambda s: top + s * dy  # s = 0: high e at the top, as in tab
+        nut = left + 0.6 * fw
+        p.setPen(QPen(QColor(LINE_HI), 1))
+        for f in range(1, self.FRETS + 1):
+            x = left + (f + 0.6) * fw
+            p.drawLine(QPointF(x, top), QPointF(x, sy(5)))
+        p.setPen(QPen(QColor(MUTED), 3))
+        p.drawLine(QPointF(nut, top - 2), QPointF(nut, sy(5) + 2))
+        for s in range(6):
+            p.setPen(QPen(QColor(DIM), 1 + s * 0.25))
+            p.drawLine(QPointF(nut, sy(s)), QPointF(left + (self.FRETS + 0.6) * fw, sy(s)))
+        f = QFont(self.font()); f.setPixelSize(10); f.setBold(True); p.setFont(f)
+        p.setPen(QColor(DIM))
+        for fr in (3, 5, 7, 9, 12, 15):
+            p.drawText(QRectF(sx(fr) - 12, h - bot + 4, 24, 16), Qt.AlignCenter, str(fr))
+        tuning = list(reversed(harmony.GUITAR_TUNING))  # high e first
+        for s, open_pc in enumerate(tuning):
+            p.setPen(QColor(MUTED))
+            p.drawText(QRectF(0, sy(s) - 8, left - 14, 16), Qt.AlignRight | Qt.AlignVCenter,
+                       self.spell[open_pc])
+        if not self.scale:
+            return
+        root, ivs = self.scale
+        notes = {(root + i) % 12 for i in ivs}
+        r = min(dy * 0.42, fw * 0.42, 10)
+        f.setPixelSize(max(int(r * 1.05), 8)); p.setFont(f)
+        for s, open_pc in enumerate(tuning):
+            for fr in range(self.FRETS + 1):
+                pc = (open_pc + fr) % 12
+                in_scale, in_chord = pc in notes, pc in self.chord
+                if not in_scale and not in_chord:
+                    continue
+                c = QPointF(sx(fr), sy(s))
+                if in_scale:
+                    p.setPen(QPen(QColor(GREEN if in_chord else (ACCENT if pc == root else LINE_HI)),
+                                  2 if in_chord else 1))
+                    p.setBrush(QColor(ACCENT) if pc == root else QColor(CARD_HI))
+                    p.drawEllipse(c, r, r)
+                    p.setPen(QColor(BG) if pc == root else QColor(TEXT))
+                    p.drawText(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), Qt.AlignCenter, self.spell[pc])
+                else:  # a chord note outside the scale: small and hollow
+                    p.setPen(QPen(QColor(GREEN), 1.5))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawEllipse(c, r * 0.45, r * 0.45)
+        p.end()
+
+
+class SheetView(QWidget):
+    """The chords bar by bar, four bars to a row, the bar heard now lit with a line where in
+    it the music is. Without a steady beat: one box per chord. Clicking plays from there."""
+    PER_ROW, ROW_H, GAP = 4, 62, 8
+
+    def __init__(self, sheet):
+        super().__init__()
+        self.sheet = sheet
+        self.items = []    # bars: (start, end, [(chord, first beat, beats)]); or chords: (start, end, chord)
+        self.by_bar = True
+        self.meter = 4
+        self.now = None
+        self.current = -1
+        self.setCursor(Qt.PointingHandCursor)
+
+    def set_items(self, items, by_bar, meter):
+        self.items, self.by_bar, self.meter = items, by_bar, meter
+        self.per_row = self.PER_ROW if by_bar else 8
+        rows = (len(items) + self.per_row - 1) // self.per_row
+        self.setMinimumHeight(max(rows, 1) * (self.ROW_H + self.GAP) + self.GAP)
+        self.update()
+
+    def set_now(self, now):
+        self.now = now
+        cur = -1
+        if now is not None:
+            for i, it in enumerate(self.items):
+                if it[0] <= now < it[1]:
+                    cur = i
+                    break
+        changed = cur != self.current
+        self.current = cur
+        self.update()
+        return changed
+
+    def cell(self, i):
+        per = getattr(self, "per_row", self.PER_ROW)
+        cw = (self.width() - self.GAP * (per + 1)) / per
+        row, col = divmod(i, per)
+        return QRectF(self.GAP + col * (cw + self.GAP), self.GAP + row * (self.ROW_H + self.GAP), cw, self.ROW_H)
+
+    def mousePressEvent(self, ev):
+        for i in range(len(self.items)):
+            if self.cell(i).contains(ev.position()):
+                self.sheet.seek(self.items[i][0])
+                return
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        big = QFont(self.font()); big.setPixelSize(17); big.setBold(True)
+        small = QFont(self.font()); small.setPixelSize(10); small.setBold(True)
+        label = self.sheet.label
+        if not self.items:
+            p.setFont(big)
+            p.setPen(QColor(MUTED))
+            p.drawText(self.rect(), Qt.AlignCenter, "No chords yet")
+            return
+        for i, it in enumerate(self.items):
+            box = self.cell(i)
+            here = i == self.current
+            p.setPen(QPen(QColor(ACCENT if here else LINE), 1.5 if here else 1))
+            fill = QColor(ACCENT if here else CARD)
+            if here:
+                fill.setAlphaF(0.14)
+            p.setBrush(fill)
+            p.drawRoundedRect(box, 8, 8)
+            p.setFont(small)
+            p.setPen(QColor(DIM))
+            p.drawText(box.adjusted(7, 4, -6, 0), Qt.AlignTop | Qt.AlignLeft, str(i + 1))
+            if self.by_bar:
+                bw = box.width() / self.meter
+                for k in range(1, self.meter):  # the beats
+                    x = box.left() + k * bw
+                    p.setPen(QPen(QColor(LINE), 1))
+                    p.drawLine(QPointF(x, box.bottom() - 7), QPointF(x, box.bottom() - 3))
+                prev = None
+                for c, first, n in it[2]:
+                    part = QRectF(box.left() + first * bw, box.top(), n * bw, box.height())
+                    if first > 0:
+                        p.setPen(QPen(QColor(LINE_HI), 1))
+                        p.drawLine(QPointF(part.left(), box.top() + 16), QPointF(part.left(), box.bottom() - 10))
+                    text = label(c) if c is not None else ("" if prev is not None else "–")
+                    f = QFont(big)
+                    if len(it[2]) > 2:
+                        f.setPixelSize(13)
+                    p.setFont(f)
+                    fm = p.fontMetrics()
+                    while fm.horizontalAdvance(text) > part.width() - 6 and f.pixelSize() > 9:
+                        f.setPixelSize(f.pixelSize() - 1); p.setFont(f); fm = p.fontMetrics()
+                    p.setPen(QColor(ACCENT if here else (TEXT if c is not None else DIM)))
+                    p.drawText(part.adjusted(3, 6, -3, 0), Qt.AlignCenter, text)
+                    prev = c
+            else:
+                p.setFont(big)
+                p.setPen(QColor(ACCENT if here else TEXT))
+                p.drawText(box.adjusted(4, 6, -4, 0), Qt.AlignCenter, label(it[2]))
+                p.setFont(small)
+                p.setPen(QColor(DIM))
+                p.drawText(box.adjusted(6, 0, -7, -4), Qt.AlignBottom | Qt.AlignRight,
+                           f"{(it[1] - it[0]) / E.SR:.1f} s")
+            if here and self.now is not None and it[1] > it[0]:  # where in the bar
+                x = box.left() + (self.now - it[0]) / (it[1] - it[0]) * box.width()
+                p.setPen(QPen(QColor(ACCENT), 2))
+                p.drawLine(QPointF(x, box.top() + 3), QPointF(x, box.bottom() - 3))
+        p.end()
+
+
+class ChordSheet(QWidget):
+    """A window with the song's chords bar by bar and a scale to solo with in its key."""
+
+    def __init__(self, panel):
+        super().__init__(None, Qt.Window)
+        self.setObjectName("root")
+        self.setWindowTitle("Chord sheet – Stämma")
+        self.panel = panel
+        self.sig = None
+        self.scales = []
+        self.choice = 0
+        self.spell, self.key = harmony.MIXED, None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+        top = QHBoxLayout()
+        self.title = QLabel("Chord sheet")
+        self.title.setObjectName("title")
+        top.addWidget(self.title)
+        top.addStretch()
+        self.key_lbl = QLabel()
+        self.key_lbl.setObjectName("value")
+        top.addWidget(self.key_lbl)
+        lay.addLayout(top)
+        solo = QFrame()
+        solo.setObjectName("panel")
+        sl = QVBoxLayout(solo)
+        sl.setContentsMargins(14, 10, 14, 10)
+        sl.setSpacing(8)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        cap = QLabel("SOLO WITH")
+        cap.setObjectName("field")
+        row.addWidget(cap)
+        self.scale_btns = []
+        for i in range(4):
+            b = QPushButton()
+            b.setObjectName("toggle")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, i=i: self._pick(i))
+            b.hide()
+            row.addWidget(b)
+            self.scale_btns.append(b)
+        row.addStretch()
+        sl.addLayout(row)
+        self.why = QLabel()
+        self.why.setObjectName("status")
+        sl.addWidget(self.why)
+        self.board = Fretboard()
+        sl.addWidget(self.board)
+        legend = QLabel("Filled: the root  ·  Ringed green: notes of the chord heard now (small rings: "
+                        "chord notes outside the scale)")
+        legend.setObjectName("status")
+        sl.addWidget(legend)
+        lay.addWidget(solo)
+        self.view = SheetView(self)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        self.scroll.setWidget(self.view)
+        lay.addWidget(self.scroll, 1)
+        self.resize(900, 640)
+
+    def label(self, chord):
+        return self.panel.label(chord, self.spell, self.key)
+
+    def seek(self, pos):
+        e = self.panel.engine
+        if e.file_mode and e.running:
+            e.seek(max(pos / E.SR - 0.05, 0))
+
+    def _pick(self, i):
+        self.choice = i
+        for k, b in enumerate(self.scale_btns):
+            b.setChecked(k == i)
+        self._show_scale()
+
+    def _show_scale(self):
+        if not self.scales:
+            self.why.setText("The scale shows when the key is known.")
+            return
+        name, root, ivs, why = self.scales[min(self.choice, len(self.scales) - 1)]
+        self.why.setText(f"{self.spell[root]} {name}: " + " ".join(self.spell[(root + i) % 12] for i in ivs)
+                         + f"  –  {why}")
+
+    def refresh(self, st, spell, key, cur):
+        e = self.panel.engine
+        tl = st["timeline"] if st else []
+        self.spell, self.key = spell, key
+        self.key_lbl.setText(("KEY  " + harmony.key_name(*key).upper()) if key else "")
+        # the scales (only when the key or the chords change)
+        scales = harmony.solo_scales(tl, key)
+        if [s[:3] for s in scales] != [s[:3] for s in self.scales]:
+            self.scales = scales
+            if self.choice >= len(scales):
+                self.choice = 0
+            for k, b in enumerate(self.scale_btns):
+                if k < len(scales):
+                    b.setText(f"{spell[scales[k][1]]} {scales[k][0]}")
+                    b.setChecked(k == self.choice)
+                    b.show()
+                else:
+                    b.hide()
+            self._show_scale()
+        sc = self.scales[min(self.choice, len(self.scales) - 1)] if self.scales else None
+        self.board.set((sc[1], sc[2]) if sc else None, harmony.chord_tones(cur[2] if cur else None), spell)
+        # the sheet
+        g = getattr(e, "beat_grid", None)
+        grid = g if (g is not None and g.period and e.click_ready()) else None
+        sig = (len(tl), tuple(tl[-1][:2]) if tl else None, spell, key, self.panel.numbers.isChecked(),
+               (grid.period, grid.anchor, grid.anchor_k, grid.downbeat_k, grid.meter, len(grid.fit_pts))
+               if grid else None)
+        if sig != self.sig:
+            self.sig = sig
+            self._build(tl, grid)
+        if self.view.set_now(st["now"] if st else None) and self.view.current >= 0:
+            r = self.view.cell(self.view.current)
+            self.scroll.ensureVisible(int(r.center().x()), int(r.center().y()), 0, int(r.height()))
+
+    def _build(self, tl, grid):
+        segs = [s for s in tl if s[2] is not None]
+        if not segs:
+            self.view.set_items([], True, 4)
+            return
+        start, end = segs[0][0], segs[-1][1]
+        if grid is None:
+            self.view.set_items(harmony.simplify(segs, 1.0 * E.SR), False, 4)
+            return
+        clean = harmony.simplify(tl, 0.6 * grid.period)
+        k = grid.beat_number(start)
+        if grid.beat_pos(k) > start:
+            k -= 1
+        k -= (k - grid.downbeat_k) % grid.meter
+        beats = []
+        while len(beats) < 20000:
+            b = grid.beat_pos(k)
+            beats.append(b)
+            if b >= end and (k - grid.downbeat_k) % grid.meter == 0:
+                break
+            k += 1
+        self.view.set_items(harmony.bars(clean, beats, grid.meter), True, grid.meter)
 
 
 class Bridge(QObject):
@@ -2750,6 +3118,8 @@ class MainWindow(QWidget):
             if r != QMessageBox.Yes:
                 ev.ignore()
                 return
+        if self.chord_panel.sheet is not None:
+            self.chord_panel.sheet.close()
         p = getattr(self, "_pending", None)
         if p:  # an unanswered save dialog: keep that recording as the dialog shows it
             dlg, prec, pname, pbpm = p

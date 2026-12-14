@@ -43,7 +43,7 @@ To listen normally again, set the app's output back to *Default*. With Bluetooth
 | **On / Off**, **Solo**, fader | Turn a part on or off, hear only it, set its volume (double-click: 100 %) |
 | **Split guitar / vocals** | Guitar L, C, R or Lead and Backing vocals – works best when the lead is in the centre |
 | **Click** | *Auto tempo* finds the beat; type a BPM, **Tap** or use **½×** / **2×** |
-| **Chords** | Click a chord in a saved song to play from there. **I – IV – V** shows numbers in the key. Saved with the song in `chords.json` |
+| **Chords** | Click a chord in a saved song to play from there. **I – IV – V** shows numbers in the key. **Sheet** shows the chords bar by bar and scales to solo with on the guitar neck. Saved with the song in `chords.json` |
 | **Original** | The unprocessed music |
 | **Record** | Name it and choose what to keep when you stop. Saved in *Music\\Stämma* |
 | **Open…** | Play a saved song, or split a music file |
