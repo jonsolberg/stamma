@@ -1508,7 +1508,7 @@ class Fretboard(QWidget):
         self.position = None  # None: all of the neck
         self.blue = None      # the blues scale's ♭5, shown in blue
         self.on_position = lambda k: None
-        self.setMinimumHeight(240)
+        self.setMinimumHeight(250)
         self.setMinimumWidth(600)
 
     def set(self, scale, chord, spell):
@@ -1538,7 +1538,7 @@ class Fretboard(QWidget):
 
     def _geometry(self):
         w, h = self.width(), self.height()
-        left, right, bot = 34, 14, 20  # bot: room for the fret numbers under the neck
+        left, right, bot = 34, 14, 26  # bot: room for the fret numbers under the neck
         fw = (w - left - right) / (self.FRETS + 0.6)
         dy = (h - self.TOP - bot) / 5.9  # six strings and a little neck above and below
         return left, self.TOP + 0.45 * dy, fw, dy
@@ -1575,12 +1575,16 @@ class Fretboard(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#2C3139"))
         p.drawRoundedRect(QRectF(nut, y_top, end - nut, y_bot - y_top), 4, 4)
-        p.setBrush(QColor("#3C424D"))
+        p.setBrush(QColor("#343A44"))  # the inlay frets a shade lighter, to find your way along the neck
+        for fr in (3, 5, 7, 9, 12, 15, 17):
+            p.drawRect(QRectF(left + (fr - 0.4) * fw, y_top, fw, y_bot - y_top))
+        p.setBrush(QColor("#646B79"))  # the inlays, as on a real neck
         mid = (sy(0) + sy(5)) / 2
+        ri = min(dy * 0.22, 7)
         for fr in (3, 5, 7, 9, 15, 17):
-            p.drawEllipse(QPointF(sx(fr), mid), 5, 5)
-        p.drawEllipse(QPointF(sx(12), mid - dy), 5, 5)
-        p.drawEllipse(QPointF(sx(12), mid + dy), 5, 5)
+            p.drawEllipse(QPointF(sx(fr), mid), ri, ri)
+        p.drawEllipse(QPointF(sx(12), mid - dy), ri, ri)
+        p.drawEllipse(QPointF(sx(12), mid + dy), ri, ri)
         # the chosen position
         sel = self.positions[self.position] if self.position is not None and self.positions else None
         if sel:
@@ -1599,10 +1603,14 @@ class Fretboard(QWidget):
         for s in range(6):
             p.setPen(QPen(QColor("#A9B1BE"), 1 + s * 0.35))
             p.drawLine(QPointF(nut, sy(s)), QPointF(end, sy(s)))
-        f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); p.setFont(f)
-        p.setPen(QColor(MUTED))
-        for fr in (3, 5, 7, 9, 12, 15, 17):
-            p.drawText(QRectF(sx(fr) - 12, y_bot + 3, 24, 16), Qt.AlignCenter, str(fr))
+        # the fret numbers under the neck: the inlay frets large and bright, with a dot like the inlay
+        f = QFont(self.font()); f.setBold(True)
+        for fr in range(1, self.FRETS + 1):
+            big = fr in (3, 5, 7, 9, 12, 15, 17)
+            f.setPixelSize(14 if big else 10); p.setFont(f)
+            p.setPen(QColor(TEXT if big else DIM))
+            p.drawText(QRectF(sx(fr) - 14, y_bot + 4, 28, 18), Qt.AlignCenter, str(fr))
+        f.setPixelSize(11); p.setFont(f)
         tuning = list(reversed(harmony.GUITAR_TUNING))  # high e first
         p.setPen(QColor(TEXT))
         for s, open_pc in enumerate(tuning):
