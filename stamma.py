@@ -26,14 +26,14 @@ import time
 import traceback
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, QObject, Signal, QUrl, QRectF, QPointF, QSize, QStandardPaths
+from PySide6.QtCore import Qt, QEvent, QTimer, QObject, Signal, QUrl, QRectF, QPointF, QSize, QStandardPaths
 from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPixmap, QPalette,
                            QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoubleSpinBox,
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
                                QMessageBox, QSizePolicy, QGraphicsDropShadowEffect,
                                QDialog, QCheckBox, QLineEdit, QMenu, QFileDialog, QSlider,
-                               QScrollArea)
+                               QScrollArea, QSplitter)
 
 import engine as E
 import export
@@ -1589,6 +1589,7 @@ class SheetView(QWidget):
         self.meter = 4
         self.now = None
         self.current = -1
+        self.time0 = 0
         self.setCursor(Qt.PointingHandCursor)
 
     def set_items(self, items, by_bar, meter):
@@ -1645,7 +1646,12 @@ class SheetView(QWidget):
             p.drawRoundedRect(box, 8, 8)
             p.setFont(small)
             p.setPen(QColor(DIM))
-            p.drawText(box.adjusted(7, 4, -6, 0), Qt.AlignTop | Qt.AlignLeft, str(i + 1))
+            if self.by_bar:
+                corner = str(i + 1)
+            else:
+                t = max(int((it[0] - self.time0) / E.SR), 0)
+                corner = f"{t // 60}:{t % 60:02d}"
+            p.drawText(box.adjusted(7, 4, -6, 0), Qt.AlignTop | Qt.AlignLeft, corner)
             if self.by_bar:
                 bw = box.width() / self.meter
                 for k in range(1, self.meter):  # the beats
@@ -1739,18 +1745,52 @@ class ChordSheet(QWidget):
                         "a chord note outside the scale")
         legend.setObjectName("status")
         sl.addWidget(legend)
-        lay.addWidget(solo)
+        self._look = self._first = self._content = self._grid = None
+        self._count, self._built, self._user_scrolled = 0, 0.0, 0.0
+        self._est = (None, None)
+        # the chords: a section of their own below the scale; the line between them can be dragged
+        chords = QFrame()
+        chords.setObjectName("panel")
+        cl = QVBoxLayout(chords)
+        cl.setContentsMargins(14, 10, 8, 10)
+        cl.setSpacing(6)
+        cap = QLabel("CHORDS")
+        cap.setObjectName("field")
+        cl.addWidget(cap)
+        self.caption = QLabel()
+        self.caption.setObjectName("status")
+        self.caption.setWordWrap(True)
+        cl.addWidget(self.caption)
         self.view = SheetView(self)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         self.scroll.setWidget(self.view)
-        lay.addWidget(self.scroll, 1)
-        self.resize(980, 720)
+        self.scroll.verticalScrollBar().actionTriggered.connect(self._scrolled)
+        self.scroll.viewport().installEventFilter(self)
+        cl.addWidget(self.scroll, 1)
+        split = QSplitter(Qt.Vertical)
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(10)
+        split.setStyleSheet("QSplitter::handle { background: transparent; }")
+        split.addWidget(solo)
+        split.addWidget(chords)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        lay.addWidget(split, 1)
+        self.resize(980, 820)
 
     def label(self, chord):
         return self.panel.label(chord, self.spell, self.key)
+
+    def _scrolled(self, *_):
+        self._user_scrolled = time.monotonic()  # leave the scrolling to the user for a while
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (QEvent.Wheel, QEvent.MouseButtonPress):  # the user scrolls or clicks in the sheet
+            self._scrolled()
+        return False
 
     def seek(self, pos):
         e = self.panel.engine
@@ -1774,6 +1814,14 @@ class ChordSheet(QWidget):
     def refresh(self, st, spell, key, cur):
         e = self.panel.engine
         tl = st["timeline"] if st else []
+        if key is None and tl:  # no key yet: guess it from the chords so far
+            if self._est[0] != len(tl):
+                segs = [(c[0], c[1], (b - a) / E.SR) for a, b, c in tl if c is not None and b > a]
+                guess = harmony.key_from_chords(segs)[0][1:] if sum(x[2] for x in segs) >= 8 else None
+                self._est = (len(tl), guess)
+            key = self._est[1]
+            if key:
+                spell = harmony.key_spell(*key)
         self.spell, self.key = spell, key
         self.key_lbl.setText(("KEY  " + harmony.key_name(*key).upper()) if key else "")
         # the scales (only when the key or the chords change)
@@ -1792,27 +1840,44 @@ class ChordSheet(QWidget):
             self._show_scale()
         sc = self.scales[min(self.choice, len(self.scales) - 1)] if self.scales else None
         self.board.set((sc[1], sc[2]) if sc else None, harmony.chord_tones(cur[2] if cur else None), spell)
-        # the sheet
+        # the sheet: rebuilt at once when what it shows changes (key, names, bars or chords),
+        # else at most every few seconds while the music plays, so it doesn't keep jumping
         g = getattr(e, "beat_grid", None)
         grid = g if (g is not None and g.period and e.click_ready()) else None
-        sig = (len(tl), tuple(tl[-1][:2]) if tl else None, spell, key, self.panel.numbers.isChecked(),
-               (grid.period, grid.anchor, grid.anchor_k, grid.downbeat_k, grid.meter, len(grid.fit_pts))
-               if grid else None)
-        if sig != self.sig:
-            self.sig = sig
-            self._build(tl, grid)
-        if self.view.set_now(st["now"] if st else None) and self.view.current >= 0:
+        first = tl[0][0] if tl else None
+        new_song = first != self._first or len(tl) < self._count
+        if grid is None and self.view.by_bar and self.view.items and not new_song:
+            grid = self._grid  # the tempo was lost for a moment: keep the bars
+        look = (spell, key, self.panel.numbers.isChecked(), grid is not None,
+                (grid.meter, grid.downbeat_k % grid.meter) if grid else None)
+        t = time.monotonic()
+        if new_song or look != self._look or (len(tl), tl[-1][1] if tl else None) != self._content \
+                and t - self._built >= 3.0:
+            self._look, self._first, self._count = look, first, len(tl)
+            self._content = (len(tl), tl[-1][1] if tl else None)
+            self._built, self._grid = t, grid
+            self._build(tl, grid, e.file_mode)
+        if self.view.set_now(st["now"] if st else None) and self.view.current >= 0 \
+                and t - self._user_scrolled > 5.0:
             r = self.view.cell(self.view.current)
-            self.scroll.ensureVisible(int(r.center().x()), int(r.center().y()), 0, int(r.height()))
+            sb = self.scroll.verticalScrollBar()
+            top, h = sb.value(), self.scroll.viewport().height()
+            if r.top() < top or r.bottom() > top + h:  # only when the bar heard now is out of sight
+                sb.setValue(int(max(r.top() - self.view.GAP - (self.view.ROW_H + self.view.GAP), 0)))
 
-    def _build(self, tl, grid):
+    def _build(self, tl, grid, file_mode):
         segs = [s for s in tl if s[2] is not None]
         if not segs:
             self.view.set_items([], True, 4)
+            self.caption.setText("")
             return
         start, end = segs[0][0], segs[-1][1]
+        click = "  ·  Click to play from there" if file_mode else ""
         if grid is None:
+            self.view.time0 = 0 if file_mode else start
             self.view.set_items(harmony.simplify(segs, 1.0 * E.SR), False, 4)
+            self.caption.setText("One box per chord, in order (bars show once the tempo is found).  "
+                                 "Top left: where the chord starts  ·  bottom right: how long it lasts" + click)
             return
         clean = harmony.simplify(tl, 0.6 * grid.period)
         k = grid.beat_number(start)
@@ -1827,6 +1892,9 @@ class ChordSheet(QWidget):
                 break
             k += 1
         self.view.set_items(harmony.bars(clean, beats, grid.meter), True, grid.meter)
+        self.caption.setText(f"One box per bar of {grid.meter} beats, {SheetView.PER_ROW} bars to a row.  "
+                             "Top left: the bar number  ·  ticks at the bottom: the beats  ·  "
+                             "a line in a box: the chord changes there" + click)
 
 
 class Bridge(QObject):
