@@ -1495,7 +1495,7 @@ class Fretboard(QWidget):
     scale's positions (the five pentatonic boxes, or three notes per string) are numbered
     above the neck; with one chosen, it is outlined and the notes outside it fade."""
     FRETS = 17
-    TOP = 34
+    TOP = 28  # room for the position numbers above the neck
 
     def __init__(self):
         super().__init__()
@@ -1534,10 +1534,10 @@ class Fretboard(QWidget):
 
     def _geometry(self):
         w, h = self.width(), self.height()
-        left, right, top, bot = 34, 14, self.TOP, 30
+        left, right, bot = 34, 14, 20  # bot: room for the fret numbers under the neck
         fw = (w - left - right) / (self.FRETS + 0.6)
-        dy = (h - top - bot) / 5
-        return left, top, fw, dy
+        dy = (h - self.TOP - bot) / 5.9  # six strings and a little neck above and below
+        return left, self.TOP + 0.45 * dy, fw, dy
 
     def _span(self, cells):
         left, top, fw, dy = self._geometry()
@@ -1760,6 +1760,40 @@ class SheetView(QWidget):
         p.end()
 
 
+class ShapeGrid(QWidget):
+    """The chord cards in columns: as many to a column as the height takes, then another column."""
+    CW, CH, GAP = 132, 124, 6
+
+    def __init__(self):
+        super().__init__()
+        self.cards = []
+        self.setFixedWidth(self.CW)
+
+    def set_cards(self, cards):
+        self.cards = cards
+        for c in cards:
+            c.setParent(self)
+            c.show()
+        self._place()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._place()
+
+    def _place(self):
+        n = len(self.cards)
+        per = max(1, (self.height() + self.GAP) // (self.CH + self.GAP))
+        cols = max(1, -(-n // per))
+        per = -(-n // cols) if n else per  # spread evenly over the columns
+        w = cols * self.CW + (cols - 1) * self.GAP
+        if self.width() != w:
+            self.setFixedWidth(w)
+        ch = min(self.CH, (self.height() - (per - 1) * self.GAP) // per) if n else self.CH
+        for i, c in enumerate(self.cards):
+            col, row = divmod(i, per)
+            c.setGeometry(col * (self.CW + self.GAP), row * (ch + self.GAP), self.CW, ch)
+
+
 class ChordSheet(QWidget):
     """A window with the song's chords bar by bar and a scale to solo with in its key."""
 
@@ -1866,17 +1900,7 @@ class ChordSheet(QWidget):
         body.setSpacing(10)
         body.addWidget(self.scroll, 1)
         # the song's chords as guitar shapes, top to bottom in the order they first come
-        self.shapes = QScrollArea()
-        self.shapes.setWidgetResizable(True)
-        self.shapes.setFrameShape(QFrame.NoFrame)
-        self.shapes.setFixedWidth(150)
-        self.shapes.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        holder = QWidget()
-        self.shape_lay = QVBoxLayout(holder)
-        self.shape_lay.setContentsMargins(0, 0, 6, 0)
-        self.shape_lay.setSpacing(6)
-        self.shape_lay.addStretch()
-        self.shapes.setWidget(holder)
+        self.shapes = ShapeGrid()
         body.addWidget(self.shapes)
         cl.addLayout(body, 1)
         self.cards = []      # (chord, frame, name label)
@@ -1906,7 +1930,7 @@ class ChordSheet(QWidget):
         self.cards = []
         self._marked = None
         for c, text in sig:
-            fr = QFrame()
+            fr = QFrame(self.shapes)
             v = QVBoxLayout(fr)
             v.setContentsMargins(10, 6, 10, 8)
             v.setSpacing(2)
@@ -1924,8 +1948,8 @@ class ChordSheet(QWidget):
                 v.addWidget(none)
             v.addWidget(shape, 0, Qt.AlignLeft)
             self._card_style(fr, name, False)
-            self.shape_lay.insertWidget(self.shape_lay.count() - 1, fr)
             self.cards.append((c, fr, name))
+        self.shapes.set_cards([fr for _, fr, _ in self.cards])
 
     def _card_style(self, fr, name, on):
         fr.setObjectName("card")
@@ -1945,7 +1969,6 @@ class ChordSheet(QWidget):
             if c == self._marked or k == hit[0]:
                 self._card_style(fr, name, k == hit[0])
         self._marked = chord
-        self.shapes.ensureWidgetVisible(self.cards[hit[0]][1], 0, 8)
 
     def _scrolled(self, *_):
         self._user_scrolled = time.monotonic()  # leave the scrolling to the user for a while
