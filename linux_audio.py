@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 
 SINK = "stamma"
@@ -19,9 +20,26 @@ MONITOR = SINK + ".monitor"
 ANY_APP = "Apps sent to Stämma"   # the listen-to choice when you route apps yourself
 
 
+def system_env(**extra):
+    """The environment for the system's own programs (pactl, sound settings). The packaged app
+    points LD_LIBRARY_PATH at its own libraries, which the system's programs must not load."""
+    env = dict(os.environ)
+    if getattr(sys, "frozen", False):
+        orig = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        if orig:
+            env["LD_LIBRARY_PATH"] = orig
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+        for k in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QML2_IMPORT_PATH", "PYTHONPATH", "PYTHONHOME"):
+            env.pop(k, None)
+    env.update(extra)
+    return env
+
+
 def _pactl(*args, check=False):
-    env = dict(os.environ, LC_ALL="C")
-    r = subprocess.run(["pactl", *args], capture_output=True, text=True, env=env, timeout=10)
+    r = subprocess.run(["pactl", *args], capture_output=True, env=system_env(LC_ALL="C"), timeout=10)
+    r.stdout = r.stdout.decode("utf-8", "replace")
+    r.stderr = r.stderr.decode("utf-8", "replace")
     if check and r.returncode != 0:
         raise RuntimeError(f"pactl {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout
@@ -74,12 +92,12 @@ def sinks():
 def default_sink():
     try:
         name = _pactl("get-default-sink").strip()
-        if name:
+        if name and not name.startswith("@"):
             return name
     except Exception:
         pass
     m = re.search(r"^Default Sink:\s*(\S+)", _pactl("info"), re.M)
-    return m.group(1) if m else None
+    return m.group(1) if m and not m.group(1).startswith("@") else None
 
 
 def _sink_index(name):

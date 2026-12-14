@@ -27,7 +27,7 @@ import traceback
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QUrl, QRectF, QPointF, QSize, QStandardPaths
-from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPixmap,
+from PySide6.QtGui import (QColor, QPainter, QLinearGradient, QIcon, QFont, QPixmap, QPalette,
                            QDesktopServices, QKeySequence, QShortcut, QPen, QPainterPath, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoubleSpinBox,
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
@@ -91,11 +91,16 @@ def open_sound_settings():
         return
     import shutil
     import subprocess
+    import linux_audio
     for cmd in (["pavucontrol", "--tab=1"], ["gnome-control-center", "sound"],
                 ["systemsettings", "kcm_pulseaudio"], ["xdg-open", "settings://sound"]):
         if shutil.which(cmd[0]):
-            subprocess.Popen(cmd, start_new_session=True)
-            return
+            try:
+                subprocess.Popen(cmd, start_new_session=True, env=linux_audio.system_env(),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except OSError:
+                E.log(traceback.format_exc())
 FONTS = '"Segoe UI Variable Text", "Segoe UI", "Inter", sans-serif'
 
 
@@ -1792,6 +1797,20 @@ class MainWindow(QWidget):
         self._show_split()
 
     # -- devices --------------------------------------------------------------------
+    def _watch_apps(self):
+        """Linux, before Start: the apps that play sound come and go, so the Listen to list is
+        kept up to date; while it says "Apps sent to Stämma" and one app plays, that app is chosen."""
+        import time
+        if time.monotonic() - getattr(self, "_apps_checked", 0) < 2 or self.in_box.view().isVisible():
+            return
+        self._apps_checked = time.monotonic()
+        before = [n for _, n in self.inputs]
+        if not self._refresh_devices():
+            return
+        apps = [n for _, n in self.inputs if n != LA_ANY]
+        if self.in_box.currentText() == LA_ANY and len(apps) == 1 and apps != before[1:]:
+            self.in_box.setCurrentText(apps[0])
+
     def _refresh_devices(self):
         """Look for devices again, keeping the current choices where they still exist."""
         if self.engine.running or self.loading:
@@ -2161,6 +2180,8 @@ class MainWindow(QWidget):
 
     def _poll(self):
         e = self.engine
+        if ON_LINUX and E.LINUX and not e.running and not self.loading:
+            self._watch_apps()
         if e.error:
             err, e.error = e.error, None
             e.stop()
@@ -2799,7 +2820,28 @@ def main():
             pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setStyleSheet(build_qss())
+    if ON_LINUX:
+        # the same look as on Windows: Fusion with dark colours, so menus and the lists that
+        # drop down from boxes aren't drawn in the desktop's light theme
+        app.setStyle("Fusion")
+        pal = QPalette()
+        for role, col in ((QPalette.Window, CARD), (QPalette.Base, CARD_HI), (QPalette.AlternateBase, CARD),
+                          (QPalette.Button, CARD_HI), (QPalette.Text, TEXT), (QPalette.WindowText, TEXT),
+                          (QPalette.ButtonText, TEXT), (QPalette.ToolTipBase, CARD_HI),
+                          (QPalette.ToolTipText, TEXT), (QPalette.Highlight, "#343A45"),
+                          (QPalette.HighlightedText, TEXT), (QPalette.PlaceholderText, MUTED)):
+            pal.setColor(role, QColor(col))
+        app.setPalette(pal)
+        app.setStyleSheet(build_qss() + f"""
+QComboBoxPrivateContainer {{ background: {CARD_HI}; border: 1px solid {LINE_HI}; border-radius: 0; }}
+QComboBox QAbstractItemView {{ border: none; border-radius: 0; }}
+QMenu {{ background: {CARD_HI}; border: 1px solid {LINE_HI}; padding: 4px; }}
+QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
+QMenu::item:selected {{ background: #343A45; }}
+QToolTip {{ background: {CARD_HI}; color: {TEXT}; border: 1px solid {LINE_HI}; }}
+""")
+    else:
+        app.setStyleSheet(build_qss())
     if ON_LINUX:  # the desktop's own font; the .desktop file gives the window its icon
         app.setDesktopFileName("stamma")
         app.setWindowIcon(QIcon(E.resource_path("assets", "icon.png")))
