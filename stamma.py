@@ -2460,8 +2460,11 @@ class ChordSheet(QWidget):
         look = (spell, key, self.panel.numbers.isChecked(), simple, grid is not None,
                 (grid.meter, grid.downbeat_k % grid.meter) if grid else None)
         t = time.monotonic()
+        now = st["now"] if st else None
+        items = self.view.items
+        behind = now is not None and (not items or now >= items[-1][1])  # the music is past the last box
         if new_song or look != self._look or (len(tl), tl[-1][1] if tl else None) != self._content \
-                and t - self._built >= 3.0:
+                and (t - self._built >= 3.0 or behind and t - self._built >= 0.3):
             self._look, self._count = look, len(tl)
             self._content = (len(tl), tl[-1][1] if tl else None)
             self._built, self._grid = t, grid
