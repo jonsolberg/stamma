@@ -1531,7 +1531,7 @@ def rounded_outline(path, radius):
 
 class Fretboard(QWidget):
     """A guitar neck, frets 0–17, with the notes of a scale: the root orange, the notes of the
-    chord heard now ringed in green (small green circles: chord notes outside the scale). The
+    chord heard now ringed in white (small white circles: chord notes outside the scale). The
     scale's positions (the five pentatonic boxes, or three notes per string) are numbered
     above the neck; with one chosen, it is outlined and the notes outside it fade."""
     FRETS = 17
@@ -1692,10 +1692,12 @@ class Fretboard(QWidget):
                 p.setOpacity(1.0 if inside else 0.22)
                 c = QPointF(sx(fr), sy(s))
                 if in_scale:
-                    if in_chord:  # a note of the chord heard now: a green ring around it
-                        p.setPen(QPen(QColor(GREEN), 2.5))
+                    if in_chord:  # a note of the chord heard now: a bright ring, set off by a dark one
                         p.setBrush(Qt.NoBrush)
-                        p.drawEllipse(c, r + 4, r + 4)
+                        p.setPen(QPen(QColor(BG), 3))
+                        p.drawEllipse(c, r + 2, r + 2)
+                        p.setPen(QPen(QColor("#FFFFFF"), 3))
+                        p.drawEllipse(c, r + 5, r + 5)
                     p.setPen(Qt.NoPen)
                     blue = self.blue is not None and pc == self.blue
                     own = [k for k in sorted(self.selected) if (5 - s, fr) in self.positions[k]]
@@ -1716,7 +1718,7 @@ class Fretboard(QWidget):
                     p.drawText(QRectF(c.x() - r - 2, c.y() - r, 2 * r + 4, 2 * r), Qt.AlignCenter,
                                harmony.FLAT[pc] if blue else self.spell[pc])  # the blue note: a flat 5
                 else:  # a chord note outside the scale: small and hollow
-                    p.setPen(QPen(QColor(GREEN), 2))
+                    p.setPen(QPen(QColor("#FFFFFF"), 2))
                     p.setBrush(QColor("#2C3139"))
                     p.drawEllipse(c, r * 0.5, r * 0.5)
         p.setOpacity(1.0)
@@ -2041,8 +2043,8 @@ class ChordSheet(QWidget):
         sl.addWidget(self.board)
         sl.addSpacing(10)  # clear of the fret numbers
         legend = QLabel("Coloured bars above the neck: how far each position reaches (position 1 starts on the "
-                        "root on the low E string); click a box or bar to colour that position's notes – a note in two positions gets both colours  ·  Orange (or an orange ring): the root  ·  Blue: the blue note  ·  Green ring: "
-                        "a note of the chord heard now  ·  Small green circle: a chord note outside the scale")
+                        "root on the low E string); click a box or bar to colour that position's notes – a note in two positions gets both colours  ·  Orange (or an orange ring): the root  ·  Blue: the blue note  ·  White ring: "
+                        "a note of the chord heard now  ·  Small white circle: a chord note outside the scale")
         legend.setWordWrap(True)
         legend.setStyleSheet(f"font-size: 11px; color: {DIM};")
         sl.addWidget(legend)
