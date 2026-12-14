@@ -1587,13 +1587,6 @@ class Fretboard(QWidget):
         p.drawEllipse(QPointF(sx(12), mid + dy), ri, ri)
         # the chosen position
         sel = self.positions[self.position] if self.position is not None and self.positions else None
-        if sel:
-            x0, x1 = self._span(sel)
-            band = QColor(ACCENT)
-            band.setAlphaF(0.13)
-            p.setBrush(band)
-            p.setPen(QPen(QColor(ACCENT), 1.5))
-            p.drawRoundedRect(QRectF(x0, y_top - 3, x1 - x0, y_bot - y_top + 6), 8, 8)
         p.setPen(QPen(QColor("#6E7686"), 1.5))
         for f in range(1, self.FRETS + 1):
             x = left + (f + 0.6) * fw
@@ -1636,6 +1629,28 @@ class Fretboard(QWidget):
         root, ivs = self.scale
         notes = {(root + i) % 12 for i in ivs}
         r = min(dy * 0.40, fw * 0.38, 14)
+        # each position's notes ringed in its colour (all of them, or the one chosen, lightly filled);
+        # neighbours a little apart, so lines that cross stay apart
+        for k, cells in enumerate(self.positions):
+            if sel is not None and k != self.position:
+                continue
+            pad = r + (5 if k % 2 == 0 else 9)
+            path = QPainterPath()
+            for st in range(6):
+                frs = [fr for s_, fr in cells if s_ == st]
+                if not frs:
+                    continue
+                y = sy(5 - st)
+                piece = QPainterPath()
+                piece.addRoundedRect(QRectF(sx(min(frs)) - pad, y - pad, sx(max(frs)) - sx(min(frs)) + 2 * pad,
+                                            2 * pad), pad, pad)
+                path = path.united(piece)
+            col = QColor(POS_COLORS[k % len(POS_COLORS)])
+            fill = QColor(col)
+            fill.setAlphaF(0.14 if sel is not None else 0.0)
+            p.setBrush(fill if sel is not None else Qt.NoBrush)
+            p.setPen(QPen(col, 2.2))
+            p.drawPath(path.simplified())
         f.setPixelSize(max(int(r * 0.95), 9)); p.setFont(f)
         for s, open_pc in enumerate(tuning):
             for fr in range(self.FRETS + 1):
