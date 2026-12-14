@@ -166,6 +166,39 @@ def peaks(beat, down, sr):
     return b, d
 
 
+def octave(beats, downs, sr):
+    """Whether the model's beats are double (2: take every other) or half (0.5: add one between)
+    the tempo a musician would count, or right (1). The beats in a bar tell first – 8 means
+    eighth notes – then the tempo itself: over 160 BPM is most often a song counted at half that."""
+    b = np.asarray(beats, float)
+    if len(b) < 6:
+        return 1.0
+    bpm = 60 * sr / float(np.median(np.diff(b)))
+    d = np.asarray(downs, float)
+    if len(d) >= 3:
+        per = np.diff(np.searchsorted(b, d))
+        per = per[(per > 0) & (per <= 16)]
+        if len(per) >= 2:
+            n = float(np.median(per))
+            if n >= 7 and bpm / 2 >= 55:
+                return 2.0
+            if n <= 2.5 and bpm * 2 <= 170:
+                return 0.5
+    if bpm > 160 and bpm / 2 >= 70:
+        return 2.0
+    if bpm < 55:
+        return 0.5
+    return 1.0
+
+
+def halve(b, d):
+    """Every other beat, the half with the most beat 1s on it."""
+    idx = np.searchsorted(b, d)
+    idx = idx[idx < len(b)]
+    par = int(np.bincount(idx % 2, minlength=2).argmax()) if len(idx) else 0
+    return b[par::2]
+
+
 # -- a saved song: heard once, kept as beats.json ----------------------------------------------
 
 BEATS_FILE = "beats.json"
@@ -337,7 +370,13 @@ class SongGrid(BeatList):
 
     def __init__(self, sr, beats, downbeats):
         super().__init__(sr)
-        self.orig = (np.asarray(beats, float), np.asarray(downbeats, float))
+        b, d = np.asarray(beats, float), np.asarray(downbeats, float)
+        o = octave(b, d, sr)  # count the song as a musician would
+        if o == 2.0:
+            b = halve(b, d)
+        elif o == 0.5 and len(b) > 1:
+            b = np.sort(np.concatenate([b, (b[:-1] + b[1:]) / 2]))
+        self.orig = (b, d)
         self.factor = 1.0
         self._build()
 
@@ -347,10 +386,7 @@ class SongGrid(BeatList):
             mids = (b[:-1] + b[1:]) / 2
             b = np.sort(np.concatenate([b, mids]))
         elif self.factor <= 0.5 and len(b) > 1:  # half: every other beat, on the beat 1s' side
-            idx = np.searchsorted(b, d)
-            idx = idx[idx < len(b)]
-            par = int(np.bincount(idx % 2, minlength=2).argmax()) if len(idx) else 0
-            b = b[par::2]
+            b = halve(b, d)
         with self.lock:
             self.b = b
             self.k0 = 0
@@ -405,6 +441,7 @@ class LiveGrid(BeatList):
             ib = self.ignore_before
             meter_choice = self.meter_choice
             self.__init__(self.sr)
+            self._oct_votes = []
             self.ignore_before = ib if ib == float("inf") else 0
             self.set_meter(meter_choice)
 
@@ -443,6 +480,15 @@ class LiveGrid(BeatList):
         hi = win_end - 0.3 * sr  # the model needs to hear a little after a beat
         det = beats[(beats > lo) & (beats < hi)]
         if len(det) < 4:
+            return
+        # count it as a musician would: the window's own call, kept steady by the last few calls
+        self._oct_votes = (getattr(self, "_oct_votes", []) + [octave(beats, downs, sr)])[-8:]
+        o = max((2.0, 1.0, 0.5), key=self._oct_votes.count)
+        if o == 2.0:
+            det = halve(det, downs)
+        elif o == 0.5:
+            det = np.sort(np.concatenate([det, (det[:-1] + det[1:]) / 2]))
+        if len(det) < 3:
             return
         p = float(np.median(np.diff(det)[-12:]))
         if not 0.25 * sr <= p <= 1.6 * sr:
