@@ -321,6 +321,7 @@ QPushButton:disabled {{ color: {DIM}; }}
 QPushButton#seg {{ border-radius: 0; padding: 7px 14px; }}
 QPushButton#segL {{ border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: none; }}
 QPushButton#segR {{ border-top-left-radius: 0; border-bottom-left-radius: 0; }}
+QPushButton#segL:checked, QPushButton#segR:checked {{ background: {rgba(ACCENT, 0.16)}; border-color: {rgba(ACCENT, 0.6)}; color: {ACCENT}; }}
 QPushButton#rec:checked {{ background: {rgba(RED, 0.18)}; border-color: {rgba(RED, 0.7)}; color: {RED}; }}
 QComboBox#small {{ min-width: 0; padding: 6px 8px; }}
 QPushButton#mini {{ padding: 5px 4px; font-size: 11px; }}
@@ -2593,6 +2594,7 @@ class MainWindow(QWidget):
         # -- quick buttons -----------------------------------------------------------
         quick = QHBoxLayout()
         quick.setSpacing(0)
+        self.seg_btns = []  # All and None, lit when every part is on or off
         for text, cmd, tip, obj, ico in (("All", self.all_on, "Hear every part (A)", "segL", "all"),
                                          ("None", self.all_off, "Turn every part off", "segR", "none")):
             b = QPushButton(text)
@@ -2601,8 +2603,10 @@ class MainWindow(QWidget):
             b.setIconSize(QSize(14, 14))
             b.setToolTip(tip)
             b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(cmd)
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, cmd=cmd: (cmd(), self._sync_all_none()))
             quick.addWidget(b)
+            self.seg_btns.append(b)
         quick.addSpacing(10)
         self.split_btn = QPushButton("Split guitar")
         self.split_btn.setObjectName("toggle")
@@ -3051,6 +3055,14 @@ class MainWindow(QWidget):
         self.orig_btn.setChecked(False)
         self.update_gains()
 
+    def _sync_all_none(self):
+        """Light All when every part is on, None when every part is off."""
+        ons = [self.cards[n].is_on() for n in self.visible() if n != "click"]
+        orig = self.orig_btn.isChecked()
+        for b, lit in zip(self.seg_btns, (bool(ons) and all(ons) and not orig, bool(ons) and not any(ons) and not orig)):
+            if b.isChecked() != lit:
+                b.setChecked(lit)
+
     def all_off(self):
         for n, c in self.cards.items():
             if n != "click":
@@ -3122,6 +3134,7 @@ class MainWindow(QWidget):
         self._auto_record(now)
         self._update_player()
         self._update_now_playing(now)
+        self._sync_all_none()
         self.click_card.refresh()
         if self.chord_panel.isVisible():
             self.chord_panel.refresh()
