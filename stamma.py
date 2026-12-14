@@ -69,7 +69,7 @@ DIM = "#5E6572"
 ACCENT = "#F2A93B"
 GREEN = "#4FC98A"
 BLUE_NOTE = "#7DB4F5"  # the blue note (♭5) of the blues scale
-MINOR_SCALES = {"minor pentatonic", "blues scale", "natural minor", "dorian"}  # (named after a minor root)
+MINOR_SCALES = {"minor pentatonic", "blues scale", "natural minor", "dorian", "harmonic minor"}  # (named after a minor root)
 POS_COLORS = ["#5AA9F0", "#C792EA", "#4ECDC4", "#F07178", "#E5D35B", "#A3D977", "#B3B9FF"]  # scale positions (orange is the root)
 RED = "#F06A5D"
 
@@ -1596,20 +1596,29 @@ class Fretboard(QWidget):
 
     def set(self, scale, chord, spell):
         if scale != self.scale:
+            # the area of the neck in use, so a new scale (or the next chord's) stays there
+            centers = [sum(f for _, f in self.positions[k]) / len(self.positions[k]) for k in self.selected
+                       if k < len(self.positions)]
             self.scale = scale
             self.positions = []
             if scale:
                 root, ivs = scale
                 ivs = tuple(sorted(set(ivs)))
-                base = (0, 3, 5, 7, 10) if ivs == harmony.SCALES["blues scale"] else ivs
+                # the blues scales: a pentatonic box with the blue note added (♭5, or ♭3 in major blues)
+                base, extra = {harmony.SCALES["blues scale"]: ((0, 3, 5, 7, 10), 6),
+                               harmony.SCALES["major blues"]: ((0, 2, 4, 7, 9), 3)}.get(ivs, (ivs, None))
                 for pos in harmony.scale_positions(root, base, self.FRETS):
                     cells = set(pos)
-                    if base != ivs:  # the blues scale: the pentatonic box and its ♭5s
-                        cells |= set(harmony.blues_extra(root, pos))
+                    if extra is not None:
+                        cells |= set(harmony.blues_extra(root, pos, extra))
                     self.positions.append(cells)
-                self.blue = (root + 6) % 12 if base != ivs else None
-            self.selected = {k for k in self.selected if k < len(self.positions)}
-            if not self.touched and self.positions:  # until positions are picked by hand: position 1
+                self.blue = (root + extra) % 12 if extra is not None else None
+            mid = lambda k: sum(f for _, f in self.positions[k]) / len(self.positions[k])
+            if centers and self.positions:  # the positions nearest to those in use before
+                self.selected = {min(range(len(self.positions)), key=lambda k: abs(mid(k) - c)) for c in centers}
+            else:
+                self.selected = set()
+            if not self.selected and not self.touched and self.positions:  # at first: position 1
                 self.selected = {min(range(len(self.positions)), key=self.rank)}
             self.update()
         if (chord, spell) != (self.chord, self.spell):
@@ -2044,6 +2053,7 @@ class ChordSheet(QWidget):
         self.scales = []
         self.choice = 0
         self.spell, self.key = harmony.MIXED, None
+        self._cur = self._follow_last = self._eff_shown = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
@@ -2067,7 +2077,7 @@ class ChordSheet(QWidget):
         cap.setObjectName("field")
         row.addWidget(cap)
         self.scale_btns = []
-        for i in range(4):
+        for i in range(7):
             b = QPushButton()
             b.setObjectName("toggle")
             b.setCheckable(True)
@@ -2327,17 +2337,36 @@ class ChordSheet(QWidget):
             else:
                 pb.hide()
 
-    def _show_scale(self):
+    def _effective(self):
+        """The scale shown: the one chosen, or with Follow the chord the scale of the chord heard now."""
         if not self.scales:
-            self.scale_title.setText("")
-            self.why.setText("The scale shows when the key is known.")
+            return None
+        sc = self.scales[min(self.choice, len(self.scales) - 1)]
+        if sc[0] != harmony.FOLLOW:
+            return sc
+        cs = harmony.chord_scale(self._cur, self.key) or self._follow_last
+        self._follow_last = cs
+        if cs is None:
+            return None
+        return cs[0], cs[1], cs[2], sc[3]
+
+    def _show_scale(self):
+        sc = self._effective()
+        follow = bool(self.scales) and self.scales[min(self.choice, len(self.scales) - 1)][0] == harmony.FOLLOW
+        if sc is None:
+            self.scale_title.setText("Follow the chord" if follow else "")
+            self.why.setText("The scale shows when the key is known." if not follow else
+                             "The scale shows when the next chord comes.")
             return
-        name, root, ivs, why = self.scales[min(self.choice, len(self.scales) - 1)]
+        name, root, ivs, why = sc
         sp = harmony.scale_names(root, ivs, getattr(self, "notes", self.spell))  # each letter once, ♭5 in blues
         nm = lambda i: sp[(root + i) % 12]
-        color = lambda i: ACCENT if i == 0 else (BLUE_NOTE if i == 6 and len(ivs) == 6 else TEXT)
+        blue = {6: 6, 3: 3}.get(6 if ivs == harmony.SCALES["blues scale"] else
+                                3 if ivs == harmony.SCALES["major blues"] else None)
+        color = lambda i: ACCENT if i == 0 else (BLUE_NOTE if i == blue else TEXT)
         notes = "&nbsp;&nbsp;".join(f'<span style="color:{color(i)}">{nm(i)}</span>' for i in ivs)
-        self.scale_title.setText(f'{sp[root]} {name}&nbsp;&nbsp;&nbsp;'
+        lead = f'<span style="color:{MUTED}">Follow the chord:</span>&nbsp;&nbsp;' if follow else ""
+        self.scale_title.setText(f'{lead}{sp[root]} {name}&nbsp;&nbsp;&nbsp;'
                                  f'<span style="font-weight:600; color:{MUTED}">·</span>&nbsp;&nbsp;&nbsp;{notes}')
         self.why.setText(why[0].upper() + why[1:] + ".")
 
@@ -2399,13 +2428,18 @@ class ChordSheet(QWidget):
                 self.choice = 0
             for k, b in enumerate(self.scale_btns):
                 if k < len(scales):
-                    b.setText(f"{harmony.note_spell(scales[k][1], scales[k][0] in MINOR_SCALES)[scales[k][1]]} {scales[k][0]}")
+                    b.setText("Follow the chord" if scales[k][0] == harmony.FOLLOW else
+                              f"{harmony.note_spell(scales[k][1], scales[k][0] in MINOR_SCALES)[scales[k][1]]} {scales[k][0]}")
                     b.setChecked(k == self.choice)
                     b.show()
                 else:
                     b.hide()
             self._show_scale()
-        sc = self.scales[min(self.choice, len(self.scales) - 1)] if self.scales else None
+        self._cur = cur[2] if cur else None
+        sc = self._effective()
+        if (sc[:3] if sc else None) != self._eff_shown:  # Follow the chord: a new chord, a new scale
+            self._eff_shown = sc[:3] if sc else None
+            self._show_scale()
         names = harmony.scale_names(sc[1], sc[2], notes) if sc else notes  # E♯ in F♯ major, B♭ in E blues
         self.board.set((sc[1], sc[2]) if sc else None, harmony.chord_tones(cur[2] if cur else None), names)
         if self.board.scale != self._pos_shown:

@@ -865,7 +865,15 @@ SCALES = {  # name -> intervals from the root
     "mixolydian": (0, 2, 4, 5, 7, 9, 10),
     "natural minor": (0, 2, 3, 5, 7, 8, 10),
     "dorian": (0, 2, 3, 5, 7, 9, 10),
+    "major blues": (0, 2, 3, 4, 7, 9),
+    "harmonic minor": (0, 2, 3, 5, 7, 8, 11),
+    "phrygian": (0, 1, 3, 5, 7, 8, 10),
+    "lydian": (0, 2, 4, 6, 7, 9, 11),
+    "locrian": (0, 1, 3, 5, 6, 8, 10),
+    "phrygian dominant": (0, 1, 4, 5, 7, 8, 10),
 }
+FOLLOW = "follow the chord"  # not one scale: each chord's own scale, as it is played
+_MODES = ["major scale", "dorian", "phrygian", "lydian", "mixolydian", "natural minor", "locrian"]
 DOMINANT = {"7", "9", "11", "13", "7sus4"}
 _TONES = {"": (0, 4, 7), "m": (0, 3, 7), "7": (0, 4, 7, 10), "maj7": (0, 4, 7, 11), "m7": (0, 3, 7, 10),
           "dim": (0, 3, 6), "aug": (0, 4, 8), "sus4": (0, 5, 7), "sus2": (0, 2, 7), "7sus4": (0, 5, 7, 10),
@@ -902,28 +910,70 @@ def is_blues(timeline, tonic):
 
 
 def solo_scales(timeline, key):
-    """Scales to solo with in the key, best first: [(name, root, intervals, why)]."""
+    """Scales to solo with in the key, best first: [(name, root, intervals, why)]. The last one,
+    FOLLOW, has no root: the scale follows the chord (see chord_scale)."""
     if not key:
         return []
     tonic, minor = key
     s = lambda n, why, root=tonic: (n, root, SCALES[n], why)
+    follow = (FOLLOW, None, None, "a scale for each chord as it comes: mixolydian over a 7th chord, "
+                                  "the key's own mode over the others")
+    has = lambda iv, fams: any(c is not None and (c[0] - tonic) % 12 == iv and
+                               SUFFIX_FAMILY.get(c[1], "M") in fams for _, _, c in timeline)
     if minor:
         out = [s("minor pentatonic", "the safe choice: five notes that fit every chord in a minor key"),
                s("blues scale", "minor pentatonic with the ♭5 blue note for a bluesy edge"),
                s("natural minor", "all seven notes of the key, for melodic lines")]
-        if any(c is not None and (c[0] - tonic) % 12 == 5 and SUFFIX_FAMILY.get(c[1], "M") == "M"
-               for _, _, c in timeline):  # a major IV in a minor key
+        if has(7, ("M",)):  # a major V (E or E7 in A minor)
+            out.append(s("harmonic minor", "the raised 7th fits the major V chord heard in the song"))
+        if has(5, ("M",)):  # a major IV in a minor key
             out.append(s("dorian", "the major 6th fits the major IV chord heard in the song"))
-        return out
+        return out + [follow]
     if is_blues(timeline, tonic):
         return [s("minor pentatonic", "the classic blues and rock sound over all the chords"),
                 s("blues scale", "add the ♭5 blue note, as a passing note"),
                 s("major pentatonic", "sweeter, country or Allman Brothers style; mix it with the minor"),
-                s("mixolydian", "the notes of the I7 chord's own scale")]
+                s("major blues", "major pentatonic with the ♭3 to slide into the 3rd: the country blues sound"),
+                s("mixolydian", "the notes of the I7 chord's own scale"),
+                follow]
     return [s("major pentatonic", "the safe choice: five notes that fit every chord in a major key"),
             s("major scale", "all seven notes of the key, for melodic lines"),
             s("minor pentatonic", "the relative minor's pentatonic: same notes, new starting point",
-              (tonic + 9) % 12)]
+              (tonic + 9) % 12),
+            follow]
+
+
+def chord_scale(chord, key):
+    """The scale to play over one chord: (name, root, intervals), or None. A 7th chord gets its
+    mixolydian; a chord of the key gets the key's notes from its root (F in C major: F lydian);
+    diminished and augmented chords their own notes; others their major scale or dorian."""
+    if chord is None:
+        return None
+    r, sfx, _ = chord
+    fam = SUFFIX_FAMILY.get(sfx, "M")
+    if key and key[1] and (r - key[0]) % 12 == 7 and fam == "M":  # the major V in a minor key
+        return "phrygian dominant", r, SCALES["phrygian dominant"]
+    if sfx in DOMINANT:
+        return "mixolydian", r, SCALES["mixolydian"]
+    if fam in ("d", "a"):
+        tones = sorted({(i - r) % 12 for i in chord_tones((r, sfx, None))})
+        return "chord notes", r, tuple(tones)
+    notes = set()
+    if key:
+        tonic, minor = key
+        major_root = (tonic + 3) % 12 if minor else tonic  # the key as a major scale
+        notes = {(major_root + i) % 12 for i in SCALES["major scale"]}
+        if chord_tones((r, sfx, None)) <= notes:
+            step = SCALES["major scale"].index((r - major_root) % 12) if (r - major_root) % 12 in \
+                SCALES["major scale"] else None
+            if step is not None:
+                mode = _MODES[step]
+                return mode, r, SCALES[mode]
+    if fam == "m":
+        return "dorian", r, SCALES["dorian"]
+    if key and ((r + 6) % 12) in notes:  # a borrowed major chord (B♭ in C): its lydian keeps the key's notes
+        return "lydian", r, SCALES["lydian"]
+    return "major scale", r, SCALES["major scale"]
 
 
 # -- the chord sheet ------------------------------------------------------------------------
@@ -1026,11 +1076,12 @@ def scale_positions(root, ivs, max_fret=17):
     return out
 
 
-def blues_extra(root, position):
-    """The blues scale's ♭5 notes that lie inside a minor pentatonic position."""
+def blues_extra(root, position, iv=6):
+    """The blues scale's ♭5 notes (iv=6; the major blues' ♭3: iv=3) that lie inside a pentatonic
+    position."""
     lo = min(f for _, f in position)
     hi = max(f for _, f in position)
-    pc = (root + 6) % 12
+    pc = (root + iv) % 12
     return [(s, f) for s in range(6) for f in range(lo, hi + 1)
             if (OPEN_MIDI[s] + f) % 12 == pc]
 
@@ -1066,6 +1117,7 @@ _DEGREES = {  # pentatonic and blues: which step of the full scale each note is
     (0, 2, 4, 7, 9): (1, 2, 3, 5, 6),
     (0, 3, 5, 7, 10): (1, 3, 4, 5, 7),
     (0, 3, 5, 6, 7, 10): (1, 3, 4, 5, 5, 7),  # the blue note: a flat 5
+    (0, 2, 3, 4, 7, 9): (1, 2, 3, 3, 5, 6),     # major blues: the ♭3 beside the 3
 }
 
 
