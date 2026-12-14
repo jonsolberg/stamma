@@ -1453,7 +1453,7 @@ class ChordPanel(QFrame):
     def refresh(self):
         e = self.engine
         st = e.chord_state()
-        if self.sheet is not None and self.sheet.isVisible():
+        if self.sheet is not None and self.sheet.isVisible() and st is not None:  # stopped: the sheet stays
             sp, k = self.spelling(st)
             cur = harmony.chord_at(st["timeline"], st["now"])[0] if st and st["now"] is not None else None
             self.sheet.refresh(st, sp, k, cur)
@@ -1745,7 +1745,7 @@ class ChordSheet(QWidget):
                         "a chord note outside the scale")
         legend.setObjectName("status")
         sl.addWidget(legend)
-        self._look = self._first = self._content = self._grid = None
+        self._look = self._content = self._grid = self._song = None
         self._count, self._built, self._user_scrolled = 0, 0.0, 0.0
         self._est = (None, None)
         # the chords: a section of their own below the scale; the line between them can be dragged
@@ -1814,6 +1814,24 @@ class ChordSheet(QWidget):
     def refresh(self, st, spell, key, cur):
         e = self.panel.engine
         tl = st["timeline"] if st else []
+        # which song: a saved song by itself; live, a new song starts after a pause in the music
+        lc = getattr(e, "live_chords", None)
+        song = ("file", id(getattr(e, "song", None))) if e.file_mode else \
+            ("live", getattr(lc, "song_start", 0) if lc is not None else 0)
+        if not e.file_mode:
+            start = song[1]
+            tl = [x for x in tl if x[1] > start]
+        if not tl and self.view.items:  # between songs: the last song stays until the next one's chords come
+            self.view.set_now(None)
+            return
+        new_song = song != self._song
+        if new_song:
+            self._song = song
+            self._est = (None, None)
+            self._look = self._content = self._grid = None
+            self._count = 0
+            self.view.current = -1
+            self.scroll.verticalScrollBar().setValue(0)
         if key is None and tl:  # no key yet: guess it from the chords so far
             if self._est[0] != len(tl):
                 segs = [(c[0], c[1], (b - a) / E.SR) for a, b, c in tl if c is not None and b > a]
@@ -1844,8 +1862,6 @@ class ChordSheet(QWidget):
         # else at most every few seconds while the music plays, so it doesn't keep jumping
         g = getattr(e, "beat_grid", None)
         grid = g if (g is not None and g.period and e.click_ready()) else None
-        first = tl[0][0] if tl else None
-        new_song = first != self._first or len(tl) < self._count
         if grid is None and self.view.by_bar and self.view.items and not new_song:
             grid = self._grid  # the tempo was lost for a moment: keep the bars
         look = (spell, key, self.panel.numbers.isChecked(), grid is not None,
@@ -1853,7 +1869,7 @@ class ChordSheet(QWidget):
         t = time.monotonic()
         if new_song or look != self._look or (len(tl), tl[-1][1] if tl else None) != self._content \
                 and t - self._built >= 3.0:
-            self._look, self._first, self._count = look, first, len(tl)
+            self._look, self._count = look, len(tl)
             self._content = (len(tl), tl[-1][1] if tl else None)
             self._built, self._grid = t, grid
             self._build(tl, grid, e.file_mode)
