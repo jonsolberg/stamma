@@ -1353,7 +1353,7 @@ class FifthsCircle(QWidget):
 class ChordPanel(QFrame):
     """The chord heard now, the next one, the key, and the chords along time."""
 
-    def __init__(self, engine, numbers=False, simple=False):
+    def __init__(self, engine, numbers=False, simple=False, pos_numbering="root"):
         super().__init__()
         self.setObjectName("panel")
         self.engine = engine
@@ -1428,6 +1428,7 @@ class ChordPanel(QFrame):
         side.addWidget(self.simple)
         side.addStretch()
         self._simple_cache = (None, None)
+        self.pos_numbering = pos_numbering  # how the chord sheet names scale positions
         self.sheet = None
         self._solo_sig = None
         self.circle = FifthsCircle(self)
@@ -1585,6 +1586,7 @@ class Fretboard(QWidget):
         self.positions = []  # per position: {(string 0 = low E, fret)}
         self.selected = set()  # positions switched on; none: all of the neck
         self.touched = False   # positions picked by hand (else position 1 is on)
+        self.numbering = "root"  # "root", "minor" or "caged": how the positions are named
         self.blue = None      # the blues scale's ♭5, shown in blue
         self.on_position = lambda k: None
         self.setMinimumHeight(260)
@@ -1606,11 +1608,45 @@ class Fretboard(QWidget):
                 self.blue = (root + 6) % 12 if base != ivs else None
             self.selected = {k for k in self.selected if k < len(self.positions)}
             if not self.touched and self.positions:  # until positions are picked by hand: position 1
-                self.selected = {0}
+                self.selected = {min(range(len(self.positions)), key=self.rank)}
             self.update()
         if (chord, spell) != (self.chord, self.spell):
             self.chord, self.spell = chord, spell
             self.update()
+
+    NUMBERINGS = {"root": "From the root", "minor": "From minor box 1", "caged": "CAGED"}
+    CAGED = ["E", "D", "C", "A", "G"]  # the chord shape in each pentatonic position, from the root
+
+    def _major(self):
+        return bool(self.scale) and 4 in self.scale[1]
+
+    def rank(self, k):
+        """Where position k (k = 0 starts on the root) comes in the chosen numbering, from 0."""
+        n = len(self.positions)
+        if self.numbering == "caged" and n == 5:
+            return "CAGED".index(self.CAGED[k])
+        if self.numbering in ("minor", "caged") and self._major():
+            return (k - (4 if n == 5 else 5)) % n  # the relative minor's root (6th note) is 1
+        return k
+
+    def label(self, k):
+        if self.numbering == "caged" and len(self.positions) == 5:
+            return self.CAGED[k]
+        return str(self.rank(k) + 1)
+
+    def _row(self, k):
+        """Which of the two rows above the neck position k's bar goes in: neighbours up the neck alternate."""
+        along = sorted(range(len(self.positions)), key=lambda j: min(f for _, f in self.positions[j]))
+        return along.index(k) % 2
+
+    def color(self, k):
+        return QColor(POS_COLORS[self.rank(k) % len(POS_COLORS)])
+
+    def set_numbering(self, numbering):
+        self.numbering = numbering
+        if not self.touched and self.positions:  # position 1 in the new numbering
+            self.selected = {min(range(len(self.positions)), key=self.rank)}
+        self.update()
 
     def toggle_position(self, k):
         """Switch a position on or off; None: all off (the whole neck)."""
@@ -1643,7 +1679,7 @@ class Fretboard(QWidget):
             return
         for k, cells in enumerate(self.positions):
             x0, x1 = self._span(cells)
-            top = 2 if k % 2 == 0 else 17
+            top = 2 if self._row(k) == 0 else 17
             if x0 <= x <= x1 and top - 2 <= y <= top + 14:
                 self.on_position(k)
                 return
@@ -1707,9 +1743,9 @@ class Fretboard(QWidget):
         # in two rows so neighbours don't hide each other (click one to choose it)
         for k, cells in enumerate(self.positions):
             x0, x1 = self._span(cells)
-            col = QColor(POS_COLORS[k % len(POS_COLORS)])
+            col = self.color(k)
             on = not self.selected or k in self.selected
-            y = 2 if k % 2 == 0 else 17
+            y = 2 if self._row(k) == 0 else 17
             bar = QColor(col)
             bar.setAlphaF(0.9 if on else 0.25)
             p.setPen(Qt.NoPen)
@@ -1717,7 +1753,8 @@ class Fretboard(QWidget):
             p.drawRoundedRect(QRectF(x0 + 2, y, x1 - x0 - 4, 12), 6, 6)
             p.setPen(QColor(BG) if on else QColor(DIM))
             lo, hi = min(fr for _, fr in cells), max(fr for _, fr in cells)
-            p.drawText(QRectF(x0, y - 1, x1 - x0, 14), Qt.AlignCenter, f"{k + 1}")
+            p.drawText(QRectF(x0, y - 1, x1 - x0, 14), Qt.AlignCenter,
+                       self.label(k) + (" shape" if not self.label(k).isdigit() else ""))
         root, ivs = self.scale
         notes = {(root + i) % 12 for i in ivs}
         r = min(dy * 0.40, dy / 2 - 5, fw * 0.38, 14)  # room for the ring of a chord note between the strings
@@ -1745,7 +1782,7 @@ class Fretboard(QWidget):
                     if own:  # the note in the colour of its position; a note in two: both, half each
                         span = 5760 // len(own)
                         for n, k in enumerate(own):
-                            p.setBrush(QColor(POS_COLORS[k % len(POS_COLORS)]))
+                            p.setBrush(self.color(k))
                             p.drawPie(box, 1440 - n * span, -span)
                         if pc == root:  # the root keeps a thick orange ring
                             p.setPen(QPen(QColor(ACCENT), 3.5))
@@ -1777,11 +1814,15 @@ class PositionBox(QWidget):
         self.setFixedSize(self.W, self.H)
         self.setCursor(Qt.PointingHandCursor)
 
-    def set(self, cells, root, blue, scale, on):
-        if (cells, root, blue, scale, on) != (self.cells, self.root, self.blue, self.scale, self.on):
-            self.cells, self.root, self.blue, self.scale, self.on = cells, root, blue, scale, on
+    def set(self, k, cells, root, blue, scale, on, label, color):
+        if (k, cells, root, blue, scale, on, label, color.name()) != \
+                (self.k, self.cells, self.root, self.blue, self.scale, self.on, getattr(self, "label", None),
+                 getattr(self, "col", QColor()).name()):
+            self.k, self.cells, self.root, self.blue, self.scale, self.on = k, cells, root, blue, scale, on
+            self.label, self.col = label, color
             lo, hi = min(f for _, f in cells), max(f for _, f in cells)
-            self.setToolTip(f"Position {self.k + 1}: frets {lo}–{hi}. Click to switch it on or off on the neck.")
+            what = f"Position {label}" if label.isdigit() else f"The {label} shape"
+            self.setToolTip(f"{what}: frets {lo}–{hi}. Click to switch it on or off on the neck.")
             self.update()
 
     def mousePressEvent(self, ev):
@@ -1792,7 +1833,7 @@ class PositionBox(QWidget):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        col = QColor(POS_COLORS[self.k % len(POS_COLORS)])
+        col = QColor(self.col)
         bg = QColor(col)
         bg.setAlphaF(0.16 if self.on else 0.0)
         p.setBrush(bg if self.on else QColor(CARD_HI))
@@ -1804,7 +1845,7 @@ class PositionBox(QWidget):
         p.setBrush(col)
         p.drawEllipse(QPointF(15, 14), 8, 8)
         p.setPen(QColor(BG))
-        p.drawText(QRectF(7, 6, 16, 16), Qt.AlignCenter, str(self.k + 1))
+        p.drawText(QRectF(7, 6, 16, 16), Qt.AlignCenter, self.label)
         lo, hi = min(fr for _, fr in self.cells), max(fr for _, fr in self.cells)
         p.setPen(QColor(MUTED))
         p.drawText(QRectF(26, 6, self.W - 30, 16), Qt.AlignVCenter | Qt.AlignLeft, f"frets {lo}–{hi}")
@@ -2077,13 +2118,33 @@ class ChordSheet(QWidget):
             prow.addWidget(pb)
             self.pos_boxes.append(pb)
         prow.addStretch()
+        ncol = QVBoxLayout()
+        nlbl = QLabel("NUMBERING")
+        nlbl.setObjectName("field")
+        ncol.addWidget(nlbl)
+        self.numbering = QComboBox()
+        for key, text in Fretboard.NUMBERINGS.items():
+            self.numbering.addItem(text, key)
+        self.numbering.setToolTip(
+            "How the positions are named:\n"
+            "From the root – position 1 starts on the scale's own root on the low E string.\n"
+            "From minor box 1 – the five shapes keep their minor pentatonic numbers (a major scale is "
+            "numbered from its relative minor), as many guitar teachers do.\n"
+            "CAGED – each pentatonic position named after the chord shape in it (C, A, G, E, D).")
+        self.numbering.currentIndexChanged.connect(self._numbering_changed)
+        ncol.addWidget(self.numbering)
+        ncol.addStretch()
+        prow.addLayout(ncol)
         sl.addLayout(prow)
         self.board = Fretboard()
         self.board.on_position = self._pick_position
+        self.board.numbering = getattr(panel, "pos_numbering", "root")
+        self.numbering.blockSignals(True)
+        self.numbering.setCurrentIndex(max(self.numbering.findData(self.board.numbering), 0))
+        self.numbering.blockSignals(False)
         sl.addWidget(self.board)
         sl.addSpacing(10)  # clear of the fret numbers
-        legend = QLabel("Coloured bars above the neck: how far each position reaches (position 1 starts on the "
-                        "root on the low E string); click a box or bar to colour that position's notes – a note in two positions gets both colours  ·  Orange (or an orange ring): the root  ·  Blue: the blue note  ·  White ring: "
+        legend = QLabel("Coloured bars above the neck: how far each position reaches; click a box or bar to colour that position's notes – a note in two positions gets both colours  ·  Orange (or an orange ring): the root  ·  Blue: the blue note  ·  White ring: "
                         "a note of the chord heard now  ·  Small white circle: a chord note outside the scale")
         legend.setWordWrap(True)
         legend.setStyleSheet(f"font-size: 11px; color: {DIM};")
@@ -2237,14 +2298,22 @@ class ChordSheet(QWidget):
         self.board.toggle_position(k)
         self._position_buttons()
 
+    def _numbering_changed(self, _=None):
+        key = self.numbering.currentData()
+        self.panel.pos_numbering = key
+        self.board.set_numbering(key)
+        self._position_buttons()
+
     def _position_buttons(self):
         b = self.board
         self.all_btn.setChecked(not b.selected)
         self.every_btn.setChecked(bool(b.positions) and len(b.selected) == len(b.positions))
         root = b.scale[0] if b.scale else None
-        for k, pb in enumerate(self.pos_boxes):
-            if k < len(b.positions):
-                pb.set(b.positions[k], root, b.blue, b.scale, k in b.selected)
+        order = sorted(range(len(b.positions)), key=b.rank)
+        for slot, pb in enumerate(self.pos_boxes):
+            if slot < len(order):
+                k = order[slot]
+                pb.set(k, b.positions[k], root, b.blue, b.scale, k in b.selected, b.label(k), b.color(k))
                 pb.show()
             else:
                 pb.hide()
@@ -2695,7 +2764,8 @@ class MainWindow(QWidget):
         quick.addWidget(self.orig_btn)
         root.addLayout(quick)
         self.chord_panel = ChordPanel(self.engine, bool(self.settings.get("chord_numbers", False)),
-                                      bool(self.settings.get("chord_simple", False)))
+                                      bool(self.settings.get("chord_simple", False)),
+                                      self.settings.get("pos_numbering", "root"))
         self.chord_panel.now_playing = self.now_playing  # the chord sheet starts over when the song changes
         self.chord_panel.setVisible(bool(self.settings.get("show_chords", False)))
         self.chords_btn.setChecked(not self.chord_panel.isHidden())
@@ -2962,6 +3032,7 @@ class MainWindow(QWidget):
             "show_chords": self.chords_btn.isChecked(),
             "chord_numbers": self.chord_panel.numbers.isChecked(),
             "chord_simple": self.chord_panel.simple.isChecked(),
+            "pos_numbering": self.chord_panel.pos_numbering,
 
             "quality": self.quality_box.currentText(),
         }
