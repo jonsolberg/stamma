@@ -2002,9 +2002,17 @@ class ChordSheet(QWidget):
             self.scale_btns.append(b)
         row.addStretch()
         sl.addLayout(row)
+        # the scale chosen: its name and notes large, why it fits below
+        self.scale_title = QLabel()
+        self.scale_title.setTextFormat(Qt.RichText)
+        self.scale_title.setStyleSheet("font-size: 20px; font-weight: 700;")
+        sl.addSpacing(4)
+        sl.addWidget(self.scale_title)
         self.why = QLabel()
-        self.why.setObjectName("status")
+        self.why.setWordWrap(True)
+        self.why.setStyleSheet(f"font-size: 14px; color: {TEXT};")
         sl.addWidget(self.why)
+        sl.addSpacing(4)
         # the positions one by one, as box diagrams (click one to show it on the neck)
         prow = QHBoxLayout()
         prow.setSpacing(8)
@@ -2033,11 +2041,12 @@ class ChordSheet(QWidget):
         self.board = Fretboard()
         self.board.on_position = self._pick_position
         sl.addWidget(self.board)
+        sl.addSpacing(10)  # clear of the fret numbers
         legend = QLabel("Coloured bars above the neck: how far each position reaches (position 1 starts on the "
                         "root on the low E string); click a bar or box to switch that position on or off  ·  Orange: the root  ·  Blue: the blue note  ·  Green ring: "
                         "a note of the chord heard now  ·  Small green circle: a chord note outside the scale")
         legend.setWordWrap(True)
-        legend.setObjectName("status")
+        legend.setStyleSheet(f"font-size: 11px; color: {DIM};")
         sl.addWidget(legend)
         self._look = self._content = self._grid = self._song = None
         self._count, self._built, self._user_scrolled = 0, 0.0, 0.0
@@ -2184,12 +2193,16 @@ class ChordSheet(QWidget):
 
     def _show_scale(self):
         if not self.scales:
+            self.scale_title.setText("")
             self.why.setText("The scale shows when the key is known.")
             return
         name, root, ivs, why = self.scales[min(self.choice, len(self.scales) - 1)]
         nm = lambda i: (harmony.FLAT if i == 6 else self.spell)[(root + i) % 12]  # the blue note as a flat 5
-        self.why.setText(f"{self.spell[root]} {name}: " + " ".join(nm(i) for i in ivs)
-                         + f"  –  {why}")
+        color = lambda i: ACCENT if i == 0 else (BLUE_NOTE if i == 6 and len(ivs) == 6 else TEXT)
+        notes = "&nbsp;&nbsp;".join(f'<span style="color:{color(i)}">{nm(i)}</span>' for i in ivs)
+        self.scale_title.setText(f'{self.spell[root]} {name}&nbsp;&nbsp;&nbsp;'
+                                 f'<span style="font-weight:600; color:{MUTED}">·</span>&nbsp;&nbsp;&nbsp;{notes}')
+        self.why.setText(why[0].upper() + why[1:] + ".")
 
     def refresh(self, st, spell, key, cur):
         e = self.panel.engine
