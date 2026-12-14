@@ -2212,7 +2212,22 @@ class ChordSheet(QWidget):
             ("live", getattr(lc, "song_start", 0) if lc is not None else 0)
         if not e.file_mode:
             start = song[1]
-            tl = [x for x in tl if x[1] > start]
+            # Spotify and the like going straight on to the next song, without a pause: the media
+            # controls tell when the song changed; it is heard here the delay later
+            np_ = getattr(self.panel, "now_playing", None)
+            if np_ is not None and np_.available:
+                lat = e.expected_latency()
+                heard = [h[0] for h in np_.history if h[0] + lat <= time.monotonic()]
+                if len(heard) > 1:  # (the first one is the song playing when Stämma started)
+                    pos = e._pos_at(heard[-1] + lat)
+                    if pos is not None and pos > start:
+                        start = pos
+                        song = ("live", song[1], heard[-1])
+                coming = [h[0] for h in np_.history if h[0] + lat > time.monotonic()]
+                end = e._pos_at(coming[0] + lat) if coming else None
+                if end is not None:  # the next song's chords, found before it is heard: not yet
+                    tl = [(a, min(b, end), c) for a, b, c in tl if a < end]
+            tl = [(max(a, start), b, c) for a, b, c in tl if b > start]
         if not tl and self.view.items:  # between songs: the last song stays until the next one's chords come
             self.view.set_now(None)
             return
@@ -2592,6 +2607,7 @@ class MainWindow(QWidget):
         quick.addWidget(self.orig_btn)
         root.addLayout(quick)
         self.chord_panel = ChordPanel(self.engine, bool(self.settings.get("chord_numbers", False)))
+        self.chord_panel.now_playing = self.now_playing  # the chord sheet starts over when the song changes
         self.chord_panel.setVisible(bool(self.settings.get("show_chords", False)))
         self.chords_btn.setChecked(not self.chord_panel.isHidden())
         self.engine.chords_on = self.chords_btn.isChecked()
