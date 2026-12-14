@@ -14,7 +14,7 @@
 
 - **Listen** to Spotify, YouTube or any app and hear it split as it plays (3–8 seconds behind, as the AI listens ahead)
 - **Mixer:** volume, on/off and solo per part; split vocals into lead/backing and guitar into left/centre/right
-- **Chords:** the chord now and next, the key and the bars; for saved songs found with AI, key changes included
+- **Chords:** found with AI as the music arrives, so they show before you hear them – the chord now and next, its guitar shape, the key, the circle of fifths and the bars. **Chords** turns it on or off
 - **Click** that follows the band, or tap or type a BPM
 - **Record** each song as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig; **Auto** records a whole set
 - **Split a music file** without playing it
@@ -47,7 +47,7 @@ To listen normally again, set the app's output back to *Default*. With Bluetooth
 | **Original** | The unprocessed music |
 | **Record** | Name it and choose what to keep when you stop. Saved in *Music\\Stämma* |
 | **Open…** | Play a saved song, or split a music file |
-| **Delay** | 3, 5 or 8 s – shorter needs a faster computer |
+| **Delay** | 3, 5, 8 or 15 s – shorter needs a faster computer; longer shows the chords earlier |
 | **Quality** | High: a little less bleed, for the graphics card version |
 
 **Keyboard:** `1`–`9` channels · `Shift`+number solo · `A` all · `G` / `V` split guitar / vocals · `C` click · `K` chords · `T` tap · `O` original · `R` record · `Space` start/stop

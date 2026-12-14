@@ -614,6 +614,98 @@ class LiveChords:
         return t, minor
 
 
+class LiveAIChords:
+    """Chords while listening, with the AI model (ChordNet), from the music as it comes in –
+    before it is separated and heard, so they are known as far ahead as the delay.
+
+    Every second or so the network hears the last WINDOW seconds. What is more than SETTLE
+    seconds old has been heard with plenty of music on both sides and is kept; the newest part
+    is redone each time, as more music after it arrives."""
+
+    WINDOW = 16.0   # seconds heard each time
+    SETTLE = 5.0    # seconds behind the newest music that are final
+    MIN_AUDIO = 2.0  # seconds needed before the first guess
+
+    def __init__(self, sr, recogniser=None):
+        self.sr = sr
+        self.rec = recogniser
+        self.segs = []        # final: [start pos, end pos, chord or None]
+        self.tentative = []   # the newest part, redone each time
+        self.final_to = None
+        self.analysed_to = None
+        self.song_start = 0
+        self.quiet = 0.0
+        self.last_cost = 0.0  # seconds the last update took
+
+    def update(self, mono, start):
+        """mono: float32 mono music from input position `start` up to the newest."""
+        import time as _time
+        sr = self.sr
+        end = start + len(mono)
+        if len(mono) < self.MIN_AUDIO * sr:
+            return
+        t0 = _time.monotonic()
+        # silence between songs: the key is found again for the next song
+        tail = mono[-int(sr):]
+        if float(np.sqrt(np.mean(tail * tail))) < 1e-3:
+            self.quiet += 1.0
+            if self.quiet >= 1.5:
+                self.song_start = end
+        else:
+            self.quiet = 0.0
+        if self.rec is None:
+            import chordnet
+            self.rec = chordnet.ChordRecogniser()
+        peak = float(np.abs(mono).max())
+        if peak < 1e-4:
+            labels = [(0.0, len(mono) / sr, "N")]
+        else:
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                labels = self.rec.recognise(mono / peak * 0.9, sr)
+        cut = end - int(self.SETTLE * sr)
+        lo = start if self.final_to is None else self.final_to
+        final, tent = [], []
+        for a, b, lab in labels:
+            pa, pb = start + int(a * sr), start + int(b * sr)
+            ch = parse(lab)
+            if pb > lo and pa < cut:
+                final.append([max(pa, lo), min(pb, cut), ch])
+            if pb > max(cut, lo):
+                tent.append((max(pa, cut, lo), pb, ch))
+        for seg in final:
+            if self.segs and self.segs[-1][2] == seg[2] and seg[0] - self.segs[-1][1] < sr // 10:
+                self.segs[-1][1] = seg[1]
+            else:
+                self.segs.append(seg)
+        del self.segs[:-400]
+        self.tentative = tent
+        self.final_to = max(cut, lo)
+        self.analysed_to = end
+        self.last_cost = _time.monotonic() - t0
+
+    def timeline(self):
+        """[(start pos, end pos, chord)] – stretches with no chord left out."""
+        out = [tuple(x) for x in self.segs if x[2] is not None]
+        for a, b, c in self.tentative:
+            if c is None:
+                continue
+            if out and out[-1][2] == c and a - out[-1][1] < self.sr // 10:
+                out[-1] = (out[-1][0], b, c)
+            else:
+                out.append((a, b, c))
+        return out
+
+    def key(self, now, span=90.0):
+        segs = [(c[0], c[1], (e - s) / self.sr) for s, e, c in self.timeline()
+                if e > max(now - span * self.sr, self.song_start) and s <= now]
+        if sum(s[2] for s in segs) < 8:
+            return None
+        _, t, minor = key_from_chords(segs)[0]
+        return t, minor
+
+
 def chord_at(timeline, pos):
     """(chord sounding at pos, the next chord and where it starts) in a timeline of
     (start, end, chord) in the same units as pos."""

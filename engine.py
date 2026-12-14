@@ -120,7 +120,10 @@ LATENCY_PRESETS = {
     "Low (about 3 s)": 1.5,
     "Normal (about 5 s)": 3.0,
     "Safe (about 8 s)": 6.0,
+    "Long (about 15 s)": 6.0,
 }
+# extra seconds of waiting on top of the separation, so the chords are known longer ahead
+EXTRA_DELAY = {"Long (about 15 s)": 7.0}
 
 if sys.platform == "win32":
     SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "Stamma")
@@ -431,7 +434,9 @@ class Engine:
         self.bpm_log = collections.deque(maxlen=200)  # (input position, tempo) per block
         self.started_at = 0.0
         self.last_output = 0.0  # time.monotonic() of the last playback callback
-        self.live_chords = None   # chords found while listening (harmony.LiveChords)
+        self.live_chords = None   # chords found while listening (harmony.LiveAIChords or LiveChords)
+        self.chords_on = True     # find chords at all (the Chords button)
+        self._live_recogniser = None
         self.song_chords = None   # a saved song's chords: {"chords": [(start, end, chord)] in samples, "keys": ...}
 
     # -- model --------------------------------------------------------------
@@ -480,7 +485,8 @@ class Engine:
         self.gvec = np.asarray(gvec, np.float32)
 
     # -- streaming -------------------------------------------------------------
-    def start(self, in_dev, out_dev, hop_seconds, shifts=0, listen_app=None, play_on=None):
+    def start(self, in_dev, out_dev, hop_seconds, shifts=0, listen_app=None, play_on=None,
+              extra_delay=0.0):
         """listen_app / play_on: on Linux, the app to listen to and the output to play on
         (names as list_devices gives them); in_dev and out_dev are then PortAudio's "pulse"."""
         import sounddevice as sd
@@ -497,8 +503,9 @@ class Engine:
         window = int(self.segment * SR) - 16 - (int(MAX_SHIFT * SR) if shifts else 0)
         self.left = max(window - self.hop - self.fade - self.right, int(0.25 * SR))
         self.ring = InputRing(int(60 * SR))
-        self.fifo = StemFifo(int(max(4 * hop_seconds, 12) * SR), self.ntracks)
-        self.prefill = int(PREFILL * SR)
+        self.extra_delay = float(extra_delay)
+        self.fifo = StemFifo(int(max(4 * hop_seconds, 12) * SR + self.extra_delay * SR), self.ntracks)
+        self.prefill = int((PREFILL + self.extra_delay) * SR)
         self.primed = False
         self.underruns = 0
         self.skips = 0
@@ -520,13 +527,14 @@ class Engine:
         self.detected_bpm = None
         self.seg_map.clear()
         self.play_pos = None
-        self.live_chords = harmony.LiveChords(SR)
+        self.live_chords = self._new_live_chords()
         self.song_chords = None
 
         in_ch = min(2, sd.query_devices(in_dev)["max_input_channels"])
         self.running = True
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
+        threading.Thread(target=self._ai_chords, daemon=True).start()
         try:
             self.in_stream = sd.InputStream(device=in_dev, samplerate=SR, channels=in_ch,
                                             dtype="float32", blocksize=BLOCK,
@@ -679,7 +687,7 @@ class Engine:
             return self.measured_latency
         hop = getattr(self, "hop", 3 * SR)
         wait = (hop + getattr(self, "fade", 0) + getattr(self, "right", SR)) / SR
-        return wait + PREFILL + max(self.load, 0.3) * hop / SR + 0.3
+        return wait + PREFILL + getattr(self, "extra_delay", 0.0) + max(self.load, 0.3) * hop / SR + 0.3
 
     def start_recording(self, folder, parts=(), preroll=False):
         rec = Recorder(folder, parts)
@@ -886,10 +894,49 @@ class Engine:
 
     HARMONY = [n for n, _, _ in STEMS if n in ("piano", "guitar", "other")]
 
+    def _new_live_chords(self):
+        """The AI model on the incoming music when it is there, else Plektrum's way on the parts."""
+        if not self.chords_on:
+            return None
+        if harmony.model_available():
+            return harmony.LiveAIChords(SR, self._live_recogniser)
+        return harmony.LiveChords(SR)
+
+    def set_chords(self, on):
+        """The Chords button: find chords (and keep finding them) or not."""
+        self.chords_on = bool(on)
+        if self.running and not self.file_mode:
+            self.live_chords = self._new_live_chords()
+
+    def _ai_chords(self):
+        """Live with the AI model: the chords of the music as it arrives, about every second
+        (less often if the computer is slow), well before the music is heard."""
+        last = -1
+        while self.running:
+            lc = self.live_chords
+            if self.file_mode or not isinstance(lc, harmony.LiveAIChords):
+                time.sleep(0.5)
+                continue
+            end = self.ring.written
+            step = max(SR, int(lc.last_cost * 2.5 * SR))
+            if end - last < step:
+                time.sleep(0.1)
+                continue
+            last = end
+            try:
+                n = int(min(lc.WINDOW * SR, end))
+                mono = self.ring.read(end - n, n).mean(axis=1)
+                lc.update(mono, end - n)
+                if self._live_recogniser is None:
+                    self._live_recogniser = lc.rec
+            except Exception:
+                log(traceback.format_exc())
+                time.sleep(2)
+
     def _find_chords(self, stems, pos):
         """Live: chords in a newly separated block, found before it is heard."""
         lc = self.live_chords
-        if lc is None:
+        if not isinstance(lc, harmony.LiveChords):
             return
         try:
             names = [n for n, _, _ in STEMS]

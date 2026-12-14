@@ -40,7 +40,7 @@ import harmony
 import media
 import songfile
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
-                    APP_NAME, APP_VERSION)
+                    APP_NAME, APP_VERSION, EXTRA_DELAY)
 
 STEM_COLORS = {
     "vocals": "#F2A93B",
@@ -73,6 +73,7 @@ DELAY_LABELS = {  # short label -> preset key in engine
     "Low · 3 s": "Low (about 3 s)",
     "Normal · 5 s": "Normal (about 5 s)",
     "Safe · 8 s": "Safe (about 8 s)",
+    "Long · 15 s": "Long (about 15 s)",  # the chords are known long before they are heard
 }
 
 AUTO_STOP_SILENCE = 0.6  # seconds of (near) silence that end a song in an automatic recording
@@ -1580,7 +1581,9 @@ class MainWindow(QWidget):
         self.chords_btn.setIconSize(QSize(15, 15))
         self.chords_btn.setCheckable(True)
         self.chords_btn.setCursor(Qt.PointingHandCursor)
-        self.chords_btn.setToolTip("Show the chords and the key of the music (K)")
+        self.chords_btn.setToolTip("Find the chords and the key of the music, and show them (K). "
+                                   "Off: no chords are found, which leaves more of the computer "
+                                   "for the separation")
         quick.addWidget(self.chords_btn)
         quick.addStretch()
         self.rec_btn = QPushButton("Record")
@@ -1636,6 +1639,7 @@ class MainWindow(QWidget):
         self.chord_panel = ChordPanel(self.engine, bool(self.settings.get("chord_numbers", False)))
         self.chord_panel.setVisible(bool(self.settings.get("show_chords", False)))
         self.chords_btn.setChecked(not self.chord_panel.isHidden())
+        self.engine.chords_on = self.chords_btn.isChecked()
         self.chords_btn.toggled.connect(self._show_chords)
         root.addWidget(self.chord_panel)
         # 1–9 follow the channels from left to right, split channels included;
@@ -1718,7 +1722,8 @@ class MainWindow(QWidget):
             pl.addWidget(box, 1, col)
             box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.delay_box.addItems(list(DELAY_LABELS))
-        self.delay_box.setToolTip("Shorter delay needs a faster computer")
+        self.delay_box.setToolTip("Shorter delay needs a faster computer. A longer delay shows the "
+                                  "chords longer before you hear them (Long: about 15 s)")
         self.quality_box.addItems(list(QUALITY_PRESETS))
         self.quality_box.setToolTip("High runs the AI twice on each block and averages the results:\n"
                                     "a little less bleed between the parts, but twice the work.\n"
@@ -2112,6 +2117,7 @@ class MainWindow(QWidget):
                 return
         self._save_settings()
         hop = LATENCY_PRESETS[DELAY_LABELS[self.delay_box.currentText()]]
+        extra = EXTRA_DELAY.get(DELAY_LABELS[self.delay_box.currentText()], 0.0)
         shifts = QUALITY_PRESETS[self.quality_box.currentText()]
         self.loading = True
         self._load_text = ("Opening the sound devices…" if self.engine.model is not None
@@ -2126,7 +2132,7 @@ class MainWindow(QWidget):
             try:
                 self.engine.load_model(self.bridge.status.emit)
                 self.engine.start(in_idx, out_idx, hop, shifts,
-                                  listen_app=listen_app, play_on=play_on)
+                                  listen_app=listen_app, play_on=play_on, extra_delay=extra)
                 self.bridge.started.emit()
             except Exception as e:
                 E.log(traceback.format_exc())
@@ -2279,12 +2285,18 @@ class MainWindow(QWidget):
         self.chip.setText("Song")
         self._set_status(f"Playing “{song.name}” – turn parts on and off as you like.")
         e.play(True)
-        self._find_song_chords(song)
+        if e.chords_on:
+            self._find_song_chords(song)
 
     # -- chords ----------------------------------------------------------------------------
     def _show_chords(self, on):
+        """The Chords button: finding the chords on or off, and the panel with them."""
+        e = self.engine
+        e.set_chords(on)
         self.chord_panel.setVisible(on)
         if on:
+            if e.running and e.file_mode and e.song_chords is None and getattr(e, "song", None):
+                self._find_song_chords(e.song)
             self.chord_panel.refresh()
             self._room_for_chords()
 
