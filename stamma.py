@@ -1490,57 +1490,114 @@ class ChordPanel(QFrame):
 
 
 class Fretboard(QWidget):
-    """A guitar neck, frets 0–15, with the notes of a scale: the root filled, the other notes
-    outlined, and the notes of the chord heard now ringed in green (also those not in the scale)."""
-    FRETS = 15
+    """A guitar neck, frets 0–17, with the notes of a scale: the root orange, the notes of the
+    chord heard now ringed in green (small green circles: chord notes outside the scale). The
+    scale's positions (the five pentatonic boxes, or three notes per string) are numbered
+    above the neck; with one chosen, it is outlined and the notes outside it fade."""
+    FRETS = 17
+    TOP = 34
 
     def __init__(self):
         super().__init__()
         self.scale = None   # (root, intervals)
         self.chord = set()
         self.spell = harmony.MIXED
-        self.setMinimumHeight(220)
-        self.setMinimumWidth(560)
+        self.positions = []  # per position: {(string 0 = low E, fret)}
+        self.position = None  # None: all of the neck
+        self.on_position = lambda k: None
+        self.setMinimumHeight(240)
+        self.setMinimumWidth(600)
 
     def set(self, scale, chord, spell):
-        if (scale, chord, spell) != (self.scale, self.chord, self.spell):
-            self.scale, self.chord, self.spell = scale, chord, spell
+        if scale != self.scale:
+            self.scale = scale
+            self.positions = []
+            if scale:
+                root, ivs = scale
+                ivs = tuple(sorted(set(ivs)))
+                base = (0, 3, 5, 7, 10) if ivs == harmony.SCALES["blues scale"] else ivs
+                for pos in harmony.scale_positions(root, base, self.FRETS):
+                    cells = set(pos)
+                    if base != ivs:  # the blues scale: the pentatonic box and its ♭5s
+                        cells |= set(harmony.blues_extra(root, pos))
+                    self.positions.append(cells)
+            if self.position is not None and self.position >= len(self.positions):
+                self.position = None
             self.update()
+        if (chord, spell) != (self.chord, self.spell):
+            self.chord, self.spell = chord, spell
+            self.update()
+
+    def set_position(self, k):
+        self.position = k
+        self.update()
+
+    def _geometry(self):
+        w, h = self.width(), self.height()
+        left, right, top, bot = 34, 14, self.TOP, 30
+        fw = (w - left - right) / (self.FRETS + 0.6)
+        dy = (h - top - bot) / 5
+        return left, top, fw, dy
+
+    def _span(self, cells):
+        left, top, fw, dy = self._geometry()
+        lo, hi = min(f for _, f in cells), max(f for _, f in cells)
+        x0 = left + (0.0 if lo == 0 else lo - 0.4) * fw
+        x1 = left + (hi + 0.6) * fw
+        return x0, x1
+
+    def mousePressEvent(self, ev):
+        if ev.position().y() > self.TOP - 6:
+            return
+        for k, cells in enumerate(self.positions):
+            x0, x1 = self._span(cells)
+            cx = (x0 + x1) / 2
+            if abs(ev.position().x() - cx) < 13:
+                self.on_position(None if self.position == k else k)
+                return
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        left, right, top, bot = 34, 14, 16, 34
-        fw = (w - left - right) / (self.FRETS + 0.6)  # fret 0 (open) gets a narrower column
+        h = self.height()
+        left, top, fw, dy = self._geometry()
         sx = lambda f: left + (0.3 if f == 0 else f + 0.1) * fw  # where a note on fret f sits
-        dy = (h - top - bot) / 5
         sy = lambda s: top + s * dy  # s = 0: high e at the top, as in tab
         nut = left + 0.6 * fw
         end = left + (self.FRETS + 0.6) * fw
+        y_top, y_bot = sy(0) - dy * 0.45, sy(5) + dy * 0.45
         # the neck, a shade lighter than the panel, with its inlays
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#2C3139"))
-        p.drawRoundedRect(QRectF(nut, sy(0) - dy * 0.45, end - nut, 5 * dy + dy * 0.9), 4, 4)
+        p.drawRoundedRect(QRectF(nut, y_top, end - nut, y_bot - y_top), 4, 4)
         p.setBrush(QColor("#3C424D"))
         mid = (sy(0) + sy(5)) / 2
-        for fr in (3, 5, 7, 9, 15):
+        for fr in (3, 5, 7, 9, 15, 17):
             p.drawEllipse(QPointF(sx(fr), mid), 5, 5)
         p.drawEllipse(QPointF(sx(12), mid - dy), 5, 5)
         p.drawEllipse(QPointF(sx(12), mid + dy), 5, 5)
+        # the chosen position
+        sel = self.positions[self.position] if self.position is not None and self.positions else None
+        if sel:
+            x0, x1 = self._span(sel)
+            band = QColor(ACCENT)
+            band.setAlphaF(0.13)
+            p.setBrush(band)
+            p.setPen(QPen(QColor(ACCENT), 1.5))
+            p.drawRoundedRect(QRectF(x0, y_top - 3, x1 - x0, y_bot - y_top + 6), 8, 8)
         p.setPen(QPen(QColor("#6E7686"), 1.5))
         for f in range(1, self.FRETS + 1):
             x = left + (f + 0.6) * fw
-            p.drawLine(QPointF(x, sy(0) - dy * 0.45), QPointF(x, sy(5) + dy * 0.45))
+            p.drawLine(QPointF(x, y_top), QPointF(x, y_bot))
         p.setPen(QPen(QColor("#E3E6EB"), 4))
-        p.drawLine(QPointF(nut, sy(0) - dy * 0.45), QPointF(nut, sy(5) + dy * 0.45))
+        p.drawLine(QPointF(nut, y_top), QPointF(nut, y_bot))
         for s in range(6):
             p.setPen(QPen(QColor("#A9B1BE"), 1 + s * 0.35))
             p.drawLine(QPointF(nut, sy(s)), QPointF(end, sy(s)))
         f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); p.setFont(f)
         p.setPen(QColor(MUTED))
-        for fr in (3, 5, 7, 9, 12, 15):
-            p.drawText(QRectF(sx(fr) - 12, sy(5) + dy * 0.45 + 3, 24, 16), Qt.AlignCenter, str(fr))
+        for fr in (3, 5, 7, 9, 12, 15, 17):
+            p.drawText(QRectF(sx(fr) - 12, y_bot + 3, 24, 16), Qt.AlignCenter, str(fr))
         tuning = list(reversed(harmony.GUITAR_TUNING))  # high e first
         p.setPen(QColor(TEXT))
         for s, open_pc in enumerate(tuning):
@@ -1548,9 +1605,19 @@ class Fretboard(QWidget):
                        self.spell[open_pc])
         if not self.scale:
             return
+        # the positions, numbered above the neck (click one to choose it)
+        for k, cells in enumerate(self.positions):
+            x0, x1 = self._span(cells)
+            c = QPointF((x0 + x1) / 2, 13)
+            on = k == self.position
+            p.setPen(QPen(QColor(ACCENT if on else LINE_HI), 1.5))
+            p.setBrush(QColor(ACCENT) if on else QColor(CARD_HI))
+            p.drawEllipse(c, 10, 10)
+            p.setPen(QColor(BG) if on else QColor(TEXT))
+            p.drawText(QRectF(c.x() - 10, c.y() - 10, 20, 20), Qt.AlignCenter, str(k + 1))
         root, ivs = self.scale
         notes = {(root + i) % 12 for i in ivs}
-        r = min(dy * 0.40, fw * 0.36, 14)
+        r = min(dy * 0.40, fw * 0.38, 14)
         f.setPixelSize(max(int(r * 0.95), 9)); p.setFont(f)
         for s, open_pc in enumerate(tuning):
             for fr in range(self.FRETS + 1):
@@ -1558,6 +1625,8 @@ class Fretboard(QWidget):
                 in_scale, in_chord = pc in notes, pc in self.chord
                 if not in_scale and not in_chord:
                     continue
+                inside = sel is None or (5 - s, fr) in sel
+                p.setOpacity(1.0 if inside else 0.22)
                 c = QPointF(sx(fr), sy(s))
                 if in_scale:
                     if in_chord:  # a note of the chord heard now: a green ring around it
@@ -1573,6 +1642,7 @@ class Fretboard(QWidget):
                     p.setPen(QPen(QColor(GREEN), 2))
                     p.setBrush(QColor("#2C3139"))
                     p.drawEllipse(c, r * 0.5, r * 0.5)
+        p.setOpacity(1.0)
         p.end()
 
 
@@ -1736,13 +1806,36 @@ class ChordSheet(QWidget):
             self.scale_btns.append(b)
         row.addStretch()
         sl.addLayout(row)
+        prow = QHBoxLayout()
+        prow.setSpacing(6)
+        pcap = QLabel("POSITION")
+        pcap.setObjectName("field")
+        prow.addWidget(pcap)
+        self.pos_btns = []
+        for k in range(8):  # All, then 1..5 (pentatonic) or 1..7
+            b = QPushButton("All neck" if k == 0 else str(k))
+            b.setObjectName("toggle")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            if k:
+                b.setFixedWidth(42)
+            b.clicked.connect(lambda _=False, k=k: self._pick_position(None if k == 0 else k - 1))
+            prow.addWidget(b)
+            self.pos_btns.append(b)
+        self.pos_btns[0].setChecked(True)
+        self.pos_btns[0].setToolTip("The whole neck")
+        prow.addStretch()
+        sl.addLayout(prow)
         self.why = QLabel()
         self.why.setObjectName("status")
         sl.addWidget(self.why)
         self.board = Fretboard()
+        self.board.on_position = self._pick_position
         sl.addWidget(self.board)
-        legend = QLabel("Orange: the root  ·  Green ring: a note of the chord heard now  ·  Small green circle: "
-                        "a chord note outside the scale")
+        legend = QLabel("Numbers above the neck: the scale's positions (boxes), position 1 starting on the root "
+                        "on the low E string  ·  Orange: the root  ·  Green ring: a note of the chord heard now  ·  "
+                        "Small green circle: a chord note outside the scale")
+        legend.setWordWrap(True)
         legend.setObjectName("status")
         sl.addWidget(legend)
         self._look = self._content = self._grid = self._song = None
@@ -1769,7 +1862,26 @@ class ChordSheet(QWidget):
         self.scroll.setWidget(self.view)
         self.scroll.verticalScrollBar().actionTriggered.connect(self._scrolled)
         self.scroll.viewport().installEventFilter(self)
-        cl.addWidget(self.scroll, 1)
+        body = QHBoxLayout()
+        body.setSpacing(10)
+        body.addWidget(self.scroll, 1)
+        # the song's chords as guitar shapes, top to bottom in the order they first come
+        self.shapes = QScrollArea()
+        self.shapes.setWidgetResizable(True)
+        self.shapes.setFrameShape(QFrame.NoFrame)
+        self.shapes.setFixedWidth(150)
+        self.shapes.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        holder = QWidget()
+        self.shape_lay = QVBoxLayout(holder)
+        self.shape_lay.setContentsMargins(0, 0, 6, 0)
+        self.shape_lay.setSpacing(6)
+        self.shape_lay.addStretch()
+        self.shapes.setWidget(holder)
+        body.addWidget(self.shapes)
+        cl.addLayout(body, 1)
+        self.cards = []      # (chord, frame, name label)
+        self._marked = None
+        self._pos_shown = False
         split = QSplitter(Qt.Vertical)
         split.setChildrenCollapsible(False)
         split.setHandleWidth(10)
@@ -1783,6 +1895,57 @@ class ChordSheet(QWidget):
 
     def label(self, chord):
         return self.panel.label(chord, self.spell, self.key)
+
+    def _set_shapes(self, chords):
+        """One card per chord of the song: its name and guitar shape."""
+        sig = [(c, self.label(c)) for c in chords]
+        if sig == [(c, n.text()) for c, _, n in self.cards]:
+            return
+        for _, fr, _ in self.cards:
+            fr.deleteLater()
+        self.cards = []
+        self._marked = None
+        for c, text in sig:
+            fr = QFrame()
+            v = QVBoxLayout(fr)
+            v.setContentsMargins(10, 6, 10, 8)
+            v.setSpacing(2)
+            name = QLabel(text)
+            name.setStyleSheet("font-size: 16px; font-weight: 700; background: transparent; border: none;")
+            v.addWidget(name)
+            shape = ChordShape()
+            shape.set_chord(c)
+            shape.setStyleSheet("background: transparent; border: none;")
+            if shape.shape is None:
+                shape.hide()
+                none = QLabel("no shape")
+                none.setObjectName("status")
+                none.setStyleSheet("background: transparent; border: none;")
+                v.addWidget(none)
+            v.addWidget(shape, 0, Qt.AlignLeft)
+            self._card_style(fr, name, False)
+            self.shape_lay.insertWidget(self.shape_lay.count() - 1, fr)
+            self.cards.append((c, fr, name))
+
+    def _card_style(self, fr, name, on):
+        fr.setObjectName("card")
+        fr.setStyleSheet(f"QFrame#card {{ background: {rgba(ACCENT, 0.14) if on else CARD_HI}; "
+                         f"border: 1px solid {ACCENT if on else LINE}; border-radius: 10px; }}")
+        name.setStyleSheet(f"font-size: 16px; font-weight: 700; background: transparent; border: none; "
+                           f"color: {ACCENT if on else TEXT};")
+
+    def _mark_shape(self, chord):
+        """Light the card of the chord heard now (a passing chord not on the sheet leaves it be)."""
+        if chord is None or chord == self._marked:
+            return
+        hit = [k for k, (c, _, _) in enumerate(self.cards) if c == chord]
+        if not hit:
+            return
+        for k, (c, fr, name) in enumerate(self.cards):
+            if c == self._marked or k == hit[0]:
+                self._card_style(fr, name, k == hit[0])
+        self._marked = chord
+        self.shapes.ensureWidgetVisible(self.cards[hit[0]][1], 0, 8)
 
     def _scrolled(self, *_):
         self._user_scrolled = time.monotonic()  # leave the scrolling to the user for a while
@@ -1802,6 +1965,19 @@ class ChordSheet(QWidget):
         for k, b in enumerate(self.scale_btns):
             b.setChecked(k == i)
         self._show_scale()
+        self.panel.refresh()
+
+    def _pick_position(self, k):
+        self.board.set_position(k)
+        self._position_buttons()
+
+    def _position_buttons(self):
+        n = len(self.board.positions)
+        for i, b in enumerate(self.pos_btns):
+            b.setVisible(i == 0 or i <= n)
+            b.setChecked((i == 0 and self.board.position is None) or i - 1 == self.board.position)
+            if i:
+                b.setToolTip(f"Position {i}" + (" – starts on the root on the low E string" if i == 1 else ""))
 
     def _show_scale(self):
         if not self.scales:
@@ -1857,7 +2033,12 @@ class ChordSheet(QWidget):
                     b.hide()
             self._show_scale()
         sc = self.scales[min(self.choice, len(self.scales) - 1)] if self.scales else None
+        npos = len(self.board.positions)
         self.board.set((sc[1], sc[2]) if sc else None, harmony.chord_tones(cur[2] if cur else None), spell)
+        if len(self.board.positions) != npos or not self._pos_shown:
+            self._pos_shown = True
+            self._position_buttons()
+        self._mark_shape(cur[2] if cur else None)
         # the sheet: rebuilt at once when what it shows changes (key, names, bars or chords),
         # else at most every few seconds while the music plays, so it doesn't keep jumping
         g = getattr(e, "beat_grid", None)
@@ -1886,12 +2067,14 @@ class ChordSheet(QWidget):
         if not segs:
             self.view.set_items([], True, 4)
             self.caption.setText("")
+            self._set_shapes([])
             return
         start, end = segs[0][0], segs[-1][1]
         click = "  ·  Click to play from there" if file_mode else ""
         if grid is None:
             self.view.time0 = 0 if file_mode else start
             self.view.set_items(harmony.simplify(segs, 1.0 * E.SR), False, 4)
+            self._set_shapes(list(dict.fromkeys(c for _, _, c in self.view.items)))
             self.caption.setText("One box per chord, in order (bars show once the tempo is found).  "
                                  "Top left: where the chord starts  ·  bottom right: how long it lasts" + click)
             return
@@ -1908,6 +2091,7 @@ class ChordSheet(QWidget):
                 break
             k += 1
         self.view.set_items(harmony.bars(clean, beats, grid.meter), True, grid.meter)
+        self._set_shapes(list(dict.fromkeys(c for it in self.view.items for c, _, _ in it[2] if c is not None)))
         self.caption.setText(f"One box per bar of {grid.meter} beats, {SheetView.PER_ROW} bars to a row.  "
                              "Top left: the bar number  ·  ticks at the bottom: the beats  ·  "
                              "a line in a box: the chord changes there" + click)

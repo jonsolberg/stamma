@@ -913,3 +913,51 @@ def bars(timeline, beats, meter):
                 runs.append([c, n, 1])
         out.append((beats[s], beats[min(s + meter, len(beats) - 1)], [tuple(r) for r in runs]))
     return out
+
+
+OPEN_MIDI = [40, 45, 50, 55, 59, 64]  # the open strings, low E to high e
+
+
+def scale_positions(root, ivs, max_fret=17):
+    """The fingering positions of a scale: five-note scales two notes per string (the five
+    pentatonic boxes), seven-note scales three per string. Position 1 starts on the root on
+    the low E string. Returns [[(string 0 = low E, fret)]] – one list per position."""
+    ivs = sorted(set(ivs))
+    n = len(ivs)
+    if n not in (5, 7):
+        return []
+    per = 2 if n == 5 else 3
+    out = []
+    for k in range(n):
+        pc = (root + ivs[k]) % 12
+        f0 = (pc - OPEN_MIDI[0]) % 12
+        notes = []
+        deg, octave = k, 0
+        midi = OPEN_MIDI[0] + f0
+        for s in range(6):
+            for _ in range(per):
+                notes.append((s, midi - OPEN_MIDI[s]))
+                deg += 1
+                if deg == n:
+                    deg, octave = 0, octave + 1
+                midi = OPEN_MIDI[0] + f0 - ivs[k] + ivs[deg] + 12 * octave
+        frets = [f for _, f in notes]
+        if min(frets) < 0:
+            notes = [(s, f + 12) for s, f in notes]
+        elif max(frets) > max_fret and min(frets) >= 12:
+            notes = [(s, f - 12) for s, f in notes]
+        if out:  # up the neck from position 1, where there is room
+            first = min(f for _, f in out[0])
+            if min(f for _, f in notes) < first and max(f for _, f in notes) + 12 <= max_fret:
+                notes = [(s, f + 12) for s, f in notes]
+        out.append(notes)
+    return out
+
+
+def blues_extra(root, position):
+    """The blues scale's ♭5 notes that lie inside a minor pentatonic position."""
+    lo = min(f for _, f in position)
+    hi = max(f for _, f in position)
+    pc = (root + 6) % 12
+    return [(s, f) for s in range(6) for f in range(max(lo - 1, 0), hi + 2)
+            if (OPEN_MIDI[s] + f) % 12 == pc]
