@@ -1922,6 +1922,7 @@ class ShapeGrid(QWidget):
     def __init__(self):
         super().__init__()
         self.cards = []
+        self.min_cols = 1  # columns are added as needed, not taken away again during a song
         self.setFixedWidth(self.CW)
 
     def set_cards(self, cards):
@@ -1933,12 +1934,15 @@ class ShapeGrid(QWidget):
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
+        if ev.oldSize().height() != ev.size().height():  # the window was made taller or lower
+            self.min_cols = 1
         self._place()
 
     def _place(self):
         n = len(self.cards)
         per = max(1, (self.height() + self.GAP) // (self.CH + self.GAP))
-        cols = max(1, -(-n // per))
+        cols = max(1, -(-n // per), self.min_cols)
+        self.min_cols = cols
         per = -(-n // cols) if n else per  # spread evenly over the columns
         w = cols * self.CW + (cols - 1) * self.GAP
         if self.width() != w:
@@ -2067,6 +2071,7 @@ class ChordSheet(QWidget):
         body.addWidget(self.shapes)
         cl.addLayout(body, 1)
         self.cards = []      # (chord, frame, name label)
+        self._fresh_shapes = True
         self._marked = None
         self._pos_shown = None
         split = QSplitter(Qt.Vertical)
@@ -2085,6 +2090,12 @@ class ChordSheet(QWidget):
 
     def _set_shapes(self, chords):
         """One card per chord of the song: its name and guitar shape."""
+        # within a song the cards only grow: a chord found once keeps its card (re-reading the
+        # chords as the song plays could otherwise take one away and put it back, and the
+        # columns would keep changing)
+        known = [c for c, _, _ in self.cards] if not self._fresh_shapes else []
+        self._fresh_shapes = False
+        chords = known + [c for c in chords if c not in known]
         sig = [(c, self.label(c)) for c in chords]
         if sig == [(c, n.text()) for c, _, n in self.cards]:
             return
@@ -2193,6 +2204,8 @@ class ChordSheet(QWidget):
         new_song = song != self._song
         if new_song:
             self._song = song
+            self._fresh_shapes = True
+            self.shapes.min_cols = 1
             self._est = (None, None)
             self._look = self._content = self._grid = None
             self._count = 0
