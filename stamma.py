@@ -83,6 +83,36 @@ MIXER_URI = "ms-settings:apps-volume"
 ON_LINUX = sys.platform.startswith("linux")
 
 
+def choose_path(parent, title, start, filter="", folder=False):
+    """A file or folder to open. Windows: its own dialog. Linux: Qt's dialog in Stämma's dark
+    colours (the desktop's follows its own light theme), with the usual places on the side."""
+    if not ON_LINUX:
+        if folder:
+            return QFileDialog.getExistingDirectory(parent, title, start)
+        return QFileDialog.getOpenFileName(parent, title, start, filter)[0]
+    from PySide6.QtCore import QStandardPaths
+    dlg = QFileDialog(parent, title, start, filter)
+    dlg.setOption(QFileDialog.DontUseNativeDialog, True)
+    if folder:
+        dlg.setFileMode(QFileDialog.Directory)
+        dlg.setOption(QFileDialog.ShowDirsOnly, True)
+    else:
+        dlg.setFileMode(QFileDialog.ExistingFile)
+    places = [QStandardPaths.HomeLocation, QStandardPaths.MusicLocation, QStandardPaths.DownloadLocation,
+              QStandardPaths.DesktopLocation, QStandardPaths.DocumentsLocation]
+    urls = []
+    for loc in places:
+        path = QStandardPaths.writableLocation(loc)
+        if path and os.path.isdir(path) and QUrl.fromLocalFile(path) not in urls:
+            urls.append(QUrl.fromLocalFile(path))
+    urls.append(QUrl.fromLocalFile("/"))
+    dlg.setSidebarUrls(urls)
+    dlg.resize(820, 520)
+    if dlg.exec() != QDialog.Accepted or not dlg.selectedFiles():
+        return ""
+    return dlg.selectedFiles()[0]
+
+
 def open_sound_settings():
     """The place where apps' sound is routed: Windows' volume mixer, or on Linux
     pavucontrol if it is installed, else the system's sound settings."""
@@ -2252,7 +2282,7 @@ class MainWindow(QWidget):
 
     def _open_song(self):
         start = self._last_dir("last_song_dir", self.rec_folder())
-        folder = QFileDialog.getExistingDirectory(self, "Play a saved song – choose its folder", start)
+        folder = choose_path(self, "Play a saved song – choose its folder", start, folder=True)
         if not folder:
             return
         self._remember_dir("last_song_dir", os.path.dirname(os.path.normpath(folder)))  # next time: the album or the songs around it
@@ -2435,9 +2465,9 @@ class MainWindow(QWidget):
         self.play_btn.setText("Play" if e.paused else "Pause")
 
     def _split_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Split a music file into parts",
-                                              self._last_dir("last_split_dir", os.path.expanduser("~")),
-                                              "Music (*.wav *.flac *.mp3 *.ogg)")
+        path = choose_path(self, "Split a music file into parts",
+                           self._last_dir("last_split_dir", os.path.expanduser("~")),
+                           "Music (*.wav *.flac *.mp3 *.ogg)")
         if not path:
             return
         self._remember_dir("last_split_dir", os.path.dirname(path))
