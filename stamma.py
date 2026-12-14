@@ -1543,7 +1543,7 @@ class Fretboard(QWidget):
         self.chord = set()
         self.spell = harmony.MIXED
         self.positions = []  # per position: {(string 0 = low E, fret)}
-        self.position = None  # None: all of the neck
+        self.selected = set()  # positions switched on; none: all of the neck
         self.blue = None      # the blues scale's ♭5, shown in blue
         self.on_position = lambda k: None
         self.setMinimumHeight(260)
@@ -1563,15 +1563,18 @@ class Fretboard(QWidget):
                         cells |= set(harmony.blues_extra(root, pos))
                     self.positions.append(cells)
                 self.blue = (root + 6) % 12 if base != ivs else None
-            if self.position is not None and self.position >= len(self.positions):
-                self.position = None
+            self.selected = {k for k in self.selected if k < len(self.positions)}
             self.update()
         if (chord, spell) != (self.chord, self.spell):
             self.chord, self.spell = chord, spell
             self.update()
 
-    def set_position(self, k):
-        self.position = k
+    def toggle_position(self, k):
+        """Switch a position on or off; None: all off (the whole neck)."""
+        if k is None:
+            self.selected = set()
+        else:
+            self.selected ^= {k}
         self.update()
 
     def _geometry(self):
@@ -1596,7 +1599,7 @@ class Fretboard(QWidget):
             x0, x1 = self._span(cells)
             top = 2 if k % 2 == 0 else 17
             if x0 <= x <= x1 and top - 2 <= y <= top + 14:
-                self.on_position(None if self.position == k else k)
+                self.on_position(k)
                 return
 
     def paintEvent(self, _):
@@ -1624,7 +1627,7 @@ class Fretboard(QWidget):
         p.drawEllipse(QPointF(sx(12), mid - dy), ri, ri)
         p.drawEllipse(QPointF(sx(12), mid + dy), ri, ri)
         # the chosen position
-        sel = self.positions[self.position] if self.position is not None and self.positions else None
+        sel = set().union(*(self.positions[k] for k in self.selected)) if self.selected else None
         p.setPen(QPen(QColor("#6E7686"), 1.5))
         for f in range(1, self.FRETS + 1):
             x = left + (f + 0.6) * fw
@@ -1659,7 +1662,7 @@ class Fretboard(QWidget):
         for k, cells in enumerate(self.positions):
             x0, x1 = self._span(cells)
             col = QColor(POS_COLORS[k % len(POS_COLORS)])
-            on = self.position is None or k == self.position
+            on = not self.selected or k in self.selected
             y = 2 if k % 2 == 0 else 17
             bar = QColor(col)
             bar.setAlphaF(0.9 if on else 0.25)
@@ -1675,7 +1678,7 @@ class Fretboard(QWidget):
         # each position's notes ringed in its colour (all of them, or the one chosen, lightly filled);
         # neighbours a little apart, so lines that cross stay apart
         for k, cells in enumerate(self.positions):
-            if sel is not None and k != self.position:
+            if sel is not None and k not in self.selected:
                 continue
             pad = r + (4 if k % 2 == 0 else 8)  # sideways; up and down each string reaches halfway to the next
             path = QPainterPath()
@@ -1745,11 +1748,11 @@ class PositionBox(QWidget):
         if (cells, root, blue, scale, on) != (self.cells, self.root, self.blue, self.scale, self.on):
             self.cells, self.root, self.blue, self.scale, self.on = cells, root, blue, scale, on
             lo, hi = min(f for _, f in cells), max(f for _, f in cells)
-            self.setToolTip(f"Position {self.k + 1}: frets {lo}–{hi}. Click to show it on the neck.")
+            self.setToolTip(f"Position {self.k + 1}: frets {lo}–{hi}. Click to switch it on or off on the neck.")
             self.update()
 
     def mousePressEvent(self, ev):
-        self.pick(None if self.on else self.k)
+        self.pick(self.k)
 
     def paintEvent(self, _):
         if not self.cells:
@@ -2031,7 +2034,7 @@ class ChordSheet(QWidget):
         self.board.on_position = self._pick_position
         sl.addWidget(self.board)
         legend = QLabel("Coloured bars above the neck: how far each position reaches (position 1 starts on the "
-                        "root on the low E string)  ·  Orange: the root  ·  Blue: the blue note  ·  Green ring: "
+                        "root on the low E string); click a bar or box to switch that position on or off  ·  Orange: the root  ·  Blue: the blue note  ·  Green ring: "
                         "a note of the chord heard now  ·  Small green circle: a chord note outside the scale")
         legend.setWordWrap(True)
         legend.setObjectName("status")
@@ -2165,16 +2168,16 @@ class ChordSheet(QWidget):
         self.panel.refresh()
 
     def _pick_position(self, k):
-        self.board.set_position(k)
+        self.board.toggle_position(k)
         self._position_buttons()
 
     def _position_buttons(self):
         b = self.board
-        self.all_btn.setChecked(b.position is None)
+        self.all_btn.setChecked(not b.selected)
         root = b.scale[0] if b.scale else None
         for k, pb in enumerate(self.pos_boxes):
             if k < len(b.positions):
-                pb.set(b.positions[k], root, b.blue, b.scale, k == b.position)
+                pb.set(b.positions[k], root, b.blue, b.scale, k in b.selected)
                 pb.show()
             else:
                 pb.hide()
