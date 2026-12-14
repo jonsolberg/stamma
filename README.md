@@ -15,11 +15,14 @@
 - **Listen** to Spotify, YouTube or any app and hear it split as it plays (3–8 seconds behind, as the AI listens ahead)
 - **Mixer:** volume, on/off and solo per part; split vocals into lead/backing and guitar into left/centre/right
 - **Chords:** found with AI as the music arrives, so they show before you hear them – the chord now and next, its guitar shape, the key, the circle of fifths and the bars. **Chords** turns it on or off
+- **Chord sheet:** the song bar by bar with its chord shapes, and scales to solo with on the guitar neck
 - **Click** that follows the band, or tap or type a BPM
 - **Record** each song as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig; **Auto** records a whole set
 - **Split a music file** without playing it
 - **Practise on the phone** in Stämma Player (mute, solo, loop, slow down, with the chords) or [Side B](https://github.com/jonsolberg/Side-B)
 - Runs on the processor, or faster on an NVIDIA graphics card ([see below](#graphics-card-version-nvidia))
+
+<p align="center"><img src="docs/chord-sheet.png" width="560" alt="The chord sheet: chords bar by bar, and scales to solo with"></p>
 
 ## Installation
 
