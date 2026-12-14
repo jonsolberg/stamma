@@ -69,7 +69,7 @@ DIM = "#5E6572"
 ACCENT = "#F2A93B"
 GREEN = "#4FC98A"
 BLUE_NOTE = "#7DB4F5"  # the blue note (♭5) of the blues scale
-POS_COLORS = ["#F2A93B", "#5AA9F0", "#4FC98A", "#C792EA", "#F07178", "#E5D35B", "#4ECDC4"]  # scale positions
+POS_COLORS = ["#5AA9F0", "#C792EA", "#4ECDC4", "#F07178", "#E5D35B", "#A3D977", "#B3B9FF"]  # scale positions (orange is the root)
 RED = "#F06A5D"
 
 DELAY_LABELS = {  # short label -> preset key in engine
@@ -1573,6 +1573,8 @@ class Fretboard(QWidget):
         """Switch a position on or off; None: all off (the whole neck)."""
         if k is None:
             self.selected = set()
+        elif k == "all":
+            self.selected = set(range(len(self.positions)))
         else:
             self.selected ^= {k}
         self.update()
@@ -1675,33 +1677,6 @@ class Fretboard(QWidget):
         root, ivs = self.scale
         notes = {(root + i) % 12 for i in ivs}
         r = min(dy * 0.40, fw * 0.38, 14)
-        # each position's notes ringed in its colour (all of them, or the one chosen, lightly filled);
-        # neighbours a little apart, so lines that cross stay apart
-        for k, cells in enumerate(self.positions):
-            if sel is not None and k not in self.selected:
-                continue
-            pad = r + (4 if k % 2 == 0 else 8)  # sideways; up and down each string reaches halfway to the next
-            path = QPainterPath()
-            rows = {}
-            for st in range(6):
-                frs = [fr for s_, fr in cells if s_ == st]
-                if frs:
-                    rows[st] = (sx(min(frs)) - pad, sx(max(frs)) + pad)
-            for st, (xa, xb) in rows.items():
-                y = sy(5 - st)
-                edge = min(dy / 2, pad)  # the outer strings: just around the notes
-                o = (k % 3 - 1) * 3  # each position's steps a little higher or lower, so they don't overlap
-                up = dy / 2 + o + 0.5 if st + 1 in rows else edge  # a hair of overlap: the rows join up
-                down = dy / 2 - o + 0.5 if st - 1 in rows else edge
-                piece = QPainterPath()
-                piece.addRect(QRectF(xa, y - up, xb - xa, up + down))
-                path = path.united(piece)
-            col = QColor(POS_COLORS[k % len(POS_COLORS)])
-            fill = QColor(col)
-            fill.setAlphaF(0.14 if sel is not None else 0.0)
-            p.setBrush(fill if sel is not None else Qt.NoBrush)
-            p.setPen(QPen(col, 2.2))
-            p.drawPath(rounded_outline(path, 9))
         f.setPixelSize(max(int(r * 0.95), 9)); p.setFont(f)
         for s, open_pc in enumerate(tuning):
             for fr in range(self.FRETS + 1):
@@ -1716,11 +1691,23 @@ class Fretboard(QWidget):
                     if in_chord:  # a note of the chord heard now: a green ring around it
                         p.setPen(QPen(QColor(GREEN), 2.5))
                         p.setBrush(Qt.NoBrush)
-                        p.drawEllipse(c, r + 3, r + 3)
+                        p.drawEllipse(c, r + 4, r + 4)
                     p.setPen(Qt.NoPen)
                     blue = self.blue is not None and pc == self.blue
-                    p.setBrush(QColor(ACCENT) if pc == root else QColor(BLUE_NOTE if blue else "#DDE1E7"))
-                    p.drawEllipse(c, r, r)
+                    own = [k for k in sorted(self.selected) if (5 - s, fr) in self.positions[k]]
+                    box = QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r)
+                    if own:  # the note in the colour of its position; a note in two: both, half each
+                        span = 5760 // len(own)
+                        for n, k in enumerate(own):
+                            p.setBrush(QColor(POS_COLORS[k % len(POS_COLORS)]))
+                            p.drawPie(box, 1440 - n * span, -span)
+                        if pc == root:  # the root keeps a thick orange ring
+                            p.setPen(QPen(QColor(ACCENT), 4))
+                            p.setBrush(Qt.NoBrush)
+                            p.drawEllipse(c, r, r)
+                    else:
+                        p.setBrush(QColor(ACCENT) if pc == root else QColor(BLUE_NOTE if blue else "#DDE1E7"))
+                        p.drawEllipse(c, r, r)
                     p.setPen(QColor("#15171B"))
                     p.drawText(QRectF(c.x() - r - 2, c.y() - r, 2 * r + 4, 2 * r), Qt.AlignCenter,
                                harmony.FLAT[pc] if blue else self.spell[pc])  # the blue note: a flat 5
@@ -2020,12 +2007,19 @@ class ChordSheet(QWidget):
         lbl = QLabel("POSITIONS")
         lbl.setObjectName("field")
         pcap.addWidget(lbl)
-        self.all_btn = QPushButton("All neck")
+        self.every_btn = QPushButton("All")
+        self.every_btn.setObjectName("toggle")
+        self.every_btn.setCheckable(True)
+        self.every_btn.setCursor(Qt.PointingHandCursor)
+        self.every_btn.setToolTip("Colour the notes of every position")
+        self.every_btn.clicked.connect(lambda: self._pick_position("all"))
+        pcap.addWidget(self.every_btn)
+        self.all_btn = QPushButton("None")
         self.all_btn.setObjectName("toggle")
         self.all_btn.setCheckable(True)
         self.all_btn.setChecked(True)
         self.all_btn.setCursor(Qt.PointingHandCursor)
-        self.all_btn.setToolTip("Show the scale over the whole neck")
+        self.all_btn.setToolTip("No positions: the scale over the whole neck, uncoloured")
         self.all_btn.clicked.connect(lambda: self._pick_position(None))
         pcap.addWidget(self.all_btn)
         pcap.addStretch()
@@ -2043,7 +2037,7 @@ class ChordSheet(QWidget):
         sl.addWidget(self.board)
         sl.addSpacing(10)  # clear of the fret numbers
         legend = QLabel("Coloured bars above the neck: how far each position reaches (position 1 starts on the "
-                        "root on the low E string); click a bar or box to switch that position on or off  ·  Orange: the root  ·  Blue: the blue note  ·  Green ring: "
+                        "root on the low E string); click a box or bar to colour that position's notes – a note in two positions gets both colours  ·  Orange (or an orange ring): the root  ·  Blue: the blue note  ·  Green ring: "
                         "a note of the chord heard now  ·  Small green circle: a chord note outside the scale")
         legend.setWordWrap(True)
         legend.setStyleSheet(f"font-size: 11px; color: {DIM};")
@@ -2183,6 +2177,7 @@ class ChordSheet(QWidget):
     def _position_buttons(self):
         b = self.board
         self.all_btn.setChecked(not b.selected)
+        self.every_btn.setChecked(bool(b.positions) and len(b.selected) == len(b.positions))
         root = b.scale[0] if b.scale else None
         for k, pb in enumerate(self.pos_boxes):
             if k < len(b.positions):
