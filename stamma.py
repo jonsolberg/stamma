@@ -1174,17 +1174,41 @@ class FifthsCircle(QWidget):
     of the key are lit (the key's own chord brightest), the chord heard now is ringed."""
     ORDER = [0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5]  # C G D A E B F♯ D♭ A♭ E♭ B♭ F
 
-    def __init__(self, panel):
+    def __init__(self, panel, size=136):
         super().__init__()
         self.panel = panel
         self.key = None      # (tonic, minor)
         self.chord = None    # (root, suffix, bass)
         self.spell = harmony.MIXED
-        self.setFixedSize(104, 104)
+        self.big = None      # the large circle in its own window, when open
+        if size:
+            self.setFixedSize(size, size)
+            self.setCursor(Qt.PointingHandCursor)
+        else:
+            self.setMinimumSize(240, 240)
+
+    def mousePressEvent(self, ev):
+        """Click: the circle large, in a window of its own that follows the music."""
+        if self.big is not None or self.width() > 200:
+            return
+        dlg = QDialog(self.window())
+        dlg.setWindowTitle("Circle of fifths")
+        dlg.setStyleSheet(f"background: {CARD};")
+        lay = QVBoxLayout(dlg)
+        self.big = FifthsCircle(self.panel, size=0)
+        self.big.set(self.key, self.chord, self.spell)
+        lay.addWidget(self.big)
+        dlg.resize(420, 420)
+        dlg.finished.connect(lambda _: setattr(self, "big", None))
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.show()
         self.setToolTip("Circle of fifths: major chords outside, minor inside (a = A minor). The chords of "
-                        "the key are lit, the chord heard now is ringed. I – IV – V sit side by side.")
+                        "the key are lit, the chord heard now is ringed. I – IV – V sit side by side. "
+                        "Click to see it large.")
 
     def set(self, key, chord, spell):
+        if self.big is not None:
+            self.big.set(key, chord, spell)
         if (key, chord, spell) != (self.key, self.chord, self.spell):
             self.key, self.chord, self.spell = key, chord, spell
             self.update()
@@ -1194,7 +1218,9 @@ class FifthsCircle(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         cx, cy = self.width() / 2, self.height() / 2
-        R, MID, IN = 51.0, 32.5, 14.0
+        R = min(cx, cy) - 1
+        MID, IN = R * 0.64, R * 0.27
+        fs = R / 5.6  # letter size follows the circle
         home = None  # where the key's I is on the circle (its relative major for a minor key)
         if self.key:
             t, minor = self.key
@@ -1212,7 +1238,7 @@ class FifthsCircle(QWidget):
         numbers = self.panel.numbers.isChecked() and self.key is not None
         f = QFont(self.font())
         for ring, (r0, r1) in (("out", (MID, R)), ("in", (IN, MID))):
-            f.setPixelSize(10 if ring == "out" else 8)
+            f.setPixelSize(max(9, round(fs if ring == "out" else fs * 0.86)))
             f.setBold(True)
             p.setFont(f)
             for i in range(12):
@@ -1244,8 +1270,8 @@ class FifthsCircle(QWidget):
                 mid = math.radians(90 - i * 30)
                 rr = (r0 + r1) / 2
                 x, y = cx + rr * math.cos(mid), cy - rr * math.sin(mid)
-                p.setPen(QColor(TEXT if lit else DIM))
-                p.drawText(QRectF(x - 14, y - 7, 28, 14), Qt.AlignCenter, text)
+                p.setPen(QColor(TEXT if lit else MUTED))
+                p.drawText(QRectF(x - fs * 2, y - fs, fs * 4, fs * 2), Qt.AlignCenter, text)
         if cur_ring:
             ring, i = cur_ring
             r0, r1 = (MID, R) if ring == "out" else (IN, MID)
@@ -1255,7 +1281,7 @@ class FifthsCircle(QWidget):
             path.arcTo(QRectF(cx - r1, cy - r1, 2 * r1, 2 * r1), a0, 30)
             path.arcTo(QRectF(cx - r0, cy - r0, 2 * r0, 2 * r0), a0 + 30, -30)
             path.closeSubpath()
-            p.setPen(QPen(QColor(ACCENT), 2))
+            p.setPen(QPen(QColor(ACCENT), max(2.0, R / 30)))
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
 
