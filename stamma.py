@@ -68,6 +68,8 @@ MUTED = "#8C94A2"
 DIM = "#5E6572"
 ACCENT = "#F2A93B"
 GREEN = "#4FC98A"
+BLUE_NOTE = "#7DB4F5"  # the blue note (♭5) of the blues scale
+POS_COLORS = ["#F2A93B", "#5AA9F0", "#4FC98A", "#C792EA", "#F07178", "#E5D35B", "#4ECDC4"]  # scale positions
 RED = "#F06A5D"
 
 DELAY_LABELS = {  # short label -> preset key in engine
@@ -1495,7 +1497,7 @@ class Fretboard(QWidget):
     scale's positions (the five pentatonic boxes, or three notes per string) are numbered
     above the neck; with one chosen, it is outlined and the notes outside it fade."""
     FRETS = 17
-    TOP = 28  # room for the position numbers above the neck
+    TOP = 36  # room for the position bars above the neck
 
     def __init__(self):
         super().__init__()
@@ -1504,6 +1506,7 @@ class Fretboard(QWidget):
         self.spell = harmony.MIXED
         self.positions = []  # per position: {(string 0 = low E, fret)}
         self.position = None  # None: all of the neck
+        self.blue = None      # the blues scale's ♭5, shown in blue
         self.on_position = lambda k: None
         self.setMinimumHeight(240)
         self.setMinimumWidth(600)
@@ -1521,6 +1524,7 @@ class Fretboard(QWidget):
                     if base != ivs:  # the blues scale: the pentatonic box and its ♭5s
                         cells |= set(harmony.blues_extra(root, pos))
                     self.positions.append(cells)
+                self.blue = (root + 6) % 12 if base != ivs else None
             if self.position is not None and self.position >= len(self.positions):
                 self.position = None
             self.update()
@@ -1547,12 +1551,13 @@ class Fretboard(QWidget):
         return x0, x1
 
     def mousePressEvent(self, ev):
-        if ev.position().y() > self.TOP - 6:
+        y, x = ev.position().y(), ev.position().x()
+        if y > 31:
             return
         for k, cells in enumerate(self.positions):
             x0, x1 = self._span(cells)
-            cx = (x0 + x1) / 2
-            if abs(ev.position().x() - cx) < 13:
+            top = 2 if k % 2 == 0 else 17
+            if x0 <= x <= x1 and top - 2 <= y <= top + 14:
                 self.on_position(None if self.position == k else k)
                 return
 
@@ -1605,16 +1610,21 @@ class Fretboard(QWidget):
                        self.spell[open_pc])
         if not self.scale:
             return
-        # the positions, numbered above the neck (click one to choose it)
+        # the positions: a coloured bar above the neck over the frets each one reaches,
+        # in two rows so neighbours don't hide each other (click one to choose it)
         for k, cells in enumerate(self.positions):
             x0, x1 = self._span(cells)
-            c = QPointF((x0 + x1) / 2, 13)
-            on = k == self.position
-            p.setPen(QPen(QColor(ACCENT if on else LINE_HI), 1.5))
-            p.setBrush(QColor(ACCENT) if on else QColor(CARD_HI))
-            p.drawEllipse(c, 10, 10)
-            p.setPen(QColor(BG) if on else QColor(TEXT))
-            p.drawText(QRectF(c.x() - 10, c.y() - 10, 20, 20), Qt.AlignCenter, str(k + 1))
+            col = QColor(POS_COLORS[k % len(POS_COLORS)])
+            on = self.position is None or k == self.position
+            y = 2 if k % 2 == 0 else 17
+            bar = QColor(col)
+            bar.setAlphaF(0.9 if on else 0.25)
+            p.setPen(Qt.NoPen)
+            p.setBrush(bar)
+            p.drawRoundedRect(QRectF(x0 + 2, y, x1 - x0 - 4, 12), 6, 6)
+            p.setPen(QColor(BG) if on else QColor(DIM))
+            lo, hi = min(fr for _, fr in cells), max(fr for _, fr in cells)
+            p.drawText(QRectF(x0, y - 1, x1 - x0, 14), Qt.AlignCenter, f"{k + 1}")
         root, ivs = self.scale
         notes = {(root + i) % 12 for i in ivs}
         r = min(dy * 0.40, fw * 0.38, 14)
@@ -1634,15 +1644,89 @@ class Fretboard(QWidget):
                         p.setBrush(Qt.NoBrush)
                         p.drawEllipse(c, r + 3, r + 3)
                     p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(ACCENT) if pc == root else QColor("#DDE1E7"))
+                    blue = self.blue is not None and pc == self.blue
+                    p.setBrush(QColor(ACCENT) if pc == root else QColor(BLUE_NOTE if blue else "#DDE1E7"))
                     p.drawEllipse(c, r, r)
                     p.setPen(QColor("#15171B"))
-                    p.drawText(QRectF(c.x() - r - 2, c.y() - r, 2 * r + 4, 2 * r), Qt.AlignCenter, self.spell[pc])
+                    p.drawText(QRectF(c.x() - r - 2, c.y() - r, 2 * r + 4, 2 * r), Qt.AlignCenter,
+                               harmony.FLAT[pc] if blue else self.spell[pc])  # the blue note: a flat 5
                 else:  # a chord note outside the scale: small and hollow
                     p.setPen(QPen(QColor(GREEN), 2))
                     p.setBrush(QColor("#2C3139"))
                     p.drawEllipse(c, r * 0.5, r * 0.5)
         p.setOpacity(1.0)
+        p.end()
+
+
+class PositionBox(QWidget):
+    """One position of a scale as a box diagram, as in guitar books: strings top to bottom
+    low E to high e left to right, the frets downwards, the lowest fret's number beside it."""
+    W, H = 96, 128
+
+    def __init__(self, k, pick):
+        super().__init__()
+        self.k, self.pick = k, pick
+        self.cells, self.root, self.blue, self.scale, self.on = set(), None, None, None, False
+        self.setFixedSize(self.W, self.H)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def set(self, cells, root, blue, scale, on):
+        if (cells, root, blue, scale, on) != (self.cells, self.root, self.blue, self.scale, self.on):
+            self.cells, self.root, self.blue, self.scale, self.on = cells, root, blue, scale, on
+            lo, hi = min(f for _, f in cells), max(f for _, f in cells)
+            self.setToolTip(f"Position {self.k + 1}: frets {lo}–{hi}. Click to show it on the neck.")
+            self.update()
+
+    def mousePressEvent(self, ev):
+        self.pick(None if self.on else self.k)
+
+    def paintEvent(self, _):
+        if not self.cells:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        col = QColor(POS_COLORS[self.k % len(POS_COLORS)])
+        bg = QColor(col)
+        bg.setAlphaF(0.16 if self.on else 0.0)
+        p.setBrush(bg if self.on else QColor(CARD_HI))
+        p.setPen(QPen(col if self.on else QColor(LINE), 1.5 if self.on else 1))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+        f = QFont(self.font()); f.setPixelSize(11); f.setBold(True); p.setFont(f)
+        # the heading: a coloured number, as on the bar above the neck
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawEllipse(QPointF(15, 14), 8, 8)
+        p.setPen(QColor(BG))
+        p.drawText(QRectF(7, 6, 16, 16), Qt.AlignCenter, str(self.k + 1))
+        lo, hi = min(fr for _, fr in self.cells), max(fr for _, fr in self.cells)
+        p.setPen(QColor(MUTED))
+        p.drawText(QRectF(26, 6, self.W - 30, 16), Qt.AlignVCenter | Qt.AlignLeft, f"frets {lo}–{hi}")
+        # the grid
+        first = max(lo, 1) if lo > 0 else 1
+        rows = max(hi - first + 1, 4)
+        x0, dx, y0 = 26, 11.5, 34
+        dy = (self.H - y0 - 8) / rows
+        xs = [x0 + i * dx for i in range(6)]
+        p.setPen(QPen(QColor("#6E7686"), 1))
+        for r in range(rows + 1):
+            p.drawLine(QPointF(xs[0], y0 + r * dy), QPointF(xs[-1], y0 + r * dy))
+        p.setPen(QPen(QColor("#A9B1BE"), 1))
+        for x in xs:
+            p.drawLine(QPointF(x, y0), QPointF(x, y0 + rows * dy))
+        if lo == 0:
+            p.setPen(QPen(QColor("#E3E6EB"), 3))
+            p.drawLine(QPointF(xs[0], y0 - 1), QPointF(xs[-1], y0 - 1))
+        f.setPixelSize(10); p.setFont(f)
+        p.setPen(QColor(MUTED))
+        p.drawText(QRectF(0, y0, x0 - 7, dy), Qt.AlignRight | Qt.AlignVCenter, f"{first}")
+        root = self.root
+        for s, fr in self.cells:
+            pc = (harmony.OPEN_MIDI[s] + fr) % 12
+            x = xs[s]
+            y = y0 - 7 if fr == 0 else y0 + (fr - first + 0.5) * dy
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(ACCENT) if pc == root else QColor(BLUE_NOTE if pc == self.blue else "#DDE1E7"))
+            p.drawEllipse(QPointF(x, y), 4.5, 4.5)
         p.end()
 
 
@@ -1840,35 +1924,40 @@ class ChordSheet(QWidget):
             self.scale_btns.append(b)
         row.addStretch()
         sl.addLayout(row)
-        prow = QHBoxLayout()
-        prow.setSpacing(6)
-        pcap = QLabel("POSITION")
-        pcap.setObjectName("field")
-        prow.addWidget(pcap)
-        self.pos_btns = []
-        for k in range(8):  # All, then 1..5 (pentatonic) or 1..7
-            b = QPushButton("All neck" if k == 0 else str(k))
-            b.setObjectName("toggle")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            if k:
-                b.setFixedWidth(42)
-            b.clicked.connect(lambda _=False, k=k: self._pick_position(None if k == 0 else k - 1))
-            prow.addWidget(b)
-            self.pos_btns.append(b)
-        self.pos_btns[0].setChecked(True)
-        self.pos_btns[0].setToolTip("The whole neck")
-        prow.addStretch()
-        sl.addLayout(prow)
         self.why = QLabel()
         self.why.setObjectName("status")
         sl.addWidget(self.why)
+        # the positions one by one, as box diagrams (click one to show it on the neck)
+        prow = QHBoxLayout()
+        prow.setSpacing(8)
+        pcap = QVBoxLayout()
+        lbl = QLabel("POSITIONS")
+        lbl.setObjectName("field")
+        pcap.addWidget(lbl)
+        self.all_btn = QPushButton("All neck")
+        self.all_btn.setObjectName("toggle")
+        self.all_btn.setCheckable(True)
+        self.all_btn.setChecked(True)
+        self.all_btn.setCursor(Qt.PointingHandCursor)
+        self.all_btn.setToolTip("Show the scale over the whole neck")
+        self.all_btn.clicked.connect(lambda: self._pick_position(None))
+        pcap.addWidget(self.all_btn)
+        pcap.addStretch()
+        prow.addLayout(pcap)
+        self.pos_boxes = []
+        for k in range(7):
+            pb = PositionBox(k, self._pick_position)
+            pb.hide()
+            prow.addWidget(pb)
+            self.pos_boxes.append(pb)
+        prow.addStretch()
+        sl.addLayout(prow)
         self.board = Fretboard()
         self.board.on_position = self._pick_position
         sl.addWidget(self.board)
-        legend = QLabel("Numbers above the neck: the scale's positions (boxes), position 1 starting on the root "
-                        "on the low E string  ·  Orange: the root  ·  Green ring: a note of the chord heard now  ·  "
-                        "Small green circle: a chord note outside the scale")
+        legend = QLabel("Coloured bars above the neck: how far each position reaches (position 1 starts on the "
+                        "root on the low E string)  ·  Orange: the root  ·  Blue: the blue note  ·  Green ring: "
+                        "a note of the chord heard now  ·  Small green circle: a chord note outside the scale")
         legend.setWordWrap(True)
         legend.setObjectName("status")
         sl.addWidget(legend)
@@ -1905,7 +1994,7 @@ class ChordSheet(QWidget):
         cl.addLayout(body, 1)
         self.cards = []      # (chord, frame, name label)
         self._marked = None
-        self._pos_shown = False
+        self._pos_shown = None
         split = QSplitter(Qt.Vertical)
         split.setChildrenCollapsible(False)
         split.setHandleWidth(10)
@@ -1995,19 +2084,23 @@ class ChordSheet(QWidget):
         self._position_buttons()
 
     def _position_buttons(self):
-        n = len(self.board.positions)
-        for i, b in enumerate(self.pos_btns):
-            b.setVisible(i == 0 or i <= n)
-            b.setChecked((i == 0 and self.board.position is None) or i - 1 == self.board.position)
-            if i:
-                b.setToolTip(f"Position {i}" + (" – starts on the root on the low E string" if i == 1 else ""))
+        b = self.board
+        self.all_btn.setChecked(b.position is None)
+        root = b.scale[0] if b.scale else None
+        for k, pb in enumerate(self.pos_boxes):
+            if k < len(b.positions):
+                pb.set(b.positions[k], root, b.blue, b.scale, k == b.position)
+                pb.show()
+            else:
+                pb.hide()
 
     def _show_scale(self):
         if not self.scales:
             self.why.setText("The scale shows when the key is known.")
             return
         name, root, ivs, why = self.scales[min(self.choice, len(self.scales) - 1)]
-        self.why.setText(f"{self.spell[root]} {name}: " + " ".join(self.spell[(root + i) % 12] for i in ivs)
+        nm = lambda i: (harmony.FLAT if i == 6 else self.spell)[(root + i) % 12]  # the blue note as a flat 5
+        self.why.setText(f"{self.spell[root]} {name}: " + " ".join(nm(i) for i in ivs)
                          + f"  –  {why}")
 
     def refresh(self, st, spell, key, cur):
@@ -2056,10 +2149,9 @@ class ChordSheet(QWidget):
                     b.hide()
             self._show_scale()
         sc = self.scales[min(self.choice, len(self.scales) - 1)] if self.scales else None
-        npos = len(self.board.positions)
         self.board.set((sc[1], sc[2]) if sc else None, harmony.chord_tones(cur[2] if cur else None), spell)
-        if len(self.board.positions) != npos or not self._pos_shown:
-            self._pos_shown = True
+        if self.board.scale != self._pos_shown:
+            self._pos_shown = self.board.scale
             self._position_buttons()
         self._mark_shape(cur[2] if cur else None)
         # the sheet: rebuilt at once when what it shows changes (key, names, bars or chords),

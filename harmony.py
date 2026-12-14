@@ -959,5 +959,5 @@ def blues_extra(root, position):
     lo = min(f for _, f in position)
     hi = max(f for _, f in position)
     pc = (root + 6) % 12
-    return [(s, f) for s in range(6) for f in range(max(lo - 1, 0), hi + 2)
+    return [(s, f) for s in range(6) for f in range(lo, hi + 1)
             if (OPEN_MIDI[s] + f) % 12 == pc]
