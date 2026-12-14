@@ -1202,7 +1202,16 @@ class ChordPanel(QFrame):
         under.addLayout(texts, 1)
         left.addLayout(under)
         left.addStretch()
-        lay.addLayout(left)
+        # a fixed width, so the chord lane beside it never moves or changes scale as the
+        # names change length (that made it jump at every chord change)
+        holder = QWidget()
+        holder.setLayout(left)
+        holder.setFixedWidth(250)
+        left.setContentsMargins(0, 0, 0, 0)
+        for lbl in (self.now, self.next, self.key):
+            lbl.setMinimumWidth(0)
+            lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        lay.addWidget(holder)
         self.lane = ChordLane(self)
         lay.addWidget(self.lane, 1)
         side = QVBoxLayout()
