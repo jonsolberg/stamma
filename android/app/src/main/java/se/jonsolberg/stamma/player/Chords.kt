@@ -169,16 +169,18 @@ object Harmony {
         for (t in 0 until 12) for (minor in listOf(false, true)) {
             val dia = if (minor) MIN_DIA else MAJ_DIA
             val home = if (minor) 'm' else 'M'
-            var fit = 0.0; var h = 0.0
+            var fit = 0.0; var h = 0.0; var tonic = 0.0
             for ((c, len) in segs) {
                 val iv = (c.root - t + 12) % 12
                 var f = family(c.sfx)
-                if ((f == 's' || f == 'a') && (iv to 'M') in dia) f = 'M'
+                // power and sus chords have no third: they fit major and minor alike
+                if (f == 's') f = if (iv == 0) home else if ((iv to 'M') in dia) 'M' else 'm'
+                else if (f == 'a' && (iv to 'M') in dia) f = 'M'
                 fit += (if ((iv to f) in dia) 1.0 else -0.6) * len
-                if (iv == 0 && f == home) h += len
+                if (iv == 0) { tonic += len; if (f == home) h += len }  // time on the tonic: the riff comes home
             }
-            var score = if (total > 0) fit / total + 0.6 * h / total else 0.0
-            fun isHome(c: Chord) = (c.root - t + 12) % 12 == 0 && family(c.sfx) == home
+            var score = if (total > 0) fit / total + 0.6 * h / total + 0.35 * tonic / total else 0.0
+            fun isHome(c: Chord) = (c.root - t + 12) % 12 == 0 && family(c.sfx).let { it == home || it == 's' }
             if (segs.isNotEmpty() && isHome(segs.first().first)) score += 0.15
             if (segs.isNotEmpty() && isHome(segs.last().first)) score += 0.2
             if (score > bestScore) { bestScore = score; best = t to minor }

@@ -155,15 +155,20 @@ def key_from_chords(segs, chroma=None):
         for minor in (False, True):
             dia = DIATONIC[minor]
             home_fam = "m" if minor else "M"
-            fit = home = 0.0
+            fit = home = tonic = 0.0
             for r, sfx, ln in segs:
                 iv, f = (r - t) % 12, fam(sfx)
-                f = "M" if f in ("s", "a") and (iv, "M") in dia else f
+                if f == "s":  # power and sus chords have no third: they fit major and minor alike
+                    f = home_fam if iv == 0 else ("M" if (iv, "M") in dia else "m")
+                elif f == "a" and (iv, "M") in dia:
+                    f = "M"
                 fit += (1 if (iv, f) in dia else -0.6) * ln
-                if iv == 0 and f == home_fam:
-                    home += ln
-            score = (fit / total + 0.6 * home / total) if total else 0.0
-            is_home = lambda s: (s[0] - t) % 12 == 0 and fam(s[1]) == home_fam
+                if iv == 0:
+                    tonic += ln  # time on the tonic, major or minor: the riff keeps coming home
+                    if f == home_fam:
+                        home += ln
+            score = (fit / total + 0.6 * home / total + 0.35 * tonic / total) if total else 0.0
+            is_home = lambda s: (s[0] - t) % 12 == 0 and fam(s[1]) in (home_fam, "s")
             if segs and is_home(segs[0]):
                 score += 0.15
             if segs and is_home(segs[-1]):
@@ -477,6 +482,28 @@ def rank(chroma, bass_pc):
     return i, float(sc[i]), slash, sc
 
 
+def steady_key(live, ranked, now, margin=0.08, hold=8.0):
+    """The key shown while listening: a new key has to beat the one shown by a clear margin for
+    `hold` seconds before it takes over, so it doesn't flip back and forth between close keys.
+    Starts over with each new song."""
+    if getattr(live, "_key_song", None) != live.song_start:
+        live._key_song, live._key, live._key_cand = live.song_start, None, None
+    score = {(t, m): sc for sc, t, m in ranked}
+    best_sc, bt, bm = ranked[0]
+    cur = live._key
+    if cur is None:
+        live._key = (bt, bm)
+    elif (bt, bm) != cur and best_sc - score.get(cur, -9) > margin:
+        cand = live._key_cand
+        if cand is None or cand[0] != (bt, bm):
+            live._key_cand = ((bt, bm), now)
+        elif now - cand[1] >= hold * live.sr:
+            live._key, live._key_cand = (bt, bm), None
+    else:
+        live._key_cand = None
+    return live._key
+
+
 class LiveChords:
     """Chords while listening, from the separated parts, ahead of what is heard.
 
@@ -609,8 +636,7 @@ class LiveChords:
                 if e > max(now - span * self.sr, self.song_start) and s <= now]
         if sum(s[2] for s in segs) < 8:
             return None
-        _, t, minor = key_from_chords(segs, self.long)[0]
-        return t, minor
+        return steady_key(self, key_from_chords(segs, self.long), now)
 
 
 class LiveAIChords:
@@ -701,8 +727,7 @@ class LiveAIChords:
                 if e > max(now - span * self.sr, self.song_start) and s <= now]
         if sum(s[2] for s in segs) < 8:
             return None
-        _, t, minor = key_from_chords(segs)[0]
-        return t, minor
+        return steady_key(self, key_from_chords(segs), now)
 
 
 def chord_at(timeline, pos):
