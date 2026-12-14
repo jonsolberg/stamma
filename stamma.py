@@ -1738,7 +1738,7 @@ class Fretboard(QWidget):
         p.setPen(QColor(TEXT))
         for s, open_pc in enumerate(tuning):
             p.drawText(QRectF(0, sy(s) - 8, left - 16, 16), Qt.AlignRight | Qt.AlignVCenter,
-                       self.spell[open_pc])
+                       harmony.MIXED[open_pc])  # the strings: E A D G B E, whatever the scale
         if not self.scale:
             return
         # the positions: a coloured bar above the neck over the frets each one reaches,
@@ -1795,7 +1795,7 @@ class Fretboard(QWidget):
                         p.drawEllipse(c, r, r)
                     p.setPen(QColor("#15171B"))
                     p.drawText(QRectF(c.x() - r - 2, c.y() - r, 2 * r + 4, 2 * r), Qt.AlignCenter,
-                               harmony.FLAT[pc] if blue else self.spell[pc])  # the blue note: a flat 5
+                               self.spell[pc])
                 else:  # a chord note outside the scale: small and hollow
                     p.setPen(QPen(QColor("#FFFFFF"), 2))
                     p.setBrush(QColor("#2C3139"))
@@ -2333,9 +2333,8 @@ class ChordSheet(QWidget):
             self.why.setText("The scale shows when the key is known.")
             return
         name, root, ivs, why = self.scales[min(self.choice, len(self.scales) - 1)]
-        sp = getattr(self, "notes", self.spell)
-        blue = len(ivs) == 6
-        nm = lambda i: (harmony.FLAT if blue and i == 6 else sp)[(root + i) % 12]  # the blue note: a flat 5
+        sp = harmony.scale_names(root, ivs, getattr(self, "notes", self.spell))  # each letter once, ♭5 in blues
+        nm = lambda i: sp[(root + i) % 12]
         color = lambda i: ACCENT if i == 0 else (BLUE_NOTE if i == 6 and len(ivs) == 6 else TEXT)
         notes = "&nbsp;&nbsp;".join(f'<span style="color:{color(i)}">{nm(i)}</span>' for i in ivs)
         self.scale_title.setText(f'{sp[root]} {name}&nbsp;&nbsp;&nbsp;'
@@ -2407,7 +2406,8 @@ class ChordSheet(QWidget):
                     b.hide()
             self._show_scale()
         sc = self.scales[min(self.choice, len(self.scales) - 1)] if self.scales else None
-        self.board.set((sc[1], sc[2]) if sc else None, harmony.chord_tones(cur[2] if cur else None), notes)
+        names = harmony.scale_names(sc[1], sc[2], notes) if sc else notes  # E♯ in F♯ major, B♭ in E blues
+        self.board.set((sc[1], sc[2]) if sc else None, harmony.chord_tones(cur[2] if cur else None), names)
         if self.board.scale != self._pos_shown:
             self._pos_shown = self.board.scale
             self._position_buttons()

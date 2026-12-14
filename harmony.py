@@ -1058,3 +1058,34 @@ def simple_timeline(timeline, min_len):
         else:
             merged.append((a, b, c))
     return simplify(merged, min_len)
+
+
+_LETTERS = "CDEFGAB"
+_NATURAL = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_DEGREES = {  # pentatonic and blues: which step of the full scale each note is
+    (0, 2, 4, 7, 9): (1, 2, 3, 5, 6),
+    (0, 3, 5, 7, 10): (1, 3, 4, 5, 7),
+    (0, 3, 5, 6, 7, 10): (1, 3, 4, 5, 5, 7),  # the blue note: a flat 5
+}
+
+
+def scale_names(root, ivs, base):
+    """Note names (12, by pitch class) with the scale's notes spelled as theory writes them:
+    each letter once in a seven-note scale (F♯ major: ... D♯ E♯), the blue note as a flat 5.
+    The other notes keep their names from base."""
+    ivs = tuple(sorted(set(ivs)))
+    degrees = _DEGREES.get(ivs, tuple(range(1, len(ivs) + 1)) if len(ivs) == 7 else None)
+    out = list(base)
+    if degrees is None:
+        return out
+    letter = base[root % 12][0]
+    for iv, d in zip(ivs, degrees):
+        if ivs == (0, 3, 5, 6, 7, 10) and iv == 7:
+            continue  # the 5 itself; the flat 5 is the one that needs its name
+        L = _LETTERS[(_LETTERS.index(letter) + d - 1) % 7]
+        pc = (root + iv) % 12
+        diff = (pc - _NATURAL[L]) % 12
+        acc = {0: "", 1: "♯", 2: "𝄪", 11: "♭", 10: "𝄫"}.get(diff)
+        if acc is not None:
+            out[pc] = L + acc
+    return out
