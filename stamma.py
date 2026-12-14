@@ -1169,6 +1169,97 @@ class ChordShape(QWidget):
         p.end()
 
 
+class FifthsCircle(QWidget):
+    """The circle of fifths: major chords outside, their relative minors inside. The chords
+    of the key are lit (the key's own chord brightest), the chord heard now is ringed."""
+    ORDER = [0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5]  # C G D A E B F♯ D♭ A♭ E♭ B♭ F
+
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.key = None      # (tonic, minor)
+        self.chord = None    # (root, suffix, bass)
+        self.spell = harmony.MIXED
+        self.setFixedSize(104, 104)
+        self.setToolTip("Circle of fifths: major chords outside, minor inside (a = A minor). The chords of "
+                        "the key are lit, the chord heard now is ringed. I – IV – V sit side by side.")
+
+    def set(self, key, chord, spell):
+        if (key, chord, spell) != (self.key, self.chord, self.spell):
+            self.key, self.chord, self.spell = key, chord, spell
+            self.update()
+
+    def paintEvent(self, _):
+        import math
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        cx, cy = self.width() / 2, self.height() / 2
+        R, MID, IN = 51.0, 32.5, 14.0
+        home = None  # where the key's I is on the circle (its relative major for a minor key)
+        if self.key:
+            t, minor = self.key
+            home = self.ORDER.index((t + 3) % 12 if minor else t)
+        cur_ring = None
+        if self.chord:
+            r, sfx, _ = self.chord
+            fam = harmony.SUFFIX_FAMILY.get(sfx, "M")
+            if fam == "m":
+                cur_ring = ("in", self.ORDER.index((r + 3) % 12))
+            elif fam in ("M", "s", "a"):
+                cur_ring = ("out", self.ORDER.index(r % 12))
+            elif fam == "d":  # a diminished chord: the minor ring, a semitone above its root's major
+                cur_ring = ("in", self.ORDER.index((r + 3) % 12))
+        numbers = self.panel.numbers.isChecked() and self.key is not None
+        f = QFont(self.font())
+        for ring, (r0, r1) in (("out", (MID, R)), ("in", (IN, MID))):
+            f.setPixelSize(10 if ring == "out" else 8)
+            f.setBold(True)
+            p.setFont(f)
+            for i in range(12):
+                a0 = 90 - (i * 30) - 15  # Qt angles: degrees, counter-clockwise from 3 o'clock
+                path = QPainterPath()
+                path.arcMoveTo(QRectF(cx - r1, cy - r1, 2 * r1, 2 * r1), a0)
+                path.arcTo(QRectF(cx - r1, cy - r1, 2 * r1, 2 * r1), a0, 30)
+                path.arcTo(QRectF(cx - r0, cy - r0, 2 * r0, 2 * r0), a0 + 30, -30)
+                path.closeSubpath()
+                lit = home is not None and (min((i - home) % 12, (home - i) % 12) <= 1
+                                            or (ring == "in" and i == (home + 2) % 12))  # vii°
+                tonic = home is not None and i == home and ((ring == "in") == bool(self.key[1]))
+                fill = QColor(ACCENT)
+                fill.setAlphaF(0.42 if tonic else 0.16 if lit else 0.0)
+                if not lit:
+                    fill = QColor(CARD_HI)
+                p.setPen(QPen(QColor(LINE), 1))
+                p.setBrush(fill)
+                p.drawPath(path)
+                pc = self.ORDER[i] if ring == "out" else (self.ORDER[i] + 9) % 12
+                dim = ring == "in" and home is not None and i == (home + 2) % 12
+                chord = (pc, "" if ring == "out" else ("dim" if dim else "m"), None)
+                if numbers and lit:
+                    text = harmony.roman(chord, *self.key)
+                elif ring == "in":  # minor chords as a small letter, as on most circles: a, e, f♯
+                    text = self.spell[pc].lower() + ("°" if dim else "")
+                else:
+                    text = harmony.name(chord, self.spell)
+                mid = math.radians(90 - i * 30)
+                rr = (r0 + r1) / 2
+                x, y = cx + rr * math.cos(mid), cy - rr * math.sin(mid)
+                p.setPen(QColor(TEXT if lit else DIM))
+                p.drawText(QRectF(x - 14, y - 7, 28, 14), Qt.AlignCenter, text)
+        if cur_ring:
+            ring, i = cur_ring
+            r0, r1 = (MID, R) if ring == "out" else (IN, MID)
+            a0 = 90 - (i * 30) - 15
+            path = QPainterPath()
+            path.arcMoveTo(QRectF(cx - r1, cy - r1, 2 * r1, 2 * r1), a0)
+            path.arcTo(QRectF(cx - r1, cy - r1, 2 * r1, 2 * r1), a0, 30)
+            path.arcTo(QRectF(cx - r0, cy - r0, 2 * r0, 2 * r0), a0 + 30, -30)
+            path.closeSubpath()
+            p.setPen(QPen(QColor(ACCENT), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+
+
 class ChordPanel(QFrame):
     """The chord heard now, the next one, the key, and the chords along time."""
 
@@ -1225,6 +1316,8 @@ class ChordPanel(QFrame):
         self.numbers.toggled.connect(lambda _: self.refresh())
         side.addWidget(self.numbers)
         side.addStretch()
+        self.circle = FifthsCircle(self)
+        lay.addWidget(self.circle, 0, Qt.AlignVCenter)
         lay.addLayout(side)
 
     def spelling(self, st):
@@ -1243,6 +1336,7 @@ class ChordPanel(QFrame):
         self.lane.update()
         if st is None:
             self.shape.set_chord(None)
+            self.circle.set(None, None, harmony.MIXED)
             self.now.setText("–")
             self.next.setText("Press Start, or open a saved song")
             self.key.setText("")
@@ -1251,6 +1345,7 @@ class ChordPanel(QFrame):
         cur, nxt = harmony.chord_at(st["timeline"], st["now"]) if st["now"] is not None else (None, None)
         self.now.setText(self.label(cur[2], spell, key) if cur else "–")
         self.shape.set_chord(cur[2] if cur else None)
+        self.circle.set(key, cur[2] if cur else None, spell)
         if self.message and e.file_mode:
             self.next.setText(self.message)
         elif nxt:
