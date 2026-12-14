@@ -1413,7 +1413,8 @@ class ChordPanel(QFrame):
         self.sheet_btn.setObjectName("toggle")
         self.sheet_btn.setCursor(Qt.PointingHandCursor)
         self.sheet_btn.setToolTip("The song's chords bar by bar, and scales to solo with")
-        self.sheet_btn.clicked.connect(self.open_sheet)
+        self.sheet_btn.setCheckable(True)  # lit while the sheet is open
+        self.sheet_btn.toggled.connect(lambda on: self.open_sheet() if on else self.close_sheet())
         side.addWidget(self.sheet_btn)
         self.simple = QPushButton("Simplify")
         self.simple.setObjectName("toggle")
@@ -1462,7 +1463,14 @@ class ChordPanel(QFrame):
             self._simple_cache = (key, harmony.simple_timeline(tl, min_len))
         return dict(st, timeline=self._simple_cache[1])
 
+    def close_sheet(self):
+        if self.sheet is not None:
+            self.sheet.hide()
+
     def open_sheet(self):
+        if not self.sheet_btn.isChecked():
+            self.sheet_btn.setChecked(True)  # (opens it through the button)
+            return
         if self.sheet is None:
             self.sheet = ChordSheet(self)
         self.sheet.show()
@@ -2199,6 +2207,11 @@ class ChordSheet(QWidget):
                 self._card_style(fr, name, k == hit[0])
         self._marked = chord
 
+    def hideEvent(self, ev):  # closed or hidden: the Sheet button goes out
+        super().hideEvent(ev)
+        if self.panel.sheet_btn.isChecked() and not self.isVisible():
+            self.panel.sheet_btn.setChecked(False)
+
     def _scrolled(self, *_):
         self._user_scrolled = time.monotonic()  # leave the scrolling to the user for a while
 
@@ -2469,6 +2482,27 @@ class MainWindow(QWidget):
         tbox.addWidget(t)
         tbox.addWidget(st)
         head.addLayout(tbox)
+        # what is playing (live): title, artist and album from the media controls
+        self.np_box = QFrame()
+        nl = QHBoxLayout(self.np_box)
+        nl.setContentsMargins(22, 0, 0, 0)
+        nl.setSpacing(12)
+        bar = QFrame()
+        bar.setFixedSize(2, 36)
+        bar.setStyleSheet(f"background: {LINE_HI}; border-radius: 1px;")
+        nl.addWidget(bar)
+        nbox = QVBoxLayout()
+        nbox.setSpacing(1)
+        self.np_title = QLabel()
+        self.np_title.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {TEXT};")
+        self.np_sub = QLabel()
+        self.np_sub.setObjectName("subtitle")
+        nbox.addWidget(self.np_title)
+        nbox.addWidget(self.np_sub)
+        nl.addLayout(nbox)
+        self.np_box.setMaximumWidth(480)
+        self.np_box.hide()
+        head.addWidget(self.np_box, 1)
         head.addStretch()
         self.pill = QLabel()
         self.pill.setObjectName("pill")
@@ -3087,6 +3121,7 @@ class MainWindow(QWidget):
                 rec.bpms.append(e.bpm_at(pos))
         self._auto_record(now)
         self._update_player()
+        self._update_now_playing(now)
         self.click_card.refresh()
         if self.chord_panel.isVisible():
             self.chord_panel.refresh()
@@ -3440,6 +3475,25 @@ class MainWindow(QWidget):
         self.player_bar.hide()
         self._set_running(False)
         self._set_status("Closed the song.")
+
+    def _update_now_playing(self, now):
+        """Live: the title, artist and album of the song being heard (the delay later than the
+        player shows it), beside the name of the app."""
+        e = self.engine
+        np_ = getattr(self, "now_playing", None)
+        info = None
+        if e.running and not e.file_mode and np_ is not None and np_.available:
+            info = np_.at(now - e.expected_latency())
+        if not info or not info[2]:
+            self.np_box.hide()
+            return
+        _, artist, title, album, _ = info
+        w = self.np_box.maximumWidth() - 40
+        el = lambda lbl, text: lbl.fontMetrics().elidedText(text, Qt.ElideRight, w)
+        self.np_title.setText(el(self.np_title, title))
+        self.np_sub.setText(el(self.np_sub, "  ·  ".join(x for x in (artist, album) if x)))
+        self.np_title.setToolTip(" – ".join(x for x in (title, artist, album) if x))
+        self.np_box.show()
 
     def _update_player(self):
         e = self.engine
