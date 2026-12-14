@@ -79,8 +79,7 @@ class SongChords(val chords: List<ChordSeg>, val keys: List<KeySeg>, val fromAi:
 object Harmony {
     val SHARP = arrayOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
     val FLAT = arrayOf("C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B")
-    val MIXED = arrayOf("C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B")
-    private val FLAT_MAJOR = setOf(5, 10, 3, 8, 1)
+    val MIXED = arrayOf("C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B")  // as Swedish chord sheets write them
     val PC_NAMES = arrayOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
     val PC: Map<String, Int> = PC_NAMES.withIndex().associate { it.value to it.index } +
         mapOf("Db" to 1, "D#" to 3, "Gb" to 6, "G#" to 8, "A#" to 10, "Cb" to 11, "Fb" to 4, "E#" to 5, "B#" to 0)
@@ -121,10 +120,9 @@ object Harmony {
         return if (c.bass != null && c.bass != c.root) s + "/" + IV_NAME[(c.bass - c.root + 12) % 12] else s
     }
 
-    fun keySpell(tonic: Int, minor: Boolean): Array<String> {
-        val maj = if (minor) (tonic + 3) % 12 else tonic
-        return if (maj in FLAT_MAJOR) FLAT else if (maj == 0) MIXED else SHARP
-    }
+    /** The same names for the black keys in every key (C♯, E♭, F♯, G♯, B♭), so a chord keeps its name. */
+    @Suppress("UNUSED_PARAMETER")
+    fun keySpell(tonic: Int, minor: Boolean): Array<String> = MIXED
 
     fun name(c: Chord?, spell: Array<String> = MIXED): String {
         if (c == null) return ""

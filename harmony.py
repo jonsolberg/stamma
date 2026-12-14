@@ -37,8 +37,7 @@ FORMAT = 1
 
 SHARP = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
 FLAT = ["C", "D♭", "D", "E♭", "E", "F", "G♭", "G", "A♭", "A", "B♭", "B"]
-MIXED = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
-FLAT_MAJOR = {5, 10, 3, 8, 1}  # F B♭ E♭ A♭ D♭
+MIXED = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"]  # what Swedish chord sheets use
 PC_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]  # as ChordNet and chords.json write them
 PC = {n: i for i, n in enumerate(PC_NAMES)}
 PC.update({"Db": 1, "D#": 3, "Gb": 6, "G#": 8, "A#": 10, "Cb": 11, "Fb": 4, "E#": 5, "B#": 0})
@@ -57,9 +56,9 @@ SUFFIX_FAMILY = {sfx: fam for sfx, fam in KINDS.values()}
 
 
 def key_spell(tonic, minor):
-    """Sharps or flats for a key, as Plektrum spells it."""
-    maj = (tonic + 3) % 12 if minor else tonic
-    return FLAT if maj in FLAT_MAJOR else (MIXED if maj == 0 else SHARP)
+    """The note names to use. Always the same five for the black keys – C♯, E♭, F♯, G♯, B♭, as most
+    chord sheets write them – so a chord keeps its name all through a song, key changes included."""
+    return MIXED
 
 
 def parse(label):

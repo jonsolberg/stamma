@@ -1793,7 +1793,7 @@ class Fretboard(QWidget):
                         p.drawEllipse(c, r, r)
                     p.setPen(QColor("#15171B"))
                     p.drawText(QRectF(c.x() - r - 2, c.y() - r, 2 * r + 4, 2 * r), Qt.AlignCenter,
-                               harmony.FLAT[pc] if blue else self.spell[pc])  # the blue note: a flat 5
+                               self.spell[pc])
                 else:  # a chord note outside the scale: small and hollow
                     p.setPen(QPen(QColor("#FFFFFF"), 2))
                     p.setBrush(QColor("#2C3139"))
@@ -2331,7 +2331,7 @@ class ChordSheet(QWidget):
             self.why.setText("The scale shows when the key is known.")
             return
         name, root, ivs, why = self.scales[min(self.choice, len(self.scales) - 1)]
-        nm = lambda i: (harmony.FLAT if i == 6 else self.spell)[(root + i) % 12]  # the blue note as a flat 5
+        nm = lambda i: self.spell[(root + i) % 12]
         color = lambda i: ACCENT if i == 0 else (BLUE_NOTE if i == 6 and len(ivs) == 6 else TEXT)
         notes = "&nbsp;&nbsp;".join(f'<span style="color:{color(i)}">{nm(i)}</span>' for i in ivs)
         self.scale_title.setText(f'{self.spell[root]} {name}&nbsp;&nbsp;&nbsp;'
