@@ -961,3 +961,28 @@ def blues_extra(root, position):
     pc = (root + 6) % 12
     return [(s, f) for s in range(6) for f in range(lo, hi + 1)
             if (OPEN_MIDI[s] + f) % 12 == pc]
+
+
+# -- simplified chords ----------------------------------------------------------------------
+
+def basic(chord):
+    """The chord as a plain triad on its root: Am7 -> Am, Fmaj7 -> F, E7 -> E, C/E -> C,
+    Bm7♭5 -> Bdim. Suspended and power chords become major."""
+    if chord is None:
+        return None
+    r, sfx, _ = chord
+    fam = SUFFIX_FAMILY.get(sfx, "M")
+    return r, {"m": "m", "d": "dim", "a": "aug"}.get(fam, ""), None
+
+
+def simple_timeline(timeline, min_len):
+    """The chords as plain triads, without the quick ones in between (shorter than min_len,
+    in the timeline's units): what to play to keep up with the song."""
+    plain = [(a, b, basic(c)) for a, b, c in timeline if b > a]
+    merged = []
+    for a, b, c in plain:
+        if merged and merged[-1][2] == c:
+            merged[-1] = (merged[-1][0], b, c)
+        else:
+            merged.append((a, b, c))
+    return simplify(merged, min_len)

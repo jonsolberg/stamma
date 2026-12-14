@@ -1352,7 +1352,7 @@ class FifthsCircle(QWidget):
 class ChordPanel(QFrame):
     """The chord heard now, the next one, the key, and the chords along time."""
 
-    def __init__(self, engine, numbers=False):
+    def __init__(self, engine, numbers=False, simple=False):
         super().__init__()
         self.setObjectName("panel")
         self.engine = engine
@@ -1415,7 +1415,17 @@ class ChordPanel(QFrame):
         self.sheet_btn.setToolTip("The song's chords bar by bar, and scales to solo with")
         self.sheet_btn.clicked.connect(self.open_sheet)
         side.addWidget(self.sheet_btn)
+        self.simple = QPushButton("Simplify")
+        self.simple.setObjectName("toggle")
+        self.simple.setCheckable(True)
+        self.simple.setChecked(simple)
+        self.simple.setCursor(Qt.PointingHandCursor)
+        self.simple.setToolTip("Simplify: plain chords on their root (Am7 → Am, Fmaj7 → F), without the quick "
+                               "chords in between")
+        self.simple.toggled.connect(self._simple_changed)
+        side.addWidget(self.simple)
         side.addStretch()
+        self._simple_cache = (None, None)
         self.sheet = None
         self._solo_sig = None
         self.circle = FifthsCircle(self)
@@ -1430,6 +1440,27 @@ class ChordPanel(QFrame):
         if self.numbers.isChecked() and key:
             return harmony.roman(chord, *key)
         return harmony.name(chord, spell)
+
+    def _simple_changed(self, on):
+        if self.sheet is not None:
+            self.sheet.simple_btn.blockSignals(True)
+            self.sheet.simple_btn.setChecked(on)
+            self.sheet.simple_btn.blockSignals(False)
+        self.refresh()
+
+    def view_state(self, st):
+        """The chord state as shown: with Simplify on, plain chords without the quick ones between."""
+        if st is None or not self.simple.isChecked() or not st["timeline"]:
+            return st
+        tl = st["timeline"]
+        e = self.engine
+        g = getattr(e, "beat_grid", None)
+        # quick: up to about a beat (a chord of two beats or more stays)
+        min_len = 1.1 * g.period if g is not None and g.period and e.click_ready() else 0.7 * E.SR
+        key = (len(tl), tl[0][:2], tl[-1][:2], round(min_len))
+        if self._simple_cache[0] != key:
+            self._simple_cache = (key, harmony.simple_timeline(tl, min_len))
+        return dict(st, timeline=self._simple_cache[1])
 
     def open_sheet(self):
         if self.sheet is None:
@@ -1454,7 +1485,7 @@ class ChordPanel(QFrame):
 
     def refresh(self):
         e = self.engine
-        st = e.chord_state()
+        st = self.view_state(e.chord_state())
         if self.sheet is not None and self.sheet.isVisible() and st is not None:  # stopped: the sheet stays
             sp, k = self.spelling(st)
             cur = harmony.chord_at(st["timeline"], st["now"])[0] if st and st["now"] is not None else None
@@ -2057,9 +2088,21 @@ class ChordSheet(QWidget):
         cl = QVBoxLayout(chords)
         cl.setContentsMargins(14, 10, 8, 10)
         cl.setSpacing(6)
+        crow = QHBoxLayout()
         cap = QLabel("CHORDS")
         cap.setObjectName("field")
-        cl.addWidget(cap)
+        crow.addWidget(cap)
+        crow.addStretch()
+        self.simple_btn = QPushButton("Simplify")
+        self.simple_btn.setObjectName("toggle")
+        self.simple_btn.setCheckable(True)
+        self.simple_btn.setChecked(panel.simple.isChecked())
+        self.simple_btn.setCursor(Qt.PointingHandCursor)
+        self.simple_btn.setToolTip(panel.simple.toolTip())
+        self.simple_btn.toggled.connect(panel.simple.setChecked)  # one setting, shown in both places
+        crow.addWidget(self.simple_btn)
+        cl.addLayout(crow)
+        self._simple_shown = panel.simple.isChecked()
         self.caption = QLabel()
         self.caption.setObjectName("status")
         self.caption.setWordWrap(True)
@@ -2279,7 +2322,12 @@ class ChordSheet(QWidget):
         grid = g if (g is not None and g.period and e.click_ready()) else None
         if grid is None and self.view.by_bar and self.view.items and not new_song:
             grid = self._grid  # the tempo was lost for a moment: keep the bars
-        look = (spell, key, self.panel.numbers.isChecked(), grid is not None,
+        simple = self.panel.simple.isChecked()
+        if simple != self._simple_shown:  # the chords change: the shapes start over
+            self._simple_shown = simple
+            self._fresh_shapes = True
+            self.shapes.min_cols = 1
+        look = (spell, key, self.panel.numbers.isChecked(), simple, grid is not None,
                 (grid.meter, grid.downbeat_k % grid.meter) if grid else None)
         t = time.monotonic()
         if new_song or look != self._look or (len(tl), tl[-1][1] if tl else None) != self._content \
@@ -2608,7 +2656,8 @@ class MainWindow(QWidget):
         self.orig_btn.toggled.connect(lambda _: self.update_gains())
         quick.addWidget(self.orig_btn)
         root.addLayout(quick)
-        self.chord_panel = ChordPanel(self.engine, bool(self.settings.get("chord_numbers", False)))
+        self.chord_panel = ChordPanel(self.engine, bool(self.settings.get("chord_numbers", False)),
+                                      bool(self.settings.get("chord_simple", False)))
         self.chord_panel.now_playing = self.now_playing  # the chord sheet starts over when the song changes
         self.chord_panel.setVisible(bool(self.settings.get("show_chords", False)))
         self.chords_btn.setChecked(not self.chord_panel.isHidden())
@@ -2874,6 +2923,7 @@ class MainWindow(QWidget):
             "rec_auto": self.auto_btn.isChecked(),
             "show_chords": self.chords_btn.isChecked(),
             "chord_numbers": self.chord_panel.numbers.isChecked(),
+            "chord_simple": self.chord_panel.simple.isChecked(),
 
             "quality": self.quality_box.currentText(),
         }
