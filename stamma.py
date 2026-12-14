@@ -1096,7 +1096,10 @@ class ChordLane(QWidget):
         f.setPixelSize(15)
         f.setBold(True)
         p.setFont(f)
+        small = QFont(f)
+        small.setPixelSize(11)
         spell, key = self.panel.spelling(st)
+        outside = []  # names drawn beside their block: (row, left, right)
         for a, b, c in st["timeline"]:
             if b < lo or a > hi or c is None:
                 continue
@@ -1110,12 +1113,30 @@ class ChordLane(QWidget):
                 fill.setAlphaF(0.18)
             p.setPen(QPen(QColor(ACCENT if here else LINE_HI), 1))
             p.setBrush(fill)
-            p.drawRoundedRect(box, 7, 7)
+            p.drawRoundedRect(box, min(7, box.width() / 2), 7)
             text = self.panel.label(c, spell, key)
             p.setPen(QColor(ACCENT if here else TEXT))
-            fm = p.fontMetrics()
-            shown = fm.elidedText(text, Qt.ElideRight, int(box.width()) - 8)
-            p.drawText(box.adjusted(7, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, shown)
+            # the name in the block, smaller if need be; a quick chord too short for its
+            # name gets it above the block (below, if a name above is in the way)
+            p.setFont(f)
+            if p.fontMetrics().horizontalAdvance(text) <= box.width() - 10:
+                p.drawText(box.adjusted(7, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, text)
+                continue
+            p.setFont(small)
+            tw = p.fontMetrics().horizontalAdvance(text)
+            if tw <= box.width() - 4:
+                p.drawText(box, Qt.AlignCenter, text)
+                p.setFont(f)
+                continue
+            mid = box.center().x()
+            left, right = mid - tw / 2 - 2, mid + tw / 2 + 2
+            row = 0
+            if any(r == 0 and left < rr and right > ll for r, ll, rr in outside):
+                row = 1
+            outside.append((row, left, right))
+            band = QRectF(left, 0, right - left, 12) if row == 0 else QRectF(left, h - 16, right - left, 14)
+            p.drawText(band, Qt.AlignCenter, text)
+            p.setFont(f)
         # the bars and beats of the click
         e = self.panel.engine
         g = getattr(e, "beat_grid", None)
