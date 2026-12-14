@@ -2809,17 +2809,8 @@ def selftest(out_file):
     return code
 
 
-def main():
-    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
-        return selftest(sys.argv[2])
-    if sys.platform == "win32":
-        try:  # own taskbar icon instead of Python's
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JonSolberg.Stamma")
-        except Exception:
-            pass
-    app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
+def apply_theme(app):
+    """The app's look: dark colours and the style sheet."""
     if ON_LINUX:
         # the same look as on Windows: Fusion with dark colours, so menus and the lists that
         # drop down from boxes aren't drawn in the desktop's light theme
@@ -2842,6 +2833,20 @@ QToolTip {{ background: {CARD_HI}; color: {TEXT}; border: 1px solid {LINE_HI}; }
 """)
     else:
         app.setStyleSheet(build_qss())
+
+
+def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        return selftest(sys.argv[2])
+    if sys.platform == "win32":
+        try:  # own taskbar icon instead of Python's
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("JonSolberg.Stamma")
+        except Exception:
+            pass
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    apply_theme(app)
     if ON_LINUX:  # the desktop's own font; the .desktop file gives the window its icon
         app.setDesktopFileName("stamma")
         app.setWindowIcon(QIcon(E.resource_path("assets", "icon.png")))
