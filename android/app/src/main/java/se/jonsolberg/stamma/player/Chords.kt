@@ -510,3 +510,61 @@ class Fft(private val n: Int) {
         }
     }
 }
+
+/** A simple guitar shape for a chord (the same as Stämma on the PC): frets low E to high e,
+ *  -1 = not played, 0 = open; barre = the fret one finger lies across, or null. */
+data class GuitarShape(val frets: List<Int>, val barre: Int?)
+
+object Guitar {
+    val TUNING = intArrayOf(4, 9, 2, 7, 11, 4)
+    private val KIND = mapOf(
+        "" to "", "m" to "m", "7" to "7", "m7" to "m7", "maj7" to "maj7", "sus4" to "sus4", "sus2" to "sus2",
+        "7sus4" to "7sus4", "dim" to "dim", "dim7" to "dim7", "m7♭5" to "m7♭5", "aug" to "aug",
+        "6" to "6", "m6" to "m6", "5" to "5",
+        // richer chords: the plain chord under them, which is what most players strum
+        "9" to "7", "11" to "7", "13" to "7", "maj9" to "maj7", "m9" to "m7", "m(maj7)" to "m")
+    private val OPEN = mapOf(
+        (0 to "") to listOf(-1, 3, 2, 0, 1, 0), (2 to "") to listOf(-1, -1, 0, 2, 3, 2), (4 to "") to listOf(0, 2, 2, 1, 0, 0),
+        (7 to "") to listOf(3, 2, 0, 0, 0, 3), (9 to "") to listOf(-1, 0, 2, 2, 2, 0),
+        (9 to "m") to listOf(-1, 0, 2, 2, 1, 0), (2 to "m") to listOf(-1, -1, 0, 2, 3, 1), (4 to "m") to listOf(0, 2, 2, 0, 0, 0),
+        (0 to "7") to listOf(-1, 3, 2, 3, 1, 0), (2 to "7") to listOf(-1, -1, 0, 2, 1, 2), (4 to "7") to listOf(0, 2, 0, 1, 0, 0),
+        (7 to "7") to listOf(3, 2, 0, 0, 0, 1), (9 to "7") to listOf(-1, 0, 2, 0, 2, 0), (11 to "7") to listOf(-1, 2, 1, 2, 0, 2),
+        (9 to "m7") to listOf(-1, 0, 2, 0, 1, 0), (2 to "m7") to listOf(-1, -1, 0, 2, 1, 1), (4 to "m7") to listOf(0, 2, 0, 0, 0, 0),
+        (0 to "maj7") to listOf(-1, 3, 2, 0, 0, 0), (2 to "maj7") to listOf(-1, -1, 0, 2, 2, 2), (4 to "maj7") to listOf(0, 2, 1, 1, 0, 0),
+        (5 to "maj7") to listOf(-1, -1, 3, 2, 1, 0), (7 to "maj7") to listOf(3, 2, 0, 0, 0, 2), (9 to "maj7") to listOf(-1, 0, 2, 1, 2, 0),
+        (9 to "sus4") to listOf(-1, 0, 2, 2, 3, 0), (2 to "sus4") to listOf(-1, -1, 0, 2, 3, 3), (4 to "sus4") to listOf(0, 2, 2, 2, 0, 0),
+        (9 to "sus2") to listOf(-1, 0, 2, 2, 0, 0), (2 to "sus2") to listOf(-1, -1, 0, 2, 3, 0))
+    private val MOVABLE = mapOf(
+        "" to listOf(0 to listOf(0, 2, 2, 1, 0, 0), 1 to listOf(-1, 0, 2, 2, 2, 0)),
+        "m" to listOf(0 to listOf(0, 2, 2, 0, 0, 0), 1 to listOf(-1, 0, 2, 2, 1, 0)),
+        "7" to listOf(0 to listOf(0, 2, 0, 1, 0, 0), 1 to listOf(-1, 0, 2, 0, 2, 0)),
+        "m7" to listOf(0 to listOf(0, 2, 0, 0, 0, 0), 1 to listOf(-1, 0, 2, 0, 1, 0)),
+        "maj7" to listOf(1 to listOf(-1, 0, 2, 1, 2, 0), 0 to listOf(0, -1, 1, 1, 0, -1)),
+        "sus4" to listOf(0 to listOf(0, 2, 2, 2, 0, 0), 1 to listOf(-1, 0, 2, 2, 3, 0)),
+        "sus2" to listOf(1 to listOf(-1, 0, 2, 2, 0, 0)),
+        "7sus4" to listOf(0 to listOf(0, 2, 0, 2, 0, 0), 1 to listOf(-1, 0, 2, 0, 3, 0)),
+        "dim" to listOf(1 to listOf(-1, 0, 1, 2, 1, -1)),
+        "dim7" to listOf(1 to listOf(-1, 0, 1, 2, 1, 2)),
+        "m7♭5" to listOf(1 to listOf(-1, 0, 1, 0, 1, -1)),
+        "aug" to listOf(1 to listOf(-1, 0, 3, 2, 2, 1)),
+        "6" to listOf(1 to listOf(-1, 0, 2, 2, 2, 2)),
+        "m6" to listOf(1 to listOf(-1, 0, 2, 2, 1, 2)),
+        "5" to listOf(0 to listOf(0, 2, 2, -1, -1, -1), 1 to listOf(-1, 0, 2, 2, -1, -1)))
+
+    /** Open chords where there is one, else an E- or A-shape barre as low as it goes. */
+    fun shape(c: Chord?): GuitarShape? {
+        if (c == null) return null
+        val kind = KIND[c.sfx] ?: return null
+        val root = ((c.root % 12) + 12) % 12
+        OPEN[root to kind]?.let { return GuitarShape(it, null) }
+        var best: GuitarShape? = null
+        for ((string, rel) in MOVABLE[kind] ?: return null) {
+            var fret = ((root - TUNING[string]) % 12 + 12) % 12
+            if (fret == 0 && rel.filter { it >= 0 }.min() == 0 && rel.any { it > 3 }) fret = 12
+            val frets = rel.map { if (it >= 0) it + fret else -1 }
+            val barre = if (fret == 0) null else fret
+            if (best == null || (barre ?: 0) < (best.barre ?: 0)) best = GuitarShape(frets, barre)
+        }
+        return best
+    }
+}

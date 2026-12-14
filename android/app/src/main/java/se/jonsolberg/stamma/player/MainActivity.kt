@@ -203,7 +203,7 @@ class MainActivity : Activity() {
             onSeek = { t -> player.seek(t * player.rate) }
             onLoop = { seg -> loopChord(seg) }
         }
-        transport.addView(chordView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)).apply { bottomMargin = dp(6) })
+        transport.addView(chordView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(86)).apply { bottomMargin = dp(6) })
         val posRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         timeNow = label("0:00", 13f, MUTED)
         timeLen = label("0:00", 13f, MUTED)

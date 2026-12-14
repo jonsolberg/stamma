@@ -39,7 +39,7 @@ class ChordView(ctx: Context, private val colors: Colors) : View(ctx) {
     private val box = RectF()
     private val before = 2.0
     private val after = 6.0
-    private val laneLeft get() = 96 * d
+    private val laneLeft get() = 122 * d
 
     fun tick(seconds: Double) {
         if (seconds != now) { now = seconds; invalidate() }
@@ -89,6 +89,49 @@ class ChordView(ctx: Context, private val colors: Colors) : View(ctx) {
 
     override fun onTouchEvent(e: MotionEvent) = gestures.onTouchEvent(e) || super.onTouchEvent(e)
 
+    /** A small chord box: strings, frets, × for strings not played, o for open, the barre. */
+    private fun drawShape(c: Canvas, s: GuitarShape, left: Float, top: Float) {
+        val played = s.frets.filter { it > 0 }
+        val base = s.barre ?: if (played.isEmpty() || played.max() <= 4) 1 else played.min()
+        val dx = 7.6f * d; val dy = 9f * d; val rows = 4
+        val x0 = left + 4 * d; val y0 = top + 10 * d
+        val xs = (0 until 6).map { x0 + it * dx }
+        val y1 = y0 + rows * dy
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = d
+        paint.color = colors.line
+        for (x in xs) c.drawLine(x, y0, x, y1, paint)
+        for (r in 0..rows) c.drawLine(xs[0], y0 + r * dy, xs[5], y0 + r * dy, paint)
+        paint.style = Paint.Style.FILL
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textSize = 8 * d
+        if (base == 1) {
+            paint.color = colors.muted
+            c.drawRect(xs[0], y0 - 2.5f * d, xs[5], y0, paint)
+        } else {
+            paint.color = colors.muted
+            paint.textAlign = Paint.Align.LEFT
+            c.drawText("${base}fr", xs[5] + 3 * d, y0 + dy * 0.75f, paint)
+            paint.textAlign = Paint.Align.CENTER
+        }
+        for ((i, f) in s.frets.withIndex()) if (f <= 0) {
+            paint.color = colors.muted
+            c.drawText(if (f < 0) "×" else "o", xs[i], y0 - 4 * d, paint)
+        }
+        paint.color = colors.accent
+        s.barre?.let { b ->
+            val on = s.frets.indices.filter { s.frets[it] == b }
+            if (on.size > 1) {
+                val y = y0 + (b - base + 0.5f) * dy
+                box.set(xs[on.first()] - 3 * d, y - 3 * d, xs[on.last()] + 3 * d, y + 3 * d)
+                c.drawRoundRect(box, 3 * d, 3 * d, paint)
+            }
+        }
+        for ((i, f) in s.frets.withIndex())
+            if (f > 0 && f != s.barre) c.drawCircle(xs[i], y0 + (f - base + 0.5f) * dy, 3 * d, paint)
+    }
+
     override fun onDraw(c: Canvas) {
         val h = height.toFloat()
         val sc = chords
@@ -101,17 +144,25 @@ class ChordView(ctx: Context, private val colors: Colors) : View(ctx) {
         val big = if (sc == null) "" else text(cur?.chord).ifEmpty { "–" }
         var size = 30 * d
         while (size > 14 * d && paint.measureText(big) > laneLeft - 10 * d) { size -= d; paint.textSize = size }
-        c.drawText(big, 0f, h * 0.48f, paint)
+        val base = 30 * d
+        c.drawText(big, 0f, base, paint)
+        // under it: the guitar shape, with the next chord and the key beside it
+        val shape = Guitar.shape(cur?.chord)
+        val textX = if (shape != null) { drawShape(c, shape, 0f, base + 8 * d); 56 * d } else 0f
+        paint.style = Paint.Style.FILL
         paint.typeface = Typeface.DEFAULT
+        paint.textAlign = Paint.Align.LEFT
         paint.textSize = 12 * d
         paint.color = colors.muted
         val (_, key) = spell()
         val nextText = if (next != null) (if (swedish) "Sedan " else "Next ") + text(next.chord) else ""
-        c.drawText(nextText, 0f, h * 0.48f + 17 * d, paint)
+        c.drawText(nextText, textX, base + 24 * d, paint)
         if (key != null) {
             paint.typeface = Typeface.DEFAULT_BOLD
             paint.textSize = 10 * d
-            c.drawText(Harmony.keyName(key.tonic, key.minor, swedish).uppercase(), 0f, h * 0.48f + 32 * d, paint)
+            var k = Harmony.keyName(key.tonic, key.minor, swedish).uppercase()
+            while (k.isNotEmpty() && paint.measureText(k) > laneLeft - textX - 6 * d) k = k.dropLast(1)
+            c.drawText(k, textX, base + 39 * d, paint)
         }
         // right: the lane
         val top = 4 * d; val bottom = h - 4 * d
