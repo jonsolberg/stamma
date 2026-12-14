@@ -1110,6 +1110,65 @@ class ChordLane(QWidget):
         p.drawLine(QPointF(x, 3), QPointF(x, h - 3))
 
 
+class ChordShape(QWidget):
+    """A small guitar chord box: six strings, the frets to hold, x for strings not played,
+    o for open strings, and the barre."""
+    W, H = 72, 56
+
+    def __init__(self):
+        super().__init__()
+        self.shape = None
+        self.setFixedSize(self.W, self.H)
+
+    def set_chord(self, chord):
+        shape = harmony.guitar_shape(chord)
+        if shape != self.shape:
+            self.shape = shape
+            self.setToolTip("" if shape is None else
+                            "Guitar, low E to high E: " + " ".join("x" if f < 0 else str(f) for f in shape[0]))
+            self.update()
+
+    def paintEvent(self, ev):
+        if not self.shape:
+            return
+        frets, barre = self.shape
+        played = [f for f in frets if f > 0]
+        base = barre if barre else (1 if not played or max(played) <= 4 else min(played))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        x0, dx, y0, dy, rows = 6, 8.6, 12, 10.5, 4
+        xs = [x0 + i * dx for i in range(6)]
+        y1 = y0 + rows * dy
+        p.setPen(QPen(QColor(LINE_HI), 1))
+        for x in xs:
+            p.drawLine(QPointF(x, y0), QPointF(x, y1))
+        for r in range(rows + 1):
+            p.drawLine(QPointF(xs[0], y0 + r * dy), QPointF(xs[-1], y0 + r * dy))
+        if base == 1:  # the nut
+            p.setPen(QPen(QColor(MUTED), 3))
+            p.drawLine(QPointF(xs[0], y0 - 1), QPointF(xs[-1], y0 - 1))
+        else:
+            p.setPen(QColor(MUTED))
+            f = p.font(); f.setPixelSize(10); p.setFont(f)
+            p.drawText(QRectF(xs[-1] + 3, y0, 20, dy), Qt.AlignLeft | Qt.AlignVCenter, f"{base}fr")
+        f = p.font(); f.setPixelSize(9); f.setBold(True); p.setFont(f)
+        for x, fr in zip(xs, frets):  # x and o above the nut
+            if fr <= 0:
+                p.setPen(QColor(DIM if fr < 0 else MUTED))
+                p.drawText(QRectF(x - 6, 0, 12, 10), Qt.AlignCenter, "×" if fr < 0 else "o")
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(ACCENT))
+        if barre:  # one finger across the strings from the root
+            on = [i for i, fr in enumerate(frets) if fr == barre]
+            if len(on) > 1:
+                y = y0 + (barre - base + 0.5) * dy
+                p.drawRoundedRect(QRectF(xs[on[0]] - 3.5, y - 3.5, xs[on[-1]] - xs[on[0]] + 7, 7), 3.5, 3.5)
+        for x, fr in zip(xs, frets):
+            if fr > 0 and not (barre and fr == barre):
+                p.drawEllipse(QPointF(x, y0 + (fr - base + 0.5) * dy), 3.5, 3.5)
+        p.end()
+
+
 class ChordPanel(QFrame):
     """The chord heard now, the next one, the key, and the chords along time."""
 
@@ -1122,7 +1181,7 @@ class ChordPanel(QFrame):
         lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(14)
         left = QVBoxLayout()
-        left.setSpacing(2)
+        left.setSpacing(0)
         self.now = QLabel("–")
         self.now.setObjectName("chordNow")
         self.now.setMinimumWidth(150)
@@ -1130,9 +1189,18 @@ class ChordPanel(QFrame):
         self.next.setObjectName("status")
         self.key = QLabel()
         self.key.setObjectName("value")
+        self.shape = ChordShape()
         left.addWidget(self.now)
-        left.addWidget(self.next)
-        left.addWidget(self.key)
+        under = QHBoxLayout()  # the guitar shape, with what comes next and the key beside it
+        under.setSpacing(12)
+        under.addWidget(self.shape, 0, Qt.AlignTop)
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        texts.addWidget(self.next)
+        texts.addWidget(self.key)
+        texts.addStretch()
+        under.addLayout(texts, 1)
+        left.addLayout(under)
         left.addStretch()
         lay.addLayout(left)
         self.lane = ChordLane(self)
@@ -1165,6 +1233,7 @@ class ChordPanel(QFrame):
         self.lane.state = st
         self.lane.update()
         if st is None:
+            self.shape.set_chord(None)
             self.now.setText("–")
             self.next.setText("Press Start, or open a saved song")
             self.key.setText("")
@@ -1172,6 +1241,7 @@ class ChordPanel(QFrame):
         spell, key = self.spelling(st)
         cur, nxt = harmony.chord_at(st["timeline"], st["now"]) if st["now"] is not None else (None, None)
         self.now.setText(self.label(cur[2], spell, key) if cur else "–")
+        self.shape.set_chord(cur[2] if cur else None)
         if self.message and e.file_mode:
             self.next.setText(self.message)
         elif nxt:

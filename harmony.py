@@ -627,3 +627,65 @@ def chord_at(timeline, pos):
                 break
     return cur, nxt
 
+
+# -- guitar chord shapes ------------------------------------------------------------------
+# frets per string, low E to high e: -1 = not played, 0 = open. Simple shapes first.
+GUITAR_TUNING = [4, 9, 2, 7, 11, 4]           # E A D G B E
+_SHAPE_KIND = {"": "", "m": "m", "7": "7", "m7": "m7", "maj7": "maj7", "sus4": "sus4", "sus2": "sus2",
+               "7sus4": "7sus4", "dim": "dim", "dim7": "dim7", "m7♭5": "m7♭5", "aug": "aug",
+               "6": "6", "m6": "m6", "5": "5",
+               # richer chords: the plain chord under them, which is what most players strum
+               "9": "7", "11": "7", "13": "7", "maj9": "maj7", "m9": "m7", "m(maj7)": "m"}
+_OPEN = {  # (root, kind) -> the open-position shape
+    (0, ""): [-1, 3, 2, 0, 1, 0], (2, ""): [-1, -1, 0, 2, 3, 2], (4, ""): [0, 2, 2, 1, 0, 0],
+    (7, ""): [3, 2, 0, 0, 0, 3], (9, ""): [-1, 0, 2, 2, 2, 0],
+    (9, "m"): [-1, 0, 2, 2, 1, 0], (2, "m"): [-1, -1, 0, 2, 3, 1], (4, "m"): [0, 2, 2, 0, 0, 0],
+    (0, "7"): [-1, 3, 2, 3, 1, 0], (2, "7"): [-1, -1, 0, 2, 1, 2], (4, "7"): [0, 2, 0, 1, 0, 0],
+    (7, "7"): [3, 2, 0, 0, 0, 1], (9, "7"): [-1, 0, 2, 0, 2, 0], (11, "7"): [-1, 2, 1, 2, 0, 2],
+    (9, "m7"): [-1, 0, 2, 0, 1, 0], (2, "m7"): [-1, -1, 0, 2, 1, 1], (4, "m7"): [0, 2, 0, 0, 0, 0],
+    (0, "maj7"): [-1, 3, 2, 0, 0, 0], (2, "maj7"): [-1, -1, 0, 2, 2, 2], (4, "maj7"): [0, 2, 1, 1, 0, 0],
+    (5, "maj7"): [-1, -1, 3, 2, 1, 0], (7, "maj7"): [3, 2, 0, 0, 0, 2], (9, "maj7"): [-1, 0, 2, 1, 2, 0],
+    (9, "sus4"): [-1, 0, 2, 2, 3, 0], (2, "sus4"): [-1, -1, 0, 2, 3, 3], (4, "sus4"): [0, 2, 2, 2, 0, 0],
+    (9, "sus2"): [-1, 0, 2, 2, 0, 0], (2, "sus2"): [-1, -1, 0, 2, 3, 0],
+}
+_MOVABLE = {  # kind -> (string the root is on, shape relative to the root's fret)
+    "": [(0, [0, 2, 2, 1, 0, 0]), (1, [-1, 0, 2, 2, 2, 0])],
+    "m": [(0, [0, 2, 2, 0, 0, 0]), (1, [-1, 0, 2, 2, 1, 0])],
+    "7": [(0, [0, 2, 0, 1, 0, 0]), (1, [-1, 0, 2, 0, 2, 0])],
+    "m7": [(0, [0, 2, 0, 0, 0, 0]), (1, [-1, 0, 2, 0, 1, 0])],
+    "maj7": [(1, [-1, 0, 2, 1, 2, 0]), (0, [0, -1, 1, 1, 0, -1])],
+    "sus4": [(0, [0, 2, 2, 2, 0, 0]), (1, [-1, 0, 2, 2, 3, 0])],
+    "sus2": [(1, [-1, 0, 2, 2, 0, 0])],
+    "7sus4": [(0, [0, 2, 0, 2, 0, 0]), (1, [-1, 0, 2, 0, 3, 0])],
+    "dim": [(1, [-1, 0, 1, 2, 1, -1])],
+    "dim7": [(1, [-1, 0, 1, 2, 1, 2])],
+    "m7♭5": [(1, [-1, 0, 1, 0, 1, -1])],
+    "aug": [(1, [-1, 0, 3, 2, 2, 1])],
+    "6": [(1, [-1, 0, 2, 2, 2, 2])],
+    "m6": [(1, [-1, 0, 2, 2, 1, 2])],
+    "5": [(0, [0, 2, 2, -1, -1, -1]), (1, [-1, 0, 2, 2, -1, -1])],
+}
+
+
+def guitar_shape(chord):
+    """(root, suffix, bass) -> a simple guitar shape: (frets low E..high e, barre fret or None),
+    or None. Open chords where there is one, else an E- or A-shape barre as low as it goes."""
+    if chord is None:
+        return None
+    root, sfx, _ = chord
+    kind = _SHAPE_KIND.get(sfx)
+    if kind is None:
+        return None
+    if (root % 12, kind) in _OPEN:
+        return list(_OPEN[(root % 12, kind)]), None
+    best = None
+    for string, rel in _MOVABLE.get(kind, []):
+        fret = (root - GUITAR_TUNING[string]) % 12
+        if fret == 0 and min(f for f in rel if f >= 0) == 0 and any(f > 3 for f in rel):
+            fret = 12
+        frets = [f + fret if f >= 0 else -1 for f in rel]
+        if fret == 0:
+            fret = None
+        if best is None or (fret or 0) < (best[1] or 0):
+            best = (frets, fret)
+    return best
