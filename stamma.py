@@ -1508,7 +1508,7 @@ class Fretboard(QWidget):
         self.position = None  # None: all of the neck
         self.blue = None      # the blues scale's ♭5, shown in blue
         self.on_position = lambda k: None
-        self.setMinimumHeight(250)
+        self.setMinimumHeight(260)
         self.setMinimumWidth(600)
 
     def set(self, scale, chord, spell):
@@ -1538,7 +1538,7 @@ class Fretboard(QWidget):
 
     def _geometry(self):
         w, h = self.width(), self.height()
-        left, right, bot = 34, 14, 26  # bot: room for the fret numbers under the neck
+        left, right, bot = 34, 14, 32  # bot: room for the fret numbers under the neck
         fw = (w - left - right) / (self.FRETS + 0.6)
         dy = (h - self.TOP - bot) / 5.9  # six strings and a little neck above and below
         return left, self.TOP + 0.45 * dy, fw, dy
@@ -1600,9 +1600,14 @@ class Fretboard(QWidget):
         f = QFont(self.font()); f.setBold(True)
         for fr in range(1, self.FRETS + 1):
             big = fr in (3, 5, 7, 9, 12, 15, 17)
-            f.setPixelSize(14 if big else 10); p.setFont(f)
+            c = QPointF(sx(fr), y_bot + 15)
+            if big:  # the inlay frets: the number in a ring
+                p.setPen(QPen(QColor("#C9CED6"), 1.5))
+                p.setBrush(QColor("#343A44"))
+                p.drawEllipse(c, 12, 12)
+            f.setPixelSize(13 if big else 10); p.setFont(f)
             p.setPen(QColor(TEXT if big else DIM))
-            p.drawText(QRectF(sx(fr) - 14, y_bot + 4, 28, 18), Qt.AlignCenter, str(fr))
+            p.drawText(QRectF(c.x() - 14, c.y() - 9, 28, 18), Qt.AlignCenter, str(fr))
         f.setPixelSize(11); p.setFont(f)
         tuning = list(reversed(harmony.GUITAR_TUNING))  # high e first
         p.setPen(QColor(TEXT))
@@ -1634,16 +1639,21 @@ class Fretboard(QWidget):
         for k, cells in enumerate(self.positions):
             if sel is not None and k != self.position:
                 continue
-            pad = r + (5 if k % 2 == 0 else 9)
+            pad = r + (4 if k % 2 == 0 else 8)  # sideways; up and down each string reaches halfway to the next
             path = QPainterPath()
+            rows = {}
             for st in range(6):
                 frs = [fr for s_, fr in cells if s_ == st]
-                if not frs:
-                    continue
+                if frs:
+                    rows[st] = (sx(min(frs)) - pad, sx(max(frs)) + pad)
+            for st, (xa, xb) in rows.items():
                 y = sy(5 - st)
+                edge = min(dy / 2, pad)  # the outer strings: just around the notes
+                o = (k % 3 - 1) * 3  # each position's steps a little higher or lower, so they don't overlap
+                up = dy / 2 + o + 0.5 if st + 1 in rows else edge  # a hair of overlap: the rows join up
+                down = dy / 2 - o + 0.5 if st - 1 in rows else edge
                 piece = QPainterPath()
-                piece.addRoundedRect(QRectF(sx(min(frs)) - pad, y - pad, sx(max(frs)) - sx(min(frs)) + 2 * pad,
-                                            2 * pad), pad, pad)
+                piece.addRect(QRectF(xa, y - up, xb - xa, up + down))
                 path = path.united(piece)
             col = QColor(POS_COLORS[k % len(POS_COLORS)])
             fill = QColor(col)
