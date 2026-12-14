@@ -99,7 +99,7 @@ class ChordView(ctx: Context, private val colors: Colors) : View(ctx) {
         val y1 = y0 + rows * dy
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = d
-        paint.color = colors.line
+        paint.color = (colors.muted and 0x00FFFFFF) or 0x70000000
         for (x in xs) c.drawLine(x, y0, x, y1, paint)
         for (r in 0..rows) c.drawLine(xs[0], y0 + r * dy, xs[5], y0 + r * dy, paint)
         paint.style = Paint.Style.FILL
