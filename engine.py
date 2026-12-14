@@ -919,6 +919,8 @@ class Engine:
                 continue
             end = self.ring.written
             step = max(SR, int(lc.last_cost * 2.5 * SR))
+            if self.load > 0.8:  # the separation barely keeps up: chords less often, music first
+                step = max(step, 6 * SR)
             if end - last < step:
                 time.sleep(0.1)
                 continue
