@@ -55,6 +55,17 @@ BASS_IV = {"1": 0, "b2": 1, "2": 2, "b3": 3, "3": 4, "4": 5, "#4": 6, "b5": 6, "
 SUFFIX_FAMILY = {sfx: fam for sfx, fam in KINDS.values()}
 
 
+FLAT_MAJOR = {5, 10, 3, 8, 1}  # F B♭ E♭ A♭ D♭
+
+
+def note_spell(tonic, minor):
+    """Note names for the notes of a scale or a key, as the key writes them: sharps in sharp keys,
+    flats in flat keys (F♯ major: F♯ G♯ A♯ B C♯ D♯ E♯ -> written with A♯ and D♯; its relative
+    minor D♯ minor). Chord names keep the fixed names of key_spell."""
+    maj = (tonic + 3) % 12 if minor else tonic
+    return FLAT if maj in FLAT_MAJOR else (MIXED if maj == 0 else SHARP)
+
+
 def key_spell(tonic, minor):
     """The note names to use. Always the same five for the black keys – C♯, E♭, F♯, G♯, B♭, as most
     chord sheets write them – so a chord keeps its name all through a song, key changes included."""
@@ -117,7 +128,7 @@ def roman(chord, tonic, minor):
 
 
 def key_name(tonic, minor):
-    return key_spell(tonic, minor)[tonic] + (" minor" if minor else " major")
+    return note_spell(tonic, minor)[tonic] + (" minor" if minor else " major")
 
 
 # ---------------------------------------------------------------------------
