@@ -1248,9 +1248,13 @@ class FifthsCircle(QWidget):
         self.chord = None    # (root, suffix, bass)
         self.spell = harmony.MIXED
         self.big = None      # the large circle in its own window, when open
+        self.hover = False
         if size:
             self.setFixedSize(size, size)
             self.setCursor(Qt.PointingHandCursor)
+            self.setToolTip("Circle of fifths: major chords outside, minor inside (a = A minor). The chords of "
+                            "the key are lit, the chord heard now is ringed. I – IV – V sit side by side.\n"
+                            "Click to open it large in a window of its own.")
         else:
             self.setMinimumSize(240, 240)
 
@@ -1269,9 +1273,14 @@ class FifthsCircle(QWidget):
         dlg.finished.connect(lambda _: setattr(self, "big", None))
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.show()
-        self.setToolTip("Circle of fifths: major chords outside, minor inside (a = A minor). The chords of "
-                        "the key are lit, the chord heard now is ringed. I – IV – V sit side by side. "
-                        "Click to see it large.")
+
+    def enterEvent(self, ev):
+        self.hover = True
+        self.update()
+
+    def leaveEvent(self, ev):
+        self.hover = False
+        self.update()
 
     def set(self, key, chord, spell):
         if self.big is not None:
@@ -1351,6 +1360,34 @@ class FifthsCircle(QWidget):
             p.setPen(QPen(QColor(ACCENT), max(2.0, R / 30)))
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
+        if self.width() <= 200:
+            self._draw_enlarge(p)
+
+    def _draw_enlarge(self, p):
+        """A small "open large" badge in the corner, so it's clear the circle can be clicked;
+        on hover the circle gets an accent edge too."""
+        w, h = self.width(), self.height()
+        if self.hover:
+            p.setPen(QPen(QColor(ACCENT), 1.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QRectF(1, 1, w - 2, h - 2))
+        s = 22.0
+        box = QRectF(w - s - 1, h - s - 1, s, s)
+        p.setPen(QPen(QColor(ACCENT if self.hover else LINE), 1))
+        p.setBrush(QColor(CARD_HI))
+        p.drawRoundedRect(box, 6, 6)
+        # two arrows pointing out to the corners: ⤢
+        pen = QPen(QColor(ACCENT if self.hover else TEXT), 1.6)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        x0, y0, x1, y1 = box.left() + 6, box.top() + 6, box.right() - 6, box.bottom() - 6
+        p.drawLine(QPointF(x0, y1), QPointF(x1, y0))
+        a = 4.0
+        p.drawLine(QPointF(x1, y0), QPointF(x1 - a, y0))
+        p.drawLine(QPointF(x1, y0), QPointF(x1, y0 + a))
+        p.drawLine(QPointF(x0, y1), QPointF(x0 + a, y1))
+        p.drawLine(QPointF(x0, y1), QPointF(x0, y1 - a))
 
 
 class ChordPanel(QFrame):
