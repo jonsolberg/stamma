@@ -34,7 +34,7 @@ a = Analysis(
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=["tkinter", "matplotlib", "IPython", "pandas", "notebook", "pytest",
-              "hf_xet", "torch.testing._internal"],
+              "hf_xet"],
     noarchive=False,
 )
 
@@ -44,7 +44,8 @@ def _unused(dest):
     and Qt's GTK theme plugin with the GTK copy it brings (Stämma draws its own look)."""
     p = dest.replace("\\", "/")
     name = p.split("/")[-1]
-    return (p.startswith(("torch/test/", "torch/bin/", "torch/include/", "torch/share/", "hf_xet/"))
+    return (p.startswith(("torch/test/", "torch/include/", "torch/share/", "hf_xet/"))
+            or (p.startswith("torch/bin/") and "torch_shm_manager" not in p)  # PyTorch looks for that one
             or (p.startswith("torch/lib/") and name.endswith(".lib"))  # Windows: for building C++ only
             or "platformthemes/libqgtk3" in p
             or name.startswith(("libgtk-3.so", "libgdk-3.so")))
