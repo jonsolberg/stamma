@@ -35,9 +35,13 @@
 
 To listen normally again, set the app's output back to *Default*. With Bluetooth headphones, set Windows' input device to something else, or they switch to call mode.
 
-**Ubuntu:** `sudo apt install ./stamma_amd64.deb`, pick the app under **Listen to** and press **Start**. No cable needed.
+**Ubuntu**
 
-**Android:** install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) and open a song folder, album folder or zip (save with *Also as one .zip*). Tap a chord to play from it, long-press it to repeat it. With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/tactus).
+`sudo apt install ./stamma_amd64.deb`, pick the app under **Listen to** and press **Start**. No cable needed.
+
+**Android**
+
+Install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk) and open a song folder, album folder or zip (save with *Also as one .zip*). Tap a chord to play from it, long-press it to repeat it. With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/tactus).
 
 ## Usage
 
