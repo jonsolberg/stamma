@@ -10,6 +10,8 @@
 
 > **Download:** **[Windows](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** (10/11, 64-bit) · **[Ubuntu](https://github.com/jonsolberg/stamma/releases/latest/download/stamma_amd64.deb)** (22.04 or later) · **[Stämma Player for Android](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** (8 or later)
 
+<p align="center"><img src="docs/desktop.jpg" width="100%" alt="Stämma in use on a Windows desktop: the mixer, the circle of fifths and the chord sheet"></p>
+
 ## Features
 
 - **Listen** to Spotify, YouTube or any app and hear it split as it plays (3–8 seconds behind, as the AI listens ahead)
