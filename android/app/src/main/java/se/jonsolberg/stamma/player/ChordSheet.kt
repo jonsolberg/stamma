@@ -153,7 +153,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         neck = NeckView(a)
         neck.onPosition = { k -> togglePosition(k) }
         neckScroll = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(neck) }
-        col.addView(neckScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(190)).apply { topMargin = a.dp(12) })
+        col.addView(neckScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(230)).apply { topMargin = a.dp(12) })
         // the positions
         val prow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
         prow.addView(caps(tr("POSITIONS", "LÄGEN")), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
