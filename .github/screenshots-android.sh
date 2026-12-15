@@ -23,9 +23,9 @@ done
 # switching pages on the chord sheet must be quick: tap Scales, then Chords, a second apart
 adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot sheet
 sleep 60
-adb shell input tap 796 344; sleep 1
+adb shell input tap 853 214; sleep 1
 adb exec-out screencap -p > docs/android-switch-scales.png
-adb shell input tap 282 344; sleep 1
+adb shell input tap 722 214; sleep 1
 adb exec-out screencap -p > docs/android-switch-chords.png
 # plain start, as from the launcher, in both themes
 adb shell am start -S -W -n $PKG/.MainActivity; sleep 20

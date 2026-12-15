@@ -69,8 +69,8 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
     private lateinit var shapesRow: LinearLayout
     private lateinit var shapesScroll: HorizontalScrollView
     private lateinit var caption: TextView
-    private lateinit var tabScales: TextView
-    private lateinit var tabChords: TextView
+    private lateinit var tabScales: android.widget.ImageView
+    private lateinit var tabChords: android.widget.ImageView
     private lateinit var pageScales: View
     private lateinit var pageChords: View
     private var playBtn: android.widget.ImageView? = null
@@ -91,20 +91,26 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         val root = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(a.BG) }
         root.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(10))
         // header: title, key, close
+        // one row: title, key, the two pages as icons, close
         val head = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(a.label(tr("Chord sheet", "Ackordblad"), 20f, a.TEXT, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(a.label(tr("Chord sheet", "Ackordblad"), 19f, a.TEXT, true).apply {
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         keyLbl = a.label("", 12f, a.MUTED, true)
-        head.addView(keyLbl)
+        head.addView(keyLbl, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = a.dp(8) })
+        fun tab(res: Int, desc: String, scalesPage: Boolean) = android.widget.ImageView(a).apply {
+            setImageResource(res)
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+            contentDescription = desc
+            setOnClickListener { showPage(scalesPage) }
+            a.pressable(this)
+        }
+        tabChords = tab(R.drawable.ic_chords, tr("Chords", "Ackord"), false)
+        tabScales = tab(R.drawable.ic_scales, tr("Scales", "Skalor"), true)
+        head.addView(tabChords, LinearLayout.LayoutParams(a.dp(44), a.dp(40)).apply { leftMargin = a.dp(10) })
+        head.addView(tabScales, LinearLayout.LayoutParams(a.dp(44), a.dp(40)).apply { leftMargin = a.dp(6) })
         head.addView(a.button("✕", 15f) { d.dismiss() }, LinearLayout.LayoutParams(a.dp(40), a.dp(40)).apply { leftMargin = a.dp(10) })
         root.addView(head)
-        // two pages: the scales and the chords
-        val tabs = LinearLayout(a)
-        tabScales = a.button(tr("Scales", "Skalor"), 14f) { showPage(false) }
-        tabChords = a.button(tr("Chords", "Ackord"), 14f) { showPage(true) }
-        a.pressable(tabScales); a.pressable(tabChords)
-        tabs.addView(tabChords, LinearLayout.LayoutParams(0, a.dp(40), 1f))
-        tabs.addView(tabScales, LinearLayout.LayoutParams(0, a.dp(40), 1f).apply { leftMargin = a.dp(8) })
-        root.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(10) })
         val pages = FrameLayout(a)
         pageScales = scalesPage()
         pageChords = chordsPage()
@@ -157,8 +163,10 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         scalesShown = scalesPage
         pageScales.visibility = if (scalesPage) View.VISIBLE else View.GONE
         pageChords.visibility = if (scalesPage) View.GONE else View.VISIBLE
-        a.setOn(tabScales, scalesPage)
-        a.setOn(tabChords, !scalesPage)
+        for ((v, on) in listOf(tabScales to scalesPage, tabChords to !scalesPage)) {
+            v.background = a.round(if (on) a.ACCENT else a.CARD_HI, 12)
+            v.drawable.mutate().setTint(if (on) a.BG else a.TEXT)
+        }
         a.prefs.edit().putBoolean("sheet_scales", scalesPage).apply()
         if (scalesPage) scaleDirty = true else follow(force = true)
     }
