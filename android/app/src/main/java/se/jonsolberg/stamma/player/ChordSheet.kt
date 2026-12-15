@@ -67,6 +67,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
     private lateinit var barsView: BarsView
     private lateinit var barsScroll: ScrollView
     private lateinit var shapesRow: LinearLayout
+    private lateinit var shapesScroll: HorizontalScrollView
     private lateinit var caption: TextView
     private lateinit var tabScales: TextView
     private lateinit var tabChords: TextView
@@ -207,7 +208,8 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
     private fun chordsPage(): View {
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         shapesRow = LinearLayout(a)
-        col.addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(shapesRow) })
+        shapesScroll = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(shapesRow) }
+        col.addView(shapesScroll)
         caption = a.label("", 12f, a.MUTED)
         col.addView(caption, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
         barsView = BarsView(a)
@@ -399,6 +401,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         if (cur != curChord) {
             curChord = cur
             for ((ch, card) in shapeCards) card.setOn(ch == cur, a.ACCENT, a.TEXT, a.CARD_HI, a.LINE)
+            showShape(cur)
             if (!scaleDirty) {
                 val eff = effective()
                 if (eff != effShown) scaleDirty = true
@@ -408,6 +411,15 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         if (scaleDirty && scalesShown) { scaleDirty = false; showScale() }
         val moved = barsView.setNow(now)
         if (!scalesShown) { if (moved) follow() else if (barsView.current >= 0) barsView.invalidate() }
+    }
+
+    /** The chord heard now in sight in the row of shapes. */
+    private fun showShape(cur: Chord?) {
+        val card = shapeCards.firstOrNull { it.first == cur }?.second ?: return
+        val x = shapesScroll.scrollX
+        val w = shapesScroll.width
+        if (w == 0 || (card.left >= x && card.right <= x + w)) return
+        shapesScroll.smoothScrollTo((card.left - (w - card.width) / 2).coerceAtLeast(0), 0)
     }
 
     /** Keep the bar heard now in sight, with the next row below it. */
