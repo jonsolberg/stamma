@@ -33,9 +33,25 @@ a = Analysis(
     ["stamma.py"],
     datas=datas,
     hiddenimports=hiddenimports,
-    excludes=["tkinter", "matplotlib", "IPython", "pandas", "notebook", "pytest"],
+    excludes=["tkinter", "matplotlib", "IPython", "pandas", "notebook", "pytest",
+              "hf_xet", "torch.testing._internal"],
     noarchive=False,
 )
+
+
+def _unused(dest):
+    """Parts of the libraries Stämma never uses: PyTorch's own tests, programs and C++ headers,
+    and Qt's GTK theme plugin with the GTK copy it brings (Stämma draws its own look)."""
+    p = dest.replace("\\", "/")
+    name = p.split("/")[-1]
+    return (p.startswith(("torch/test/", "torch/bin/", "torch/include/", "torch/share/", "hf_xet/"))
+            or (p.startswith("torch/lib/") and name.endswith(".lib"))  # Windows: for building C++ only
+            or "platformthemes/libqgtk3" in p
+            or name.startswith(("libgtk-3.so", "libgdk-3.so")))
+
+
+a.datas = [d for d in a.datas if not _unused(d[0])]
+a.binaries = [b for b in a.binaries if not _unused(b[0])]
 if not WINDOWS:
     # Linux: PortAudio and ALSA come from the system (the .deb depends on them), so ALSA's
     # PulseAudio plugin always matches the library that loads it

@@ -3982,6 +3982,17 @@ def selftest(out_file):
         assert "C:maj" in got and "A:min" in got, got
         quick = [harmony.name(c) for _, _, c in harmony.quick_song_chords(song, E.SR)["chords"]]
         assert "C" in quick and "Am" in quick, quick
+        # beats: the bundled beat model (both sizes, half-precision weights) hears a steady
+        # 120 BPM drum and finds its beats half a second apart
+        import beats
+        assert beats.available(), "the beat model is missing"
+        tt = np.arange(E.SR * 12) / E.SR
+        kick = (np.sin(2 * np.pi * 60 * tt) * np.exp(-(tt % 0.5) * 30)).astype(np.float32)
+        hat = (np.random.default_rng(2).standard_normal(len(tt)) * np.exp(-((tt + 0.25) % 0.5) * 60) * 0.3).astype(np.float32)
+        for size in ("small0", "final0"):
+            bt, _ = beats.BeatFinder("cpu", size).find(kick + hat, E.SR)
+            gap = float(np.median(np.diff(bt))) / E.SR if len(bt) > 3 else 0
+            assert 0.45 < gap < 0.55 or 0.9 < gap < 1.1, (size, "beats", bt[:8])
         if sys.platform == "win32":  # song names from Windows' media controls are bundled
             assert media.NowPlaying(log=lambda m: None).available, "winrt is missing"
         if ON_LINUX:
