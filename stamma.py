@@ -371,6 +371,14 @@ QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px; border: 1
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
 QPushButton#primary {{ background: {ACCENT}; color: #1A1306; border: none; padding: 8px 20px; }}
 QPushButton#primary:hover {{ background: #F7BD5C; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px 1px; border: none; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 1px 2px; border: none; }}
+QScrollBar::handle:vertical {{ background: {LINE_HI}; border-radius: 4px; min-height: 32px; }}
+QScrollBar::handle:horizontal {{ background: {LINE_HI}; border-radius: 4px; min-width: 32px; }}
+QScrollBar::handle:hover {{ background: {MUTED}; }}
+QScrollBar::handle:pressed {{ background: {ACCENT}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 """
 
 
