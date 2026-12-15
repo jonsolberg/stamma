@@ -57,12 +57,12 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
 
     // views
     private lateinit var keyLbl: TextView
-    private lateinit var scaleRow: LinearLayout
+    private lateinit var scaleRow: FlowRow
     private lateinit var scaleTitle: TextView
     private lateinit var why: TextView
     private lateinit var neck: NeckView
     private lateinit var neckScroll: HorizontalScrollView
-    private lateinit var posRow: LinearLayout
+    private lateinit var posRow: FlowRow
     private lateinit var numberingBtn: TextView
     private lateinit var barsView: BarsView
     private lateinit var barsScroll: ScrollView
@@ -183,8 +183,8 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         val scroll = ScrollView(a)
         val col = card()
         col.addView(caps(tr("SOLO WITH", "SOLA MED")))
-        scaleRow = LinearLayout(a)
-        col.addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(scaleRow) },
+        scaleRow = FlowRow(a, a.dp(6))
+        col.addView(scaleRow,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
         scaleTitle = a.label("", 18f, a.TEXT, true)
         col.addView(scaleTitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(12) })
@@ -201,8 +201,8 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         numberingBtn = a.button("", 12f) { nextNumbering() }
         prow.addView(numberingBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, a.dp(34)))
         col.addView(prow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(10) })
-        posRow = LinearLayout(a)
-        col.addView(HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(posRow) },
+        posRow = FlowRow(a, a.dp(6))
+        col.addView(posRow,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
         col.addView(a.label(tr("Orange: the root  ·  blue: the blue note  ·  white ring: a note of the chord heard now  ·  " +
             "small circle: a chord note outside the scale. Tap a position to show its notes in colour.",
@@ -309,7 +309,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
                 setPadding(a.dp(12), 0, a.dp(12), 0)
                 setOnClickListener { click() }
             }
-            posRow.addView(t, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, a.dp(34)).apply { rightMargin = a.dp(6) })
+            posRow.addView(t, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, a.dp(34)))
         }
         val n = neck.positions.size
         if (n == 0) return
@@ -385,7 +385,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
             }
             a.setOn(b, i == choice)
             b.background = if (i == choice) a.round(a.ACCENT, 16) else a.round(a.CARD_HI, 16)
-            scaleRow.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, a.dp(36)).apply { rightMargin = a.dp(6) })
+            scaleRow.addView(b, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, a.dp(36)))
         }
     }
 
@@ -849,4 +849,34 @@ class NeckView(private val a: MainActivity) : View(a) {
     }
 
     companion object { val CAGED = listOf("E", "D", "C", "A", "G") }
+}
+
+/** Buttons in rows that wrap onto the next line, so all of them show at once. */
+class FlowRow(ctx: Context, private val gap: Int) : ViewGroup(ctx) {
+    override fun onMeasure(wSpec: Int, hSpec: Int) {
+        val maxW = MeasureSpec.getSize(wSpec)
+        var x = 0; var y = 0; var rowH = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            val lp = c.layoutParams
+            c.measure(getChildMeasureSpec(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), 0, lp.width),
+                getChildMeasureSpec(hSpec, 0, lp.height))
+            if (x > 0 && x + c.measuredWidth > maxW) { x = 0; y += rowH + gap; rowH = 0 }
+            x += c.measuredWidth + gap
+            rowH = maxOf(rowH, c.measuredHeight)
+        }
+        setMeasuredDimension(maxW, if (childCount == 0) 0 else y + rowH)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val maxW = r - l
+        var x = 0; var y = 0; var rowH = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (x > 0 && x + c.measuredWidth > maxW) { x = 0; y += rowH + gap; rowH = 0 }
+            c.layout(x, y, x + c.measuredWidth, y + c.measuredHeight)
+            x += c.measuredWidth + gap
+            rowH = maxOf(rowH, c.measuredHeight)
+        }
+    }
 }
