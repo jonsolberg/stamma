@@ -20,6 +20,13 @@ for shot in mixer songs empty sheet scales; do
   adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
   adb exec-out screencap -p > docs/android-$shot.png
 done
+# switching pages on the chord sheet must be quick: tap Scales, then Chords, a second apart
+adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot sheet
+sleep 60
+adb shell input tap 796 344; sleep 1
+adb exec-out screencap -p > docs/android-switch-scales.png
+adb shell input tap 282 344; sleep 1
+adb exec-out screencap -p > docs/android-switch-chords.png
 # plain start, as from the launcher, in both themes
 adb shell am start -S -W -n $PKG/.MainActivity; sleep 20
 adb shell cmd uimode night no; sleep 10

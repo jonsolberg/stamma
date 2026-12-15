@@ -53,6 +53,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
     private var effShown: Triple<String, Int, List<Int>>? = null
     private var curChord: Chord? = null
     private var userScrolled = 0L
+    private var scaleDirty = true
 
     // views
     private lateinit var keyLbl: TextView
@@ -71,6 +72,9 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
     private lateinit var tabChords: TextView
     private lateinit var pageScales: View
     private lateinit var pageChords: View
+    private var playBtn: android.widget.ImageView? = null
+    private var timeLbl: TextView? = null
+    private var scalesShown = false
     private val shapeCards = ArrayList<Pair<Chord, ShapeCard>>()
 
     fun setSong(c: SongChords?, b: SongBeats?) {
@@ -96,6 +100,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         val tabs = LinearLayout(a)
         tabScales = a.button(tr("Scales", "Skalor"), 14f) { showPage(false) }
         tabChords = a.button(tr("Chords", "Ackord"), 14f) { showPage(true) }
+        a.pressable(tabScales); a.pressable(tabChords)
         tabs.addView(tabChords, LinearLayout.LayoutParams(0, a.dp(40), 1f))
         tabs.addView(tabScales, LinearLayout.LayoutParams(0, a.dp(40), 1f).apply { leftMargin = a.dp(8) })
         root.addView(tabs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(10) })
@@ -105,6 +110,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         pages.addView(pageScales)
         pages.addView(pageChords)
         root.addView(pages, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = a.dp(10) })
+        root.addView(transport(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
         d.setContentView(root)
         d.window?.apply {
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
@@ -122,12 +128,38 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         d.show()
     }
 
+    /** Play/pause and ±5 s, so the music can be started and stopped without leaving the sheet. */
+    private fun transport(): View {
+        val row = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
+        timeLbl = a.label("", 13f, a.MUTED, true)
+        row.addView(timeLbl, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        fun add(v: View, w: Int, h: Int) = row.addView(v, LinearLayout.LayoutParams(a.dp(w), a.dp(h)).apply { leftMargin = a.dp(8) })
+        add(a.button("−5", 14f) { a.player.seek(a.player.pos - 5 * a.player.rate) }.apply { background = a.round(a.CARD_HI, 22) }, 52, 44)
+        playBtn = android.widget.ImageView(a).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setPadding(a.dp(13), a.dp(13), a.dp(13), a.dp(13))
+            background = a.round(a.ACCENT, 28)
+            setOnClickListener { a.togglePlay() }
+        }
+        add(playBtn!!, 54, 54)
+        add(a.button("+5", 14f) { a.player.seek(a.player.pos + 5 * a.player.rate) }.apply { background = a.round(a.CARD_HI, 22) }, 52, 44)
+        row.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
+        refreshPlay(a.player.playing)
+        return row
+    }
+
+    fun refreshPlay(playing: Boolean) {
+        playBtn?.setImageDrawable(a.tinted(if (playing) R.drawable.ic_pause else R.drawable.ic_play, Color.parseColor("#1A1D23")))
+    }
+
     private fun showPage(scalesPage: Boolean) {
+        scalesShown = scalesPage
         pageScales.visibility = if (scalesPage) View.VISIBLE else View.GONE
         pageChords.visibility = if (scalesPage) View.GONE else View.VISIBLE
         a.setOn(tabScales, scalesPage)
         a.setOn(tabChords, !scalesPage)
         a.prefs.edit().putBoolean("sheet_scales", scalesPage).apply()
+        if (scalesPage) scaleDirty = true else follow(force = true)
     }
 
     private fun card() = LinearLayout(a).apply {
@@ -234,6 +266,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         numberingBtn.text = numberingName()
         keyShown = null
         effShown = null
+        scaleDirty = true
     }
 
     private fun name(c: Chord?) = Harmony.name(c, Harmony.MIXED)
@@ -291,6 +324,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
 
     private fun showScale() {
         val sc = effective()
+        effShown = sc
         val follow = scales.isNotEmpty() && scales[min(choice, scales.size - 1)].follow
         val k = keyShown
         if (sc == null) {
@@ -337,7 +371,7 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
             val b = a.label(text, 13f, a.TEXT, true).apply {
                 gravity = Gravity.CENTER
                 setPadding(a.dp(14), 0, a.dp(14), 0)
-                setOnClickListener { choice = i; scaleButtons(); effShown = null; showScale() }
+                setOnClickListener { choice = i; scaleButtons(); showScale() }
             }
             a.setOn(b, i == choice)
             b.background = if (i == choice) a.round(a.ACCENT, 16) else a.round(a.CARD_HI, 16)
@@ -345,9 +379,12 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         }
     }
 
-    /** Called about 30 times a second while the sheet is open. */
+    /** Called about 30 times a second while the sheet is open. Only what changed is redrawn,
+     *  and only on the page that shows, so the taps aren't kept waiting. */
     fun tick(now: Double) {
         if (!showing) return
+        val len = a.player.length
+        timeLbl?.text = a.fmt(a.player.pos) + "  /  " + a.fmt(len.toDouble())
         val c = chords ?: return
         val key = c.keyAt(now)
         val cur = c.at(now).first?.chord
@@ -357,22 +394,27 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
             scales = if (key != null) Solo.soloScales(c.chords, key.tonic, key.minor, sv) else emptyList()
             if (choice >= scales.size) choice = 0
             scaleButtons()
-            effShown = null
+            scaleDirty = true
         }
-        if (cur != curChord || effShown == null) {
+        if (cur != curChord) {
             curChord = cur
-            val eff = effective()
-            if (eff != effShown || effShown == null) { effShown = eff; showScale() }
-            else neck.set(neck.scale, Solo.chordTones(cur), neck.names)
             for ((ch, card) in shapeCards) card.setOn(ch == cur, a.ACCENT, a.TEXT, a.CARD_HI, a.LINE)
+            if (!scaleDirty) {
+                val eff = effective()
+                if (eff != effShown) scaleDirty = true
+                else if (scalesShown) neck.set(neck.scale, Solo.chordTones(cur), neck.names)
+            }
         }
-        if (barsView.setNow(now)) follow()
-        else if (barsView.current >= 0) barsView.invalidate()
+        if (scaleDirty && scalesShown) { scaleDirty = false; showScale() }
+        val moved = barsView.setNow(now)
+        if (!scalesShown) { if (moved) follow() else if (barsView.current >= 0) barsView.invalidate() }
     }
 
     /** Keep the bar heard now in sight, with the next row below it. */
-    private fun follow() {
-        if (SystemClock.uptimeMillis() - userScrolled < 5000) return
+    private fun follow(force: Boolean = false) {
+        if (!force && SystemClock.uptimeMillis() - userScrolled < 5000) return
+        if (!showing) return
+        if (barsScroll.height == 0) { barsScroll.post { follow(true) }; return }
         val (top, bottom) = barsView.rowSpan(barsView.current) ?: return
         val h = barsScroll.height
         val y = barsScroll.scrollY

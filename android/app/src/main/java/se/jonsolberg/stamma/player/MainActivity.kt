@@ -37,7 +37,7 @@ import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
-    private val player = Player()
+    internal val player = Player()
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     internal val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
@@ -133,7 +133,7 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    private fun tinted(res: Int, color: Int) = getDrawable(res)!!.mutate().apply { setTint(color) }
+    internal fun tinted(res: Int, color: Int) = getDrawable(res)!!.mutate().apply { setTint(color) }
 
     /** A round button with only an icon. */
     private fun iconButton(res: Int, size: Int = 40, onClick: (View) -> Unit) = ImageView(this).apply {
@@ -318,6 +318,12 @@ class MainActivity : Activity() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            if (chordSheet.showing) {
+                chordSheet.tick(player.pos / player.rate)
+                if (shownPlaying != player.playing) refreshPlay()
+                handler.postDelayed(this, 33)
+                return
+            }
             val len = player.length
             if (!dragging) {
                 timeNow.text = fmt(player.pos)
@@ -325,7 +331,6 @@ class MainActivity : Activity() {
             }
             timeLen.text = fmt(len.toDouble())
             if (chordView.visibility == View.VISIBLE) chordView.tick(player.pos / player.rate)
-            if (chordSheet.showing) chordSheet.tick(player.pos / player.rate)
             if (shownPlaying != player.playing) refreshPlay()
             val lv = player.levels
             meters.forEachIndexed { i, m -> m.set(if (player.playing) lv.getOrElse(i) { 0f } else 0f) }
@@ -333,7 +338,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun fmt(frames: Double): String {
+    internal fun fmt(frames: Double): String {
         val s = (frames / player.rate).toInt().coerceAtLeast(0)
         return "${s / 60}:${"%02d".format(s % 60)}"
     }
@@ -342,7 +347,7 @@ class MainActivity : Activity() {
 
     // ---------------- playing ----------------
 
-    private fun togglePlay() {
+    internal fun togglePlay() {
         if (loaded == null) { openMenuHint(); return }
         player.playing = !player.playing
         refreshPlay()
@@ -353,6 +358,7 @@ class MainActivity : Activity() {
         playBtn.setImageDrawable(tinted(if (player.playing) R.drawable.ic_pause else R.drawable.ic_play, Color.parseColor("#1A1D23")))
         if (player.playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        chordSheet.refreshPlay(player.playing)
         tellTactus()
     }
 
