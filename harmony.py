@@ -348,13 +348,13 @@ def save(folder, result):
     return path
 
 
-def _add_to_zip(folder, path):
-    """The zip saved for the phone next to the song folder gets the chords too."""
+def _add_to_zip(folder, path, name=CHORDS_FILE):
+    """The zip saved for the phone next to the song folder gets the chords (and beats) too."""
     import zipfile
     z = os.path.normpath(folder) + ".zip"
     if not os.path.isfile(z):
         return
-    arc = os.path.basename(os.path.normpath(folder)) + "/" + CHORDS_FILE
+    arc = os.path.basename(os.path.normpath(folder)) + "/" + name
     try:
         with zipfile.ZipFile(z) as zf:
             names = zf.namelist()

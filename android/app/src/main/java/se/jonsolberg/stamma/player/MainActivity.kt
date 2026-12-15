@@ -40,7 +40,11 @@ class MainActivity : Activity() {
     private val player = Player()
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
-    private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+    internal val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+    /** The chord sheet: the chords bar by bar and scales to solo with. */
+    private val chordSheet by lazy { ChordSheet(this, Lang.shown(this) == "sv") { t -> player.seek(t * player.rate) } }
+    private var sheetChords: SongChords? = null
+    private var sheetBeats: SongBeats? = null
 
     private var songs: List<Song> = emptyList()
     private var current = -1
@@ -70,13 +74,13 @@ class MainActivity : Activity() {
     private val soloBtns = ArrayList<TextView>()
 
     // ---------------- colours ----------------
-    private var dark = true
-    private var BG = Color.parseColor("#121418")
-    private var CARD = Color.parseColor("#1C1F25")
-    private var CARD_HI = Color.parseColor("#23272E")
-    private var LINE = Color.parseColor("#2B3038")
-    private var TEXT = Color.parseColor("#ECEEF2")
-    private var MUTED = Color.parseColor("#8C94A2")
+    internal var dark = true
+    internal var BG = Color.parseColor("#121418")
+    internal var CARD = Color.parseColor("#1C1F25")
+    internal var CARD_HI = Color.parseColor("#23272E")
+    internal var LINE = Color.parseColor("#2B3038")
+    internal var TEXT = Color.parseColor("#ECEEF2")
+    internal var MUTED = Color.parseColor("#8C94A2")
 
     /** "" follows the phone, or "dark" / "light". */
     private fun applyTheme() {
@@ -92,7 +96,7 @@ class MainActivity : Activity() {
     }
 
     override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(Lang.wrap(newBase))
-    private val ACCENT = Color.parseColor("#F2A93B")
+    internal val ACCENT = Color.parseColor("#F2A93B")
     private val RED = Color.parseColor("#F06A5D")
 
     private fun partColor(label: String): Int {
@@ -110,19 +114,19 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
+    internal fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
-    private fun round(color: Int, radius: Int = 10, stroke: Int = 0) = GradientDrawable().apply {
+    internal fun round(color: Int, radius: Int = 10, stroke: Int = 0) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()
         if (stroke != 0) setStroke(dp(1), stroke)
     }
 
-    private fun label(text: String, size: Float = 14f, color: Int = TEXT, bold: Boolean = false) = TextView(this).apply {
+    internal fun label(text: String, size: Float = 14f, color: Int = TEXT, bold: Boolean = false) = TextView(this).apply {
         this.text = text; textSize = size; setTextColor(color)
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
-    private fun button(text: String, size: Float = 15f, onClick: () -> Unit) = label(text, size, TEXT, true).apply {
+    internal fun button(text: String, size: Float = 15f, onClick: () -> Unit) = label(text, size, TEXT, true).apply {
         gravity = Gravity.CENTER
         background = round(CARD_HI, 12)
         setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -155,7 +159,7 @@ class MainActivity : Activity() {
         "dark" -> R.drawable.ic_theme_dark; "light" -> R.drawable.ic_theme_light; else -> R.drawable.ic_theme_auto
     }
 
-    private fun setOn(v: TextView, on: Boolean, color: Int = ACCENT) {
+    internal fun setOn(v: TextView, on: Boolean, color: Int = ACCENT) {
         v.background = if (on) round(color, 12) else round(CARD_HI, 12)
         v.setTextColor(if (on) BG else TEXT)
     }
@@ -182,6 +186,9 @@ class MainActivity : Activity() {
         bar.addView(pill(R.drawable.ic_open, getString(R.string.open)) { openMenu(it) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { leftMargin = dp(8) })
         bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(iconButton(R.drawable.ic_sheet) { openSheet() }.apply {
+            contentDescription = getString(R.string.chord_sheet)
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(8) })
         bar.addView(iconButton(themeIcon()) { cycleTheme() }, LinearLayout.LayoutParams(dp(40), dp(40)))
         bar.addView(iconButton(R.drawable.ic_more) { menu(it) }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(8) })
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
@@ -318,6 +325,7 @@ class MainActivity : Activity() {
             }
             timeLen.text = fmt(len.toDouble())
             if (chordView.visibility == View.VISIBLE) chordView.tick(player.pos / player.rate)
+            if (chordSheet.showing) chordSheet.tick(player.pos / player.rate)
             if (shownPlaying != player.playing) refreshPlay()
             val lv = player.levels
             meters.forEachIndexed { i, m -> m.set(if (player.playing) lv.getOrElse(i) { 0f } else 0f) }
@@ -421,7 +429,7 @@ class MainActivity : Activity() {
 
     private val DARK_TEXT = Color.parseColor("#1A1D23")
 
-    private fun pressable(v: View) {
+    internal fun pressable(v: View) {
         val a = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
         v.foreground = a.getDrawable(0); a.recycle()
         v.isClickable = true
@@ -737,6 +745,9 @@ class MainActivity : Activity() {
     private fun loadChords(song: Song, dir: File, tracks: List<Track>, rate: Int) {
         chordsFor = song
         chordView.chords = null
+        sheetChords = null
+        sheetBeats = null
+        chordSheet.setSong(null, null)
         chordView.message = getString(R.string.chords_finding)
         chordView.visibility = View.VISIBLE
         Thread {
@@ -746,6 +757,10 @@ class MainActivity : Activity() {
                 song.chords?.let { u -> contentResolver.openInputStream(u)?.use { found = SongChords.fromJson(it.reader().readText()) } }
             } catch (_: Exception) { }
             if (found == null && cache.exists()) found = SongChords.fromJson(cache.readText())
+            var beats: SongBeats? = null
+            try {  // the beats Stämma found on the PC, for the bars on the chord sheet
+                song.beats?.let { u -> contentResolver.openInputStream(u)?.use { beats = SongBeats.fromJson(it.reader().readText()) } }
+            } catch (_: Exception) { }
             if (found == null) {
                 try {
                     val labels = tracks.map { it.name.lowercase() }
@@ -767,6 +782,9 @@ class MainActivity : Activity() {
                 chordView.message = ""
                 if (result == null || result.chords.none { it.chord != null }) chordView.visibility = View.GONE
                 else chordView.chords = result
+                sheetChords = result
+                sheetBeats = beats
+                chordSheet.setSong(result, beats)
             }
         }.apply { priority = Thread.MIN_PRIORITY }.start()
     }
@@ -928,7 +946,12 @@ class MainActivity : Activity() {
 
     // ---------------- screenshots (debug builds only) ----------------
 
-    /** Makes a made-up album of three songs and shows [shot]: "empty", "mixer" or "songs". */
+    private fun openSheet() {
+        if (sheetChords == null) { toast(getString(R.string.sheet_none)); return }
+        chordSheet.open()
+    }
+
+    /** Makes a made-up album of three songs and shows [shot]: "empty", "mixer", "songs", "sheet" or "scales". */
     private fun demo(shot: String) {
         if (shot == "empty") { showEmpty(); return }
         val album = File(filesDir, "demo/The Demo Band – First Light").apply { deleteRecursively(); mkdirs() }
@@ -940,11 +963,17 @@ class MainActivity : Activity() {
             val prog = listOf(Chord(0, ""), Chord(7, ""), Chord(9, "m"), Chord(5, ""))
             val segs = (0 until (60 / bar).toInt() / 4 * 4 - 3).map { i -> ChordSeg(i * bar, (i + 1) * bar, prog[i % 4]) }
             val json = File(dir, Library.CHORDS).apply { writeText(SongChords(segs, Harmony.findKeys(segs), true).toJson()) }
+            val beatJson = File(dir, Library.BEATS).apply {
+                val n = (60.0 * bpm / 60).toInt()
+                val bt = (0 until n).map { it * 60.0 / bpm }
+                writeText(org.json.JSONObject().put("version", 1).put("beats", org.json.JSONArray(bt))
+                    .put("downbeats", org.json.JSONArray(bt.filterIndexed { i, _ -> i % 4 == 0 })).toString())
+            }
             Song("$title $bpm BPM", parts.mapIndexed { i, p ->
                 val f = File(dir, "%02d %s %d BPM.wav".format(i + 1, p, bpm))
                 demoWav(f, i, bpm)
                 Part(f.name, Uri.fromFile(f))
-            }, Uri.fromFile(json))
+            }, Uri.fromFile(json), Uri.fromFile(beatJson))
         }
         songs = list
         player.onEnd = null
@@ -959,6 +988,10 @@ class MainActivity : Activity() {
             setSpeed(0.9f)
             refreshLoop()
             if (shot == "songs") chooseSong() else { player.playing = true; refreshPlay() }
+            if (shot == "sheet" || shot == "scales") {
+                prefs.edit().putBoolean("sheet_scales", shot == "scales").apply()
+                handler.postDelayed({ openSheet() }, 2500)
+            }
         }
         afterLoad = after
         loadSong(0, false)

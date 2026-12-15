@@ -30,4 +30,6 @@
     <string name="loop_title">Repeat a part</string>
     <string name="loop_explain">1. Play the song and tap Loop start where the part begins.\n2. Tap Loop end where it ends. The part now repeats until you stop.\n3. Repeat turns the repeating off and on. Long-press it to clear the loop.\n\nTip: slow it down with − and + and mute your own instrument.</string>
     <string name="chords_finding">Finding the chords…</string>
+    <string name="chord_sheet">Chord sheet</string>
+    <string name="sheet_none">The chord sheet opens when a song with chords is playing.</string>
 </resources>

@@ -14,7 +14,7 @@ adb shell cmd uimode night yes
 sleep 45
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
 mkdir -p docs
-for shot in mixer songs empty; do
+for shot in mixer songs empty sheet scales; do
   adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot $shot
   sleep 75
   adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null

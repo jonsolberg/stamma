@@ -30,4 +30,6 @@
     <string name="loop_title">Upprepa ett parti</string>
     <string name="loop_explain">1. Spela låten och tryck Loopstart där partiet börjar.\n2. Tryck Loopslut där det slutar. Partiet upprepas nu tills du stoppar.\n3. Upprepa slår av och på upprepningen. Håll inne för att ta bort loopen.\n\nTips: sakta ner med − och + och tysta ditt eget instrument.</string>
     <string name="chords_finding">Letar efter ackorden…</string>
+    <string name="chord_sheet">Ackordblad</string>
+    <string name="sheet_none">Ackordbladet öppnas när en låt med ackord spelas.</string>
 </resources>

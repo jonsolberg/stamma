@@ -221,6 +221,11 @@ def save(folder, beats_s, downs_s, model):
         json.dump({"version": VERSION, "model": "Beat This! " + model,
                    "beats": [round(float(t), 4) for t in beats_s],
                    "downbeats": [round(float(t), 4) for t in downs_s]}, f)
+    try:  # the phone's zip gets them too, for the bars on Stämma Player's chord sheet
+        import harmony
+        harmony._add_to_zip(folder, os.path.join(folder, BEATS_FILE), BEATS_FILE)
+    except Exception:
+        pass
 
 
 # -- beat grids for the click -----------------------------------------------------------------
