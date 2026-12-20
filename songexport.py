@@ -70,13 +70,29 @@ def lead_from(timeline, sr, beats, meter, key, title, artist, bpm=None, vocals=N
 PARTS_FILE = "parts.json"
 
 
-def save_parts(folder, lead):
-    """The parts the export used (found, or corrected by hand) in the song's folder, so the chord
-    sheet shows the same: [[start s, kind, number]]."""
-    data = {"version": 1, "parts": [[round(lead.bars[s_[0]][0], 3), s_[2], s_[3]]
+def save_parts(folder, lead, source=""):
+    """The parts the export used in the song's folder, so the chord sheet shows the same:
+    [[start s, kind, number]], and where they came from: "hand" (corrected in the export),
+    "named" (the lyrics name them), "lyrics", "ai" or "chords"."""
+    data = {"version": 1, "from": source, "parts": [[round(lead.bars[s_[0]][0], 3), s_[2], s_[3]]
                                      for s_ in lead.sections if s_[0] < len(lead.bars)]}
     with open(os.path.join(folder, PARTS_FILE), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
+
+
+def parts_source(folder):
+    """Where the parts saved with the song came from (see save_parts); "" if not said."""
+    try:
+        with open(os.path.join(folder, PARTS_FILE), encoding="utf-8") as f:
+            return str(json.load(f).get("from", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def firm_parts(folder):
+    """Parts saved with the song that nothing found later should replace: corrected by hand,
+    or named in the lyrics."""
+    return parts_source(folder) in ("hand", "named")
 
 
 def load_parts(folder):

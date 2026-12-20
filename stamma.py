@@ -943,6 +943,7 @@ class ExportDialog(QDialog):
         for sec in sorted(secs, key=lambda x: x[0]):
             self._part_row(sec[2], sec[0] + 1, nb)
         self._part_lengths()
+        self._filled = [r[:2] for r in self._rows()]  # to tell later whether they were corrected by hand
 
     def _part_row(self, kind, first, nb):
         r = self.parts.rowCount()
@@ -1075,6 +1076,8 @@ class ExportDialog(QDialog):
         secs = songexport.lyric_sections(self.lead, named_only=getattr(self.lead, "parts_from", "") == "ai")
         if secs:
             self.lead.sections = secs
+            named = sum(1 for _, w in lines if w and songexport.marker(w)) >= 2
+            self.lead.parts_from = "named" if named else "lyrics"
             self.issues = songexport.check_chords(self.lead)
             self._fill()
             self._fill_parts()
@@ -1139,7 +1142,9 @@ class ExportDialog(QDialog):
         self.settings["export_lyrics"] = self.lyrics_box.isChecked()
         if made and self.song_dir and os.path.isdir(self.song_dir):
             try:  # the chord sheet shows the same parts from now on
-                songexport.save_parts(self.song_dir, lead)
+                hand = [r[:2] for r in self._rows()] != getattr(self, "_filled", None)
+                songexport.save_parts(self.song_dir, lead,
+                                      "hand" if hand else getattr(lead, "parts_from", ""))
             except OSError:
                 E.log(traceback.format_exc())
         msg = QMessageBox(self)
@@ -3273,11 +3278,15 @@ class ChordSheet(QWidget):
         if not paths or not song_bars:
             return None
         folder = os.path.dirname(paths[0])
-        saved = songexport.load_parts(folder)  # the export's, perhaps corrected by hand
-        self.parts_from = "saved"
+        saved, self.parts_from = None, "saved"
+        if songexport.firm_parts(folder):  # corrected by hand in the export, or named in the lyrics
+            saved = songexport.load_parts(folder)
         if not saved:
             saved = songform.load(folder)  # found from the sound with AI
             self.parts_from = "ai"
+        if not saved:
+            saved = songexport.load_parts(folder)  # as an earlier export found them
+            self.parts_from = "saved"
         if not saved:
             return None
         starts = [a / E.SR for a, _, _ in song_bars]
@@ -4415,7 +4424,7 @@ class MainWindow(QWidget):
         """The parts of a saved song (verse, chorus, bridge …) found from its sound with AI, in
         the build for graphics cards – once, then kept in its folder as form.json."""
         folder = getattr(song, "folder", None)
-        if not folder or songform.load(folder) or songexport.load_parts(folder) or not songform.available():
+        if not folder or songform.load(folder) or songexport.firm_parts(folder) or not songform.available():
             return
 
         def run():
@@ -4980,6 +4989,9 @@ QToolTip {{ background: {CARD_HI}; color: {TEXT}; border: 1px solid {LINE_HI}; }
 
 
 def main():
+    for name in ("stdout", "stderr"):  # the windowed app has no console: progress bars and
+        if getattr(sys, name) is None:  # prints of the libraries go nowhere instead of failing
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
     if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
         return selftest(sys.argv[2])
     if sys.platform == "win32":

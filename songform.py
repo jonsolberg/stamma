@@ -141,6 +141,7 @@ def download(progress=None):
         return model_dir()
     if progress:
         progress("Downloading the model for the song's parts (2.7 GB, only once) …")
+    os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")  # no console to draw them in
     from huggingface_hub import snapshot_download
     return snapshot_download(REPO, local_dir=model_dir(),
                              ignore_patterns=["SongFormer.pt", "SongFormer.safetensors", "*.png", "*.md"])
