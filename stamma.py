@@ -2473,14 +2473,18 @@ class SheetView(QWidget):
 
 
 class ShapeGrid(QWidget):
-    """The chord cards in columns: as many to a column as the height takes, then another column."""
+    """The chord cards in columns: as many to a column as the height takes, then another column,
+    but never more than half the sheet's width – the bars keep the room. Cards that don't fit
+    then go further down, and the cards scroll (the grid sits in a scroll area)."""
     CW, CH, GAP = 132, 124, 6
 
     def __init__(self):
         super().__init__()
         self.cards = []
         self.min_cols = 1  # columns are added as needed, not taken away again during a song
-        self.setFixedWidth(self.CW)
+        self.max_w = 10000  # set by the sheet: the most room the cards may take
+        self.view_h = 400   # the height there is to show them in
+        self.scroll = None
 
     def set_cards(self, cards):
         self.cards = cards
@@ -2489,25 +2493,28 @@ class ShapeGrid(QWidget):
             c.show()
         self._place()
 
-    def resizeEvent(self, ev):
-        super().resizeEvent(ev)
-        if ev.oldSize().height() != ev.size().height():  # the window was made taller or lower
-            self.min_cols = 1
-        self._place()
+    def set_room(self, max_w, view_h):
+        if (max_w, view_h) != (self.max_w, self.view_h):
+            if view_h != self.view_h:
+                self.min_cols = 1
+            self.max_w, self.view_h = max_w, view_h
+            self._place()
 
     def _place(self):
         n = len(self.cards)
-        per = max(1, (self.height() + self.GAP) // (self.CH + self.GAP))
-        cols = max(1, -(-n // per), self.min_cols)
+        per = max(1, (self.view_h + self.GAP) // (self.CH + self.GAP))
+        most = max(1, (self.max_w + self.GAP) // (self.CW + self.GAP))
+        cols = min(max(1, -(-n // per), self.min_cols), most)
         self.min_cols = cols
-        per = -(-n // cols) if n else per  # spread evenly over the columns
+        per = max(1, -(-n // cols)) if n else per  # spread evenly over the columns
         w = cols * self.CW + (cols - 1) * self.GAP
-        if self.width() != w:
-            self.setFixedWidth(w)
-        ch = min(self.CH, (self.height() - (per - 1) * self.GAP) // per) if n else self.CH
+        h = per * self.CH + (per - 1) * self.GAP
+        self.setFixedSize(w, max(h, 10))
+        if self.scroll is not None:
+            self.scroll.setFixedWidth(w + (12 if h > self.view_h else 0))
         for i, c in enumerate(self.cards):
             col, row = divmod(i, per)
-            c.setGeometry(col * (self.CW + self.GAP), row * (ch + self.GAP), self.CW, ch)
+            c.setGeometry(col * (self.CW + self.GAP), row * (self.CH + self.GAP), self.CW, self.CH)
 
 
 class ChordSheet(QWidget):
@@ -2679,7 +2686,16 @@ class ChordSheet(QWidget):
         body.addWidget(self.scroll, 1)
         # the song's chords as guitar shapes, top to bottom in the order they first come
         self.shapes = ShapeGrid()
-        body.addWidget(self.shapes)
+        self.shapes_scroll = QScrollArea()
+        self.shapes_scroll.setWidget(self.shapes)
+        self.shapes_scroll.setWidgetResizable(False)
+        self.shapes_scroll.setFrameShape(QFrame.NoFrame)
+        self.shapes_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.shapes_scroll.setStyleSheet("QScrollArea { background: transparent; } "
+                                         "QScrollArea > QWidget > QWidget { background: transparent; }")
+        self.shapes.scroll = self.shapes_scroll
+        self.shapes_scroll.installEventFilter(self)  # its height decides how many cards to a column
+        body.addWidget(self.shapes_scroll)
         cl.addLayout(body, 1)
         self.cards = []      # (chord, frame, name label)
         self._cards_mode = None  # guitar, piano or both, as the cards were made
@@ -2700,6 +2716,15 @@ class ChordSheet(QWidget):
 
     def label(self, chord):
         return self.panel.label(chord, self.spell, self.key)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._shape_room()
+
+    def _shape_room(self):
+        """The cards may take at most half the sheet's width; the bars keep the rest."""
+        if hasattr(self, "shapes_scroll"):
+            self.shapes.set_room(max(self.shapes.CW, int(self.width() * 0.5)), self.shapes_scroll.height())
 
     def instrument_changed(self):
         """Guitar, piano or both was chosen in the main window: the cards again."""
@@ -2729,8 +2754,7 @@ class ChordSheet(QWidget):
         self._cards_mode = mode
         self.shapes.CH = {"guitar": 124, "piano": 112, "both": 204}[mode]
         self.shapes.CW = 132 if mode == "guitar" else 180
-        self.shapes.setFixedWidth(self.shapes.CW * max(1, self.shapes.min_cols)
-                                  + self.shapes.GAP * (max(1, self.shapes.min_cols) - 1))
+        self.shapes.min_cols = 1
         for _, fr, _ in self.cards:
             fr.deleteLater()
         self.cards = []
@@ -2794,6 +2818,10 @@ class ChordSheet(QWidget):
         self._user_scrolled = time.monotonic()  # leave the scrolling to the user for a while
 
     def eventFilter(self, obj, ev):
+        if obj is getattr(self, "shapes_scroll", None):
+            if ev.type() == QEvent.Resize:  # its height decides how many cards to a column
+                self._shape_room()
+            return False
         if ev.type() == QEvent.Wheel:  # the user scrolls the sheet
             self._scrolled()
         return False
