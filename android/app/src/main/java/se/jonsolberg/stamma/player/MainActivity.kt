@@ -296,7 +296,10 @@ class MainActivity : Activity() {
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
         player.onEnd = { handler.post { refreshPlay() } }
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) demo(intent.getStringExtra("shot") ?: "mixer")
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) {
+            intent.getStringExtra("instrument")?.let { prefs.edit().putString("chord_instrument", it).apply(); chordView.instrument = it }
+            demo(intent.getStringExtra("shot") ?: "mixer")
+        }
         else { restore(); handleIntent(intent) }
         handler.post(ticker)
     }

@@ -20,6 +20,15 @@ for shot in mixer songs empty sheet scales; do
   adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
   adb exec-out screencap -p > docs/android-$shot.png
 done
+# the piano: guitar and piano shapes on the main screen and the chord sheet
+adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot sheet --es instrument both
+sleep 75
+adb exec-out screencap -p > docs/android-piano.png
+adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot mixer --es instrument piano
+sleep 75
+adb exec-out screencap -p > docs/android-piano-main.png
+adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot mixer --es instrument guitar
+sleep 20
 # switching pages on the chord sheet must be quick: tap Scales, then Chords, a second apart
 adb shell am start -S -W -n $PKG/.MainActivity --ez demo true --es shot sheet
 sleep 60
