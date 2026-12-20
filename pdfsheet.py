@@ -219,7 +219,7 @@ class Sheet:
                 continue
             t0 = l.bars[b0][0]
             t1 = l.bars[min(b0 + nb, len(l.bars)) - 1][1]
-            sung = [ln for ln in lines if t0 - 0.3 <= ln[0] < t1 - 0.3]
+            sung = [ln for ln in lines if t0 - SE.pickup(l) <= ln[0] < t1 - SE.pickup(l)]
             self.need(48)
             self.y += 4 + self.text(M, self.y + 4, harmony.section_name(sec), 11.5, ACCENT, bold=True)
             if sung:

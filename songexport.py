@@ -189,6 +189,14 @@ def lyric_lines(lead):
     return out
 
 
+def pickup(lead):
+    """How long before a bar line a sung line may start and still belong to the part after it:
+    a beat and a half (a line often starts on the last beat of the bar before)."""
+    if not lead.bars:
+        return 0.3
+    return 1.5 * (lead.bars[0][1] - lead.bars[0][0]) / max(1, lead.meter)
+
+
 def chord_changes(lead):
     """[(time s, chord)] where the chords change."""
     out = []
@@ -357,7 +365,7 @@ def to_chordpro(lead):
         label = harmony.section_name(sec)
         env = tag.get(sec[2])
         out.append(f"{{start_of_{env}: {label}}}" if env else f"{{comment: {label}}}")
-        sung = [ln for ln in lines if t0 - 0.3 <= ln[0] < t1 - 0.3]
+        sung = [ln for ln in lines if t0 - pickup(lead) <= ln[0] < t1 - pickup(lead)]
         if sung:
             for t, e, w in sung:
                 cur = None
@@ -642,11 +650,17 @@ def _chorus_by_lines(lead, lines, bar_at):
         for k in range(bl[0], bl[1]):
             kind[k] = "Chorus"
     for g in groups:
-        if g is best or len(g) >= 2:
+        if g is best:
             continue
-        bl = g[0]
-        kind_here = "Outro" if bl[1] >= m - 1 else "Bridge"
-        for k in range(bl[0], bl[1]):
+        # lines repeated in one place only (no chorus between them), with the lines among them:
+        # one part – the outro when the song ends there, else the bridge
+        a_, b_ = min(bl[0] for bl in g), max(bl[1] for bl in g)
+        if len(g) >= 2 and any(kind[k] == "Chorus" for k in range(a_, b_)):
+            continue
+        while b_ < m and kind[b_] != "Chorus" and n[b_] and any(n[b_] == n[k] for k in range(a_, b_)):
+            b_ += 1
+        kind_here = "Outro" if all(kind[k] != "Chorus" for k in range(b_, m)) and m - b_ <= 2 else "Bridge"
+        for k in range(a_, b_):
             if kind[k] != "Chorus":
                 kind[k] = kind_here
     # verse lines over chords heard nowhere else: the bridge
@@ -663,6 +677,11 @@ def _chorus_by_lines(lead, lines, bar_at):
         b1 = bar_at(lines[b_][0]) if b_ < m else min(nb, bar_at(lines[-1][0]) + 2)
         return set(harmony.basic(c) for i in range(b0, max(b0 + 1, b1)) if i < nb
                    for c, _, _ in lead.bars[i][2] if c is not None)
+    # two lines or fewer between a bridge and what follows: the end of the bridge
+    for k in range(1, len(runs)):
+        r = runs[k]
+        if r[2] == "Verse" and r[1] - r[0] <= 2 and runs[k - 1][2] in ("Bridge", "Outro"):
+            r[2] = runs[k - 1][2]
     for r in runs:
         if r[2] == "Verse" and 0 < runs.index(r) < len(runs) - 1:
             mine = chords(r[0], r[1])
