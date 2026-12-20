@@ -16,8 +16,10 @@
 
 - **Listen** to Spotify, YouTube or any app and hear it split as it plays (3–8 seconds behind, as the AI listens ahead)
 - **Mixer:** volume, on/off and solo per part; split vocals into lead/backing and guitar into left/centre/right
-- **Chords:** found with AI as the music arrives, so they show before you hear them – the chord now and next, its guitar shape, the key, the circle of fifths and the bars. **Chords** turns it on or off
-- **Chord sheet:** the song bar by bar with its chord shapes, and scales to solo with on the guitar neck
+- **Chords:** found with AI as the music arrives, so they show before you hear them – the chord now and next, its guitar or piano shape, the key, the circle of fifths and the bars. **Chords** turns it on or off
+- **Chord sheet:** the song bar by bar with its parts (verse, chorus …) and chord shapes, and scales to solo with on the guitar neck
+- **Export** a song as a PDF lead sheet with the lyrics, MusicXML, Guitar Pro or ChordPro – the chords are checked first
+- **Voice** that says the next chord and counts down to it, in English or Swedish
 - **Click** that follows the band, or tap or type a BPM
 - **Record** each song as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig; **Auto** records a whole set
 - **Split a music file** without playing it
@@ -57,6 +59,7 @@ With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/ta
 | **On / Off**, **Solo**, fader | Turn a part on or off, hear only it, set its volume (double-click: 100 %) |
 | **Split guitar / vocals** | Guitar L, C, R or Lead and Backing vocals – works best when the lead is in the centre |
 | **Click** | *Auto tempo* finds the beat; type a BPM, **Tap** or use **½×** / **2×** |
+| **Voice** | Says the next chord before it comes; female or male, English or Swedish, *Quiet*, *Normal* or *Chatty* |
 | **Chords** | Click a chord in a saved song to play from there. **I – IV – V** shows numbers in the key. **Sheet** shows the chords bar by bar and scales to solo with on the guitar neck. **Simplify** shows plain chords, without the quick ones in between. Saved with the song in `chords.json` |
 | **Original** | The unprocessed music |
 | **Record** | Name it and choose what to keep when you stop. Saved in *Music\\Stämma* |
@@ -64,7 +67,7 @@ With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/ta
 | **Delay** | 3, 5, 8 or 15 s – shorter needs a faster computer; longer shows the chords earlier |
 | **Quality** | High: a little less bleed, for the graphics card version |
 
-**Keyboard:** `1`–`9` channels · `Shift`+number solo · `A` all · `G` / `V` split guitar / vocals · `C` click · `K` chords · `T` tap · `O` original · `R` record · `Space` start/stop
+**Keyboard:** `1`–`9` channels · `Shift`+number solo · `A` all · `G` / `V` split guitar / vocals · `C` click · `K` chords · `T` tap · `O` original · `R` record · `Space` start/stop · `F1` help
 
 ## Troubleshooting
 
