@@ -89,6 +89,15 @@ def same_chords(chords, a1, b1, a2, b2):
     return sum(min(d1.get(k, 0), d2.get(k, 0)) for k in set(d1) | set(d2)) >= 0.3
 
 
+def save(folder, parts, raw):
+    path = os.path.join(folder, FORM_FILE)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "model": "SongFormer (ASLP-lab)",
+                   "parts": [[round(t, 3), k, n] for t, k, n in parts],
+                   "segments": [[round(a, 3), round(b, 3), lab] for a, b, lab in raw]}, f, ensure_ascii=False)
+    os.replace(path + ".tmp", path)
+
+
 def to_parts(segments, chords=None):
     """The model's segments as the song's parts: [(start s, kind, number)]. Silence goes, and two
     pieces of the same kind in a row are one part (a long verse, a double chorus) – unless the
