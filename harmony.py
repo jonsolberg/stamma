@@ -895,6 +895,48 @@ def chord_tones(chord):
     return out
 
 
+def piano_voicing(chord, prev=None):
+    """(root, suffix, bass) -> a simple piano voicing as MIDI notes, low to high: the bass (the root,
+    or a slash chord's bass) in the left hand between C3 and B3, and the chord in the right hand in
+    close position around middle C. With prev (the voicing before), the right hand takes the
+    inversion that moves least from it, as a pianist would; else the one nearest F♯4.
+    Ninths and up leave out the fifth, so the right hand keeps to four notes."""
+    if chord is None:
+        return None
+    r, sfx, b = chord
+    fam = SUFFIX_FAMILY.get(sfx, "M")
+    iv = list(_TONES.get(sfx, (0, 3, 7) if fam == "m" else (0, 3, 6) if fam == "d" else (0, 4, 7)))
+    if len(iv) > 4 and 7 in iv:
+        iv.remove(7)
+    pcs = []
+    for i in iv:  # the root first, then the rest as written (the 9th, 11th or 13th up top)
+        pc = (r + i) % 12
+        if pc not in pcs:
+            pcs.append(pc)
+    bass = 48 + ((b if b is not None else r) % 12)
+    best = None
+    for k in range(len(pcs)):  # each inversion, its lowest note from G3 to E4
+        order = pcs[k:] + pcs[:k]
+        for low in range(55, 65):
+            if low % 12 != order[0]:
+                continue
+            notes = [low]
+            for pc in order[1:]:
+                n = notes[-1] + 1
+                while n % 12 != pc:
+                    n += 1
+                notes.append(n)
+            if prev:
+                rh = prev[1:] if len(prev) > 1 else prev
+                cost = sum(min(abs(n - m) for m in rh) for n in notes) + abs(len(notes) - len(rh))
+            else:
+                cost = abs(sum(notes) / len(notes) - 66)
+            cost += max(0, notes[-1] - 77) * 3  # not too high
+            if best is None or cost < best[0]:
+                best = (cost, notes)
+    return [bass] + best[1]
+
+
 def is_blues(timeline, tonic):
     """Dominant 7th chords on I, IV and V for much of the song: a blues (or blues rock)."""
     total = dom = home = 0.0

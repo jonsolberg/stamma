@@ -1297,6 +1297,77 @@ class ChordShape(QWidget):
         p.end()
 
 
+class PianoKeys(QWidget):
+    """A small keyboard, C3 to E5, with a piano voicing of the chord: the left hand's bass note
+    blue, the right hand's chord orange. Each chord's voicing moves as little as it can from the
+    one before, as a pianist would play them one after another."""
+    LOW, HIGH = 48, 76  # C3 … E5
+    W, H = 128, 64
+
+    def __init__(self):
+        super().__init__()
+        self.notes = None
+        self.chord = None
+        self.setFixedSize(self.W, self.H)
+
+    def set_chord(self, chord, follow=True):
+        if chord == self.chord:
+            return
+        self.chord = chord
+        notes = harmony.piano_voicing(chord, self.notes if follow else None)
+        if notes != self.notes:
+            self.notes = notes
+            names = "CDEFGAB"
+            sp = harmony.MIXED
+            self.setToolTip("" if not notes else
+                            "Piano: left hand " + sp[notes[0] % 12] + str(notes[0] // 12 - 1) +
+                            ", right hand " + " ".join(sp[n % 12] + str(n // 12 - 1) for n in notes[1:]))
+            self.update()
+
+    @staticmethod
+    def _white(n):
+        return n % 12 in (0, 2, 4, 5, 7, 9, 11)
+
+    def _layout(self):
+        whites = [n for n in range(self.LOW, self.HIGH + 1) if self._white(n)]
+        kw = (self.W - 2) / len(whites)
+        top, h = 2.0, self.H - 4.0
+        rects = {}
+        for i, n in enumerate(whites):
+            rects[n] = QRectF(1 + i * kw, top, kw, h)
+        for n in range(self.LOW, self.HIGH + 1):
+            if not self._white(n):
+                left = rects[n - 1]
+                rects[n] = QRectF(left.right() - kw * 0.32, top, kw * 0.64, h * 0.6)
+        return rects, kw
+
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        rects, kw = self._layout()
+        on = set(self.notes[1:]) if self.notes else set()
+        bass = self.notes[0] if self.notes else None
+        for n, r in rects.items():
+            if self._white(n):
+                p.setPen(QPen(QColor("#9AA0AA"), 0.8))
+                p.setBrush(QColor("#D9DCE2"))
+                p.drawRoundedRect(r, 2, 2)
+        for n, r in rects.items():
+            if not self._white(n):
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#1A1D23"))
+                p.drawRoundedRect(r, 1.5, 1.5)
+        rad = kw * 0.4
+        for n in list(on) + ([bass] if bass is not None else []):
+            if n not in rects:
+                continue
+            r = rects[n]
+            y = r.bottom() - rad - 3 if self._white(n) else r.bottom() - rad - 2
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#5AA9F0" if n == bass else ACCENT))
+            p.drawEllipse(QPointF(r.center().x(), y), rad, rad)
+
+
 class FifthsCircle(QWidget):
     """The circle of fifths: major chords outside, their relative minors inside. The chords
     of the key are lit (the key's own chord brightest), the chord heard now is ringed."""
@@ -1454,7 +1525,9 @@ class FifthsCircle(QWidget):
 class ChordPanel(QFrame):
     """The chord heard now, the next one, the key, and the chords along time."""
 
-    def __init__(self, engine, numbers=False, simple=False, pos_numbering="root"):
+    INSTRUMENTS = {"guitar": "Guitar", "piano": "Piano", "both": "Guitar + piano"}
+
+    def __init__(self, engine, numbers=False, simple=False, pos_numbering="root", instrument="guitar"):
         super().__init__()
         self.setObjectName("panel")
         self.engine = engine
@@ -1472,10 +1545,12 @@ class ChordPanel(QFrame):
         self.key = QLabel()
         self.key.setObjectName("value")
         self.shape = ChordShape()
+        self.piano = PianoKeys()
         left.addWidget(self.now)
         under = QHBoxLayout()  # the guitar shape, with what comes next and the key beside it
         under.setSpacing(12)
         under.addWidget(self.shape, 0, Qt.AlignTop)
+        under.addWidget(self.piano, 0, Qt.AlignTop)
         texts = QVBoxLayout()
         texts.setSpacing(2)
         texts.addWidget(self.next)
@@ -1491,7 +1566,7 @@ class ChordPanel(QFrame):
         left.addStretch()
         # a fixed width, so the chord lane beside it never moves or changes scale as the
         # names change length (that made it jump at every chord change)
-        holder = QWidget()
+        holder = self.holder = QWidget()
         holder.setLayout(left)
         holder.setFixedWidth(250)
         left.setContentsMargins(0, 0, 0, 0)
@@ -1527,6 +1602,11 @@ class ChordPanel(QFrame):
                                "chords in between")
         self.simple.toggled.connect(self._simple_changed)
         side.addWidget(self.simple)
+        self.instr_btn = QPushButton()
+        self.instr_btn.setCursor(Qt.PointingHandCursor)
+        self.instr_btn.setToolTip("The chord shapes for guitar, piano or both – click to change")
+        self.instr_btn.clicked.connect(self._next_instrument)
+        side.addWidget(self.instr_btn)
         side.addStretch()
         self._simple_cache = (None, None)
         self.pos_numbering = pos_numbering  # how the chord sheet names scale positions
@@ -1535,6 +1615,23 @@ class ChordPanel(QFrame):
         self.circle = FifthsCircle(self)
         lay.addWidget(self.circle, 0, Qt.AlignVCenter)
         lay.addLayout(side)
+        self.set_instrument(instrument if instrument in self.INSTRUMENTS else "guitar")
+
+    def set_instrument(self, mode):
+        """Guitar, piano or both: which chord shapes show, here and on the chord sheet."""
+        self.instrument = mode
+        self.instr_btn.setText(self.INSTRUMENTS[mode])
+        self.shape.setVisible(mode != "piano")
+        self.piano.setVisible(mode != "guitar")
+        # both shapes side by side need more room; the width stays fixed per choice, so the
+        # chord lane beside it doesn't jump at chord changes
+        self.holder.setFixedWidth(390 if mode == "both" else 250)
+        if self.sheet is not None:
+            self.sheet.instrument_changed()
+
+    def _next_instrument(self):
+        order = list(self.INSTRUMENTS)
+        self.set_instrument(order[(order.index(self.instrument) + 1) % len(order)])
 
     def spelling(self, st):
         key = st.get("key") if st else None
@@ -1608,6 +1705,7 @@ class ChordPanel(QFrame):
         self.lane.update()
         if st is None:
             self.shape.set_chord(None)
+            self.piano.set_chord(None)
             self.circle.set(None, None, harmony.MIXED)
             self.now.setText("–")
             self.next.setText("Press Start, or open a saved song")
@@ -1619,6 +1717,8 @@ class ChordPanel(QFrame):
         cur, nxt = harmony.chord_at(st["timeline"], st["now"]) if st["now"] is not None else (None, None)
         self.now.setText(self.label(cur[2], spell, key) if cur else "–")
         self.shape.set_chord(cur[2] if cur else None)
+        if self.piano.isVisible():
+            self.piano.set_chord(cur[2] if cur else None)
         self.circle.set(key, cur[2] if cur else None, spell)
         if self.message and e.file_mode:
             self.next.setText(self.message)
@@ -2317,6 +2417,8 @@ class ChordSheet(QWidget):
         body.addWidget(self.shapes)
         cl.addLayout(body, 1)
         self.cards = []      # (chord, frame, name label)
+        self._cards_mode = None  # guitar, piano or both, as the cards were made
+        self._shape_chords = []
         self._fresh_shapes = True
         self._marked = None
         self._pos_shown = None
@@ -2334,7 +2436,14 @@ class ChordSheet(QWidget):
     def label(self, chord):
         return self.panel.label(chord, self.spell, self.key)
 
+    def instrument_changed(self):
+        """Guitar, piano or both was chosen in the main window: the cards again."""
+        self._fresh_shapes = True
+        self.shapes.min_cols = 1
+        self._set_shapes(self._shape_chords)
+
     def _set_shapes(self, chords):
+        self._shape_chords = list(chords)
         """One card per guitar shape of the song: its name(s) and the shape. Chords played with
         the same shape (D and D/F♯ here) share a card."""
         # within a song the cards only grow: a chord found once keeps its card (re-reading the
@@ -2343,14 +2452,17 @@ class ChordSheet(QWidget):
         known = [c for cs, _, _ in self.cards for c in cs] if not self._fresh_shapes else []
         self._fresh_shapes = False
         chords = known + [c for c in chords if c not in known]
-        groups = {}  # shape -> chords, in the order they first come
+        mode = self.panel.instrument
+        groups = {}  # shape -> chords, in the order they first come (on the piano, each chord its own)
         for c in chords:
-            shape = harmony.guitar_shape(c)
+            shape = harmony.guitar_shape(c) if mode == "guitar" else None
             key = ("shape", tuple(shape[0]), shape[1]) if shape else ("chord", c)
             groups.setdefault(key, []).append(c)
         sig = [(tuple(cs), "  ·  ".join(self.label(c) for c in cs)) for cs in groups.values()]
-        if sig == [(tuple(cs), n.text()) for cs, _, n in self.cards]:
+        if sig == [(tuple(cs), n.text()) for cs, _, n in self.cards] and mode == self._cards_mode:
             return
+        self._cards_mode = mode
+        self.shapes.CH = {"guitar": 124, "piano": 110, "both": 196}[mode]
         for _, fr, _ in self.cards:
             fr.deleteLater()
         self.cards = []
@@ -2363,16 +2475,24 @@ class ChordSheet(QWidget):
             name = QLabel(text)
             name.setStyleSheet("font-size: 16px; font-weight: 700; background: transparent; border: none;")
             v.addWidget(name)
-            shape = ChordShape()
-            shape.set_chord(cs[0])
-            shape.setStyleSheet("background: transparent; border: none;")
-            if shape.shape is None:
-                shape.hide()
-                none = QLabel("no shape")
-                none.setObjectName("status")
-                none.setStyleSheet("background: transparent; border: none;")
-                v.addWidget(none)
-            v.addWidget(shape, 0, Qt.AlignLeft)
+            if mode != "piano":
+                shape = ChordShape()
+                shape.set_chord(cs[0])
+                shape.setStyleSheet("background: transparent; border: none;")
+                if shape.shape is None:
+                    shape.hide()
+                    none = QLabel("no shape")
+                    none.setObjectName("status")
+                    none.setStyleSheet("background: transparent; border: none;")
+                    v.addWidget(none)
+                v.addWidget(shape, 0, Qt.AlignLeft)
+            if mode != "guitar":
+                keys = PianoKeys()
+                keys.set_chord(cs[0], follow=False)
+                keys.setFixedSize(112, 56)
+                keys.setStyleSheet("background: transparent; border: none;")
+                v.addWidget(keys, 0, Qt.AlignLeft)
+            v.addStretch()
             self._card_style(fr, name, False)
             self.cards.append((cs, fr, name))
         self.shapes.set_cards([fr for _, fr, _ in self.cards])
@@ -2928,7 +3048,8 @@ class MainWindow(QWidget):
         root.addLayout(quick)
         self.chord_panel = ChordPanel(self.engine, bool(self.settings.get("chord_numbers", False)),
                                       bool(self.settings.get("chord_simple", False)),
-                                      self.settings.get("pos_numbering", "root"))
+                                      self.settings.get("pos_numbering", "root"),
+                                      self.settings.get("chord_instrument", "guitar"))
         self.chord_panel.now_playing = self.now_playing  # the chord sheet starts over when the song changes
         self.chord_panel.setVisible(bool(self.settings.get("show_chords", False)))
         self.chords_btn.setChecked(not self.chord_panel.isHidden())
@@ -3197,6 +3318,7 @@ class MainWindow(QWidget):
             "chord_numbers": self.chord_panel.numbers.isChecked(),
             "chord_simple": self.chord_panel.simple.isChecked(),
             "pos_numbering": self.chord_panel.pos_numbering,
+            "chord_instrument": self.chord_panel.instrument,
 
             "quality": self.quality_box.currentText(),
         }

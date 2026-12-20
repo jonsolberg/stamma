@@ -52,7 +52,7 @@ def controls():
         ("Click", "<i>Auto tempo</i> finds the beat; or type a BPM, <b>Tap</b>, or use <b>½×</b> / <b>2×</b>."),
         ("Voice", "Counts down to the next chord and says its name, and the part of the song (verse, "
                   "chorus…). Choose the voice, the language and how much it says."),
-        ("Chords", "The chord now and next, its guitar (and piano) shape, the key and the circle of fifths. "
+        ("Chords", "The chord now and next, its guitar or piano shape (the button under Simplify chooses guitar, piano or both), the key and the circle of fifths. "
                    "Click a chord in a saved song to play from there. <b>I – IV – V</b> shows numbers in the "
                    "key; <b>Simplify</b> leaves out the quick chords in between. Click the circle of fifths "
                    "to see it large."),
