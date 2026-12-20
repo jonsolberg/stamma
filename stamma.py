@@ -793,10 +793,14 @@ class ExportDialog(QDialog):
         self.title.setPlaceholderText("Title")
         self.artist = QLineEdit(lead.artist)
         self.artist.setPlaceholderText("Artist")
+        self.album = QLineEdit(lead.album)
+        self.album.setPlaceholderText("Album")
         row.addWidget(QLabel("Title"), 0, 0)
         row.addWidget(self.title, 0, 1)
         row.addWidget(QLabel("Artist"), 1, 0)
         row.addWidget(self.artist, 1, 1)
+        row.addWidget(QLabel("Album"), 2, 0)
+        row.addWidget(self.album, 2, 1)
         lay.addLayout(row)
         lrow = QHBoxLayout()
         self.lyrics_box = QCheckBox("Lyrics from LRCLIB")
@@ -911,6 +915,7 @@ class ExportDialog(QDialog):
         lead = self.lead
         lead.title = self.title.text().strip() or "Untitled"
         lead.artist = self.artist.text().strip()
+        lead.album = self.album.text().strip()
         if not self.lyrics_box.isChecked():
             lead.lyrics, lead.synced = None, False
         fixes = []
@@ -944,6 +949,10 @@ class ExportDialog(QDialog):
             except Exception as ex:
                 E.log(traceback.format_exc())
                 failed.append(f"{os.path.basename(path)}: {ex}")
+                try:  # not a half-written file left behind
+                    os.remove(path)
+                except OSError:
+                    pass
         self.settings["export_dir"] = folder
         self.settings["export_formats"] = fmts
         self.settings["export_lyrics"] = self.lyrics_box.isChecked()
@@ -1542,7 +1551,7 @@ class PianoKeys(QWidget):
     blue, the right hand's chord orange. Each chord's voicing moves as little as it can from the
     one before, as a pianist would play them one after another."""
     LOW, HIGH = 48, 76  # C3 … E5
-    W, H = 128, 64
+    W, H = 180, 80
 
     def __init__(self):
         super().__init__()
@@ -1560,8 +1569,9 @@ class PianoKeys(QWidget):
             names = "CDEFGAB"
             sp = harmony.MIXED
             self.setToolTip("" if not notes else
-                            "Piano: left hand " + sp[notes[0] % 12] + str(notes[0] // 12 - 1) +
-                            ", right hand " + " ".join(sp[n % 12] + str(n // 12 - 1) for n in notes[1:]))
+                            "Piano – blue: the bass note, for the left hand (" + sp[notes[0] % 12] +
+                            str(notes[0] // 12 - 1) + ")\norange: the chord, for the right hand (" +
+                            " ".join(sp[n % 12] + str(n // 12 - 1) for n in notes[1:]) + ")")
             self.update()
 
     @staticmethod
@@ -1866,7 +1876,7 @@ class ChordPanel(QFrame):
         self.piano.setVisible(mode != "guitar")
         # both shapes side by side need more room; the width stays fixed per choice, so the
         # chord lane beside it doesn't jump at chord changes
-        self.holder.setFixedWidth(390 if mode == "both" else 250)
+        self.holder.setFixedWidth({"guitar": 250, "piano": 324, "both": 430}[mode])
         if self.sheet is not None:
             self.sheet.instrument_changed()
 
@@ -2717,7 +2727,10 @@ class ChordSheet(QWidget):
         if sig == [(tuple(cs), n.text()) for cs, _, n in self.cards] and mode == self._cards_mode:
             return
         self._cards_mode = mode
-        self.shapes.CH = {"guitar": 124, "piano": 110, "both": 196}[mode]
+        self.shapes.CH = {"guitar": 124, "piano": 112, "both": 204}[mode]
+        self.shapes.CW = 132 if mode == "guitar" else 180
+        self.shapes.setFixedWidth(self.shapes.CW * max(1, self.shapes.min_cols)
+                                  + self.shapes.GAP * (max(1, self.shapes.min_cols) - 1))
         for _, fr, _ in self.cards:
             fr.deleteLater()
         self.cards = []
@@ -2744,7 +2757,7 @@ class ChordSheet(QWidget):
             if mode != "guitar":
                 keys = PianoKeys()
                 keys.set_chord(cs[0], follow=False)
-                keys.setFixedSize(112, 56)
+                keys.setFixedSize(160, 70)
                 keys.setStyleSheet("background: transparent; border: none;")
                 v.addWidget(keys, 0, Qt.AlignLeft)
             v.addStretch()
@@ -3007,16 +3020,30 @@ class ChordSheet(QWidget):
         offset = 0.0 if e.file_mode else items[0][0] / E.SR
         bars = [((a / E.SR) - offset, (b / E.SR) - offset, parts) for a, b, parts in items]
         bpm = 60.0 * E.SR / g.period if g is not None and g.period else None
-        artist, title = "", ""
+        artist, title, album = "", "", ""
         if e.file_mode and getattr(e, "song", None) is not None:
             name = e.song.name
             artist, title = (name.split(" - ", 1) + [""])[:2] if " - " in name else ("", name)
+            paths = getattr(e.song, "paths", [])
+            if paths:  # the tags of the song's files, else the folder names
+                try:
+                    a_, t_, al_, _ = songfile.song_info(paths[0])
+                    artist, album = a_ or artist, al_
+                    if t_ and songfile.part_label(os.path.basename(paths[0])).lower() not in t_.lower():
+                        title = t_
+                    if not album:
+                        up = os.path.basename(os.path.dirname(os.path.dirname(paths[0])))
+                        album = "" if up.lower() in ("stämma", "stamma", "music", "musik") else up
+                except Exception:
+                    pass
         else:
             np_ = getattr(self.panel, "now_playing", None)
             if np_ is not None and np_.history:
-                artist, title = np_.history[-1][2], np_.history[-1][3]
+                h_ = np_.history[-1]
+                artist, title = h_[2], h_[3]
+                album = h_[4] if len(h_) > 4 else ""
         lead = songexport.Lead(title.strip(), artist.strip(), self.key, bpm, meter, bars,
-                               list(getattr(self, "sections", [])))
+                               list(getattr(self, "sections", [])), album=album.strip())
         vocals = self._vocals(items) if e.file_mode else None
         vstart = None
         if vocals:

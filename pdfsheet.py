@@ -77,15 +77,17 @@ class Sheet:
 
     def footer(self):
         l = self.lead
-        self.text(M, H - M + 14, f"{l.title}" + (f" – {l.artist}" if l.artist else ""), 7.5, GREY)
+        self.text(M, H - M + 14, f"{l.title}" + (f" – {l.artist}" if l.artist else "")
+                  + (f" – {l.album}" if l.album else ""), 7.5, GREY)
         self.text(W - M, H - M + 14, f"{self.page}", 7.5, GREY, align=Qt.AlignRight)
 
     # -- the header and the shapes --------------------------------------------------------
     def header(self):
         l = self.lead
         self.y += self.text(M, self.y, l.title, 24, INK, bold=True)
-        if l.artist:
-            self.y += self.text(M, self.y, l.artist, 13, GREY)
+        who = "  ·  ".join(x for x in (l.artist, l.album) if x)
+        if who:
+            self.y += self.text(M, self.y, who, 13, GREY)
         info = [f"Key {l.key_text()}" if l.key else "", f"{round(l.bpm)} BPM" if l.bpm else "", f"{l.meter}/4"]
         self.y += 4 + self.text(M, self.y + 4, "  ·  ".join(i for i in info if i), 9.5, GREY)
         self.p.setPen(QPen(LIGHT, 0.8))

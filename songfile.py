@@ -191,6 +191,7 @@ class Song:
         self.tracks = tracks      # {track index: int16 array (n, 2)}
         self.length = length
         self.bpm = bpm
+        self.paths = []
 
 
 def find_parts(folder):
@@ -219,5 +220,6 @@ def load_song(paths, labels, progress=lambda f: None):
     name = os.path.basename(folder)
     bpm = bpm_of(name) or next((bpm_of(os.path.basename(p)) for p in paths if bpm_of(os.path.basename(p))), None)
     song = Song(BPM.sub("", name).strip() or name, tracks, length, bpm)
+    song.paths = list(paths)  # (their tags: the artist, title and album for an export)
     song.folder = folder
     return song

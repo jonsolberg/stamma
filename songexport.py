@@ -24,8 +24,8 @@ class Lead:
     """The song to export. bars: [(start s, end s, [(chord, first beat, beats)])], sections as
     harmony.sections() gives them, lyrics: [(time s, line)] or None."""
 
-    def __init__(self, title, artist, key, bpm, meter, bars, sections, lyrics=None, synced=False):
-        self.title, self.artist = title or "Untitled", artist or ""
+    def __init__(self, title, artist, key, bpm, meter, bars, sections, lyrics=None, synced=False, album=""):
+        self.title, self.artist, self.album = title or "Untitled", artist or "", album or ""
         self.key, self.bpm, self.meter = key, bpm, meter
         self.bars, self.sections = bars, sections
         self.lyrics, self.synced = lyrics, synced
@@ -284,6 +284,8 @@ def to_chordpro(lead):
     out = [f"{{title: {lead.title}}}"]
     if lead.artist:
         out.append(f"{{artist: {lead.artist}}}")
+    if lead.album:
+        out.append(f"{{album: {lead.album}}}")
     if lead.key:
         out.append(f"{{key: {lead.name((lead.key[0], 'm' if lead.key[1] else '', None))}}}")
     if lead.bpm:
@@ -356,7 +358,9 @@ def to_musicxml(lead):
          '<score-partwise version="4.0">',
          f'<work><work-title>{escape(lead.title)}</work-title></work>',
          f'<identification><creator type="composer">{escape(lead.artist)}</creator>'
-         '<encoding><software>Stämma</software></encoding></identification>',
+         '<encoding><software>Stämma</software></encoding>'
+         + (f'<miscellaneous><miscellaneous-field name="album">{escape(lead.album)}</miscellaneous-field>'
+            '</miscellaneous>' if lead.album else "") + '</identification>',
          '<part-list><score-part id="P1"><part-name>Chords</part-name></score-part></part-list>',
          '<part id="P1">']
     starts = {sec[0]: harmony.section_name(sec) for sec in lead.sections}
@@ -402,12 +406,27 @@ def to_musicxml(lead):
 
 # -- Guitar Pro 5 ----------------------------------------------------------------------------
 
+def gp_text(s):
+    """Text as Guitar Pro 5 keeps it (Windows-1252): ♯ and ♭ as # and b, anything else it can't
+    hold as a near letter (å, ä and ö it can)."""
+    s = (s or "").replace("♯", "#").replace("♭", "b").replace("–", "-").replace("·", "-")
+    import unicodedata
+    out = []
+    for ch in s:
+        try:
+            ch.encode("cp1252")
+            out.append(ch)
+        except UnicodeEncodeError:
+            out.append(unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode() or "?")
+    return "".join(out)
+
+
 def to_gp5(lead, path):
     """A Guitar Pro 5 file: a guitar track strumming each chord's shape on the beats, with the
     chord diagrams, the parts of the song as markers, and the tempo."""
     import guitarpro as gp
     song = gp.Song()
-    song.title, song.artist = lead.title, lead.artist
+    song.title, song.artist, song.album = gp_text(lead.title), gp_text(lead.artist), gp_text(lead.album)
     song.tempo = int(round(lead.bpm or 120))
     track = song.tracks[0]
     track.name = "Chords"
@@ -432,7 +451,7 @@ def to_gp5(lead, path):
         except Exception:
             pass
         if i in starts:
-            h.marker = gp.Marker(title=starts[i])
+            h.marker = gp.Marker(title=gp_text(starts[i]))
         voice = track.measures[i].voices[0]
         voice.beats = []
         for c, first, k in parts:
@@ -449,7 +468,7 @@ def to_gp5(lead, path):
                             beat.notes.append(note)
                     if j == 0:
                         ch = gp.Chord(6)
-                        ch.name = lead.name(c)
+                        ch.name = gp_text(lead.name(c))
                         ch.strings = [frets[5 - s] for s in range(6)]
                         played = [f for f in frets if f > 0]
                         ch.firstFret = (shape[1] or min(played)) if played and max(played) > 4 else 1
