@@ -39,7 +39,7 @@ import harmony
 import voice as voicemod
 
 APP_NAME = "Stämma"
-APP_VERSION = "1.19.2"
+APP_VERSION = "1.19.3"
 SR = 44100                 # Demucs sample rate
 MODEL_NAME = "htdemucs_6s"  # 6 stems: drums, bass, other, vocals, guitar, piano
 RIGHT_CTX = 1.0            # seconds of look-ahead given to the model
