@@ -65,6 +65,32 @@ def lead_from(timeline, sr, beats, meter, key, title, artist, bpm=None, vocals=N
     return Lead(title, artist, key, bpm, meter, bars_s, secs)
 
 
+# -- the parts of a song, saved with it -------------------------------------------------------
+
+PARTS_FILE = "parts.json"
+
+
+def save_parts(folder, lead):
+    """The parts the export used (found, or corrected by hand) in the song's folder, so the chord
+    sheet shows the same: [[start s, kind, number]]."""
+    data = {"version": 1, "parts": [[round(lead.bars[s_[0]][0], 3), s_[2], s_[3]]
+                                     for s_ in lead.sections if s_[0] < len(lead.bars)]}
+    with open(os.path.join(folder, PARTS_FILE), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+
+
+def load_parts(folder):
+    """[(start s, kind, number)] saved with the song, or None."""
+    try:
+        with open(os.path.join(folder, PARTS_FILE), encoding="utf-8") as f:
+            d = json.load(f)
+        if d.get("version") == 1:
+            return [(float(t), str(k), int(n)) for t, k, n in d["parts"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 # -- lyrics ----------------------------------------------------------------------------------
 
 def clean_title(title):
@@ -567,9 +593,9 @@ def _norm(line):
     return re.sub(r"\s+", " ", re.sub(r"[^\w ]+", "", line.lower(), flags=re.UNICODE)).strip()
 
 
-def _stanzas(lines, blanks):
-    """Timed lines in stanzas: split where the lyrics have an empty line, or a pause clearly
-    longer than between the lines around it."""
+def _stanzas(lines, blanks, cuts=(), early=0.0):
+    """Timed lines in stanzas: split where the lyrics have an empty line, a pause clearly longer
+    than between the lines around it, or where the chords start a new part (cuts: times)."""
     if not lines:
         return []
     gaps = [lines[i + 1][0] - lines[i][0] for i in range(len(lines) - 1)]
@@ -578,7 +604,8 @@ def _stanzas(lines, blanks):
     for i in range(1, len(lines)):
         t = lines[i][0]
         blank = any(lines[i - 1][0] < b < t for b in blanks)
-        if blank or t - lines[i - 1][0] > 2.2 * typical:
+        cut = any(lines[i - 1][0] + early < c <= t + early for c in cuts)
+        if blank or cut or t - lines[i - 1][0] > 2.2 * typical:
             out.append([])
         out[-1].append(lines[i])
     return out
@@ -645,10 +672,50 @@ def _chorus_by_lines(lead, lines, bar_at):
     for bl in best:  # a first line that is also sung outside the chorus goes with the verse
         while bl[1] - bl[0] > 2 and count[n[bl[0]]] > inside.get(n[bl[0]], 0):
             bl[0] += 1
+    nb = len(lead.bars)
+
+    def bars_of(a_, b_):  # the bars from line a_ up to line b_
+        b0 = bar_at(lines[a_][0])
+        b1 = bar_at(lines[b_][0]) if b_ < m else min(nb, bar_at(lines[-1][0]) + 2)
+        return range(b0, min(nb, max(b0 + 1, b1)))
+
+    def chord_set(a_, b_):
+        return set(harmony.basic(c) for i in bars_of(a_, b_) for c, _, _ in lead.bars[i][2] if c is not None)
+
+    # parts start on a four-bar phrase: a chorus found to start a bar or two before one begins there
+    origin = bar_at(lines[0][0])
+    for bl in best:
+        b = bar_at(lines[bl[0]][0])
+        if (b - origin) % 4 in (2, 3):
+            for k in range(bl[0] + 1, bl[1] - 1):
+                bk = bar_at(lines[k][0])
+                if bk - b > 2:
+                    break
+                if (bk - origin) % 4 == 0:
+                    bl[0] = k
+                    break
     kind = ["Verse"] * m
     for bl in best:
         for k in range(bl[0], bl[1]):
             kind[k] = "Chorus"
+    # a pre-chorus: the first lines of every chorus, on other chords than the rest of it
+    pre = []
+    for bl in best:
+        ref = chord_set(bl[0] + (bl[1] - bl[0]) // 2, bl[1])
+        k = bl[0]
+        while k < bl[0] + (bl[1] - bl[0]) // 2:
+            mine = chord_set(k, k + 1)
+            if not mine or len(mine & ref) > 0.5 * len(mine):
+                break
+            k += 1
+        pre.append(k - bl[0])
+    # (a chorus sung again straight after itself has no pre-chorus of its own)
+    entry = [p_ for bl, p_ in zip(best, pre) if bl[0] == 0 or kind[bl[0] - 1] != "Chorus"]
+    if entry and min(entry) > 0:
+        for bl, p_ in zip(best, pre):
+            if bl[0] == 0 or kind[bl[0] - 1] != "Chorus":
+                for k in range(bl[0], bl[0] + p_):
+                    kind[k] = "Pre-chorus"
     for g in groups:
         if g is best:
             continue
@@ -670,28 +737,128 @@ def _chorus_by_lines(lead, lines, bar_at):
             runs[-1][1] = k + 1
         else:
             runs.append([k, k + 1, kind[k]])
-    nb = len(lead.bars)
 
-    def chords(a_, b_):
-        b0 = bar_at(lines[a_][0])
-        b1 = bar_at(lines[b_][0]) if b_ < m else min(nb, bar_at(lines[-1][0]) + 2)
-        return set(harmony.basic(c) for i in range(b0, max(b0 + 1, b1)) if i < nb
-                   for c, _, _ in lead.bars[i][2] if c is not None)
+    def chord_seq(a_, b_):
+        return [tuple(harmony.basic(c) for c, _, _ in lead.bars[i][2] if c is not None) for i in bars_of(a_, b_)]
     # two lines or fewer between a bridge and what follows: the end of the bridge
     for k in range(1, len(runs)):
         r = runs[k]
         if r[2] == "Verse" and r[1] - r[0] <= 2 and runs[k - 1][2] in ("Bridge", "Outro"):
             r[2] = runs[k - 1][2]
-    for r in runs:
-        if r[2] == "Verse" and 0 < runs.index(r) < len(runs) - 1:
-            mine = chords(r[0], r[1])
-            rest = set()
-            for o in runs:
-                if o is not r:
-                    rest |= chords(o[0], o[1])
-            if mine and len(mine & rest) / len(mine) < 0.5:
-                r[2] = "Bridge"
+    # a verse after the first chorus on chords unlike every other verse's: the bridge
+    import difflib
+    verses = [r for r in runs if r[2] == "Verse"]
+    first_chorus = next((k for k, r in enumerate(runs) if r[2] == "Chorus"), len(runs))
+    for k, r in enumerate(runs):
+        if r[2] != "Verse" or k <= first_chorus or len(verses) < 2:
+            continue
+        mine = chord_seq(r[0], r[1])
+        alike = max(difflib.SequenceMatcher(None, mine, chord_seq(o[0], o[1])).ratio()
+                    for o in verses if o is not r)
+        if alike < 0.5:
+            r[2] = "Bridge"
     return [(lines[r[0]][0], r[2]) for r in runs]
+
+
+def _by_stanzas(lead, lines, blanks, bar_at, nb, beat):
+    """[(time, kind)] from stanzas grouped by their chords and named by their words, or None."""
+    blocks = []
+    cuts = [lead.bars[x[0]][0] for x in lead.sections if 0 < x[0] < nb]
+    st = _stanzas(lines, blanks, cuts, 1.5 * beat)
+    if len(st) < 3:
+        return None
+    spans = []
+    for k, s_ in enumerate(st):
+        b0 = bar_at(s_[0][0])
+        b1 = bar_at(st[k + 1][0][0]) if k + 1 < len(st) else min(nb, bar_at(s_[-1][0]) + 2)
+        spans.append((b0, max(b0 + 1, b1)))
+    def chords_of(b0, b1):
+        return [h for i in range(b0, min(b1, nb)) for h in
+                [tuple(harmony.basic(c) for c, _, _ in lead.bars[i][2] if c is not None)]]
+    sig = [chords_of(*sp) for sp in spans]
+    flat = [set(x for bar in sg for x in bar) for sg in sig]
+    import difflib
+    def alike(a_, b_):
+        return difflib.SequenceMatcher(None, a_, b_).ratio() >= 0.6
+    group = []
+    reps = []
+    for sg in sig:
+        for gi, r in enumerate(reps):
+            if alike(sg, r):
+                group.append(gi)
+                break
+        else:
+            reps.append(sg)
+            group.append(len(reps) - 1)
+    # how much of each stanza's words are sung again elsewhere
+    norm = [[_norm(w) for _, w in s_] for s_ in st]
+    def repeated(k):
+        others = [x for j, n in enumerate(norm) if j != k for x in n]
+        return sum(1 for x in norm[k] if x and x in others) / max(1, len(norm[k]))
+    rep = [repeated(k) for k in range(len(st))]
+    groups = sorted(set(group))
+    size = {g: group.count(g) for g in groups}
+    score = {g: sum(rep[k] for k in range(len(st)) if group[k] == g) / size[g] for g in groups}
+    multi = [g for g in groups if size[g] > 1]
+    chorus = None
+    if multi:
+        best = max(multi, key=lambda g: (score[g], -group.index(g)))
+        if size[best] >= 0.6 * len(st) and len(multi) == 1:
+            chorus = None  # verse and chorus on the same chords (as in Weak): the words alone tell
+        elif score[best] >= 0.15:
+            chorus = best
+        elif len(multi) > 1:
+            chorus = [g for g in multi if g != group[0]][0]  # the second kind of stanza heard
+    if chorus is None:
+        # no group of stanzas: a stanza whose words come back is the chorus
+        if max(rep) < 0.3:
+            return None
+    kinds = []
+    for k in range(len(st)):
+        g = group[k]
+        if chorus is not None and g == chorus or chorus is None and rep[k] >= 0.3:
+            kinds.append("Chorus")
+            continue
+        others = set(x for j in range(len(st)) if j != k for x in flat[j])
+        if size[g] == 1 and flat[k] and len(flat[k] & others) / len(flat[k]) < 0.5 and 0 < k < len(st) - 1:
+            kinds.append("Bridge")  # chords heard nowhere else in the song
+        else:
+            kinds.append("Verse")
+    # the last stanza singing one line over and over (a fade-out): the outro
+    last = norm[-1]
+    if len(st) > 2 and kinds[-1] != "Chorus" and len(last) >= 2 and len(set(last)) <= len(last) / 2:
+        kinds[-1] = "Outro"
+    prev = None
+    for s_, kind in zip(st, kinds):
+        if kind != prev:
+            blocks.append((s_[0][0], kind))
+            prev = kind
+    return blocks or None
+
+
+def _verses(lead, lines, blanks, bar_at, nb, beat):
+    """No chorus to be found: every stanza a verse – but one on chords unlike every other
+    stanza's (after the first) is the bridge, as in AABA songs."""
+    import difflib
+    cuts = [lead.bars[x[0]][0] for x in lead.sections if 0 < x[0] < nb]
+    st = _stanzas(lines, blanks, cuts, 1.5 * beat)
+
+    def seq(k):
+        b0 = bar_at(st[k][0][0])
+        b1 = bar_at(st[k + 1][0][0]) if k + 1 < len(st) else min(nb, bar_at(st[k][-1][0]) + 2)
+        return [tuple(harmony.basic(c) for c, _, _ in lead.bars[i][2] if c is not None)
+                for i in range(b0, min(nb, max(b0 + 1, b1)))]
+    seqs = [seq(k) for k in range(len(st))]
+    blocks = []
+    for k, s_ in enumerate(st):
+        kind = "Verse"
+        if 0 < k and len(st) >= 3:
+            alike = max(difflib.SequenceMatcher(None, seqs[k], seqs[j]).ratio() for j in range(len(st)) if j != k)
+            if alike < 0.5:
+                kind = "Bridge"
+        if not blocks or blocks[-1][1] != kind:
+            blocks.append((s_[0][0], kind))
+    return blocks
 
 
 def lyric_sections(lead):
@@ -725,89 +892,41 @@ def lyric_sections(lead):
         blocks = list(marks)
     elif by_lines:  # 2. runs of lines that come back: the chorus
         blocks = by_lines
-    else:  # 3. stanzas, grouped by their chords, named by their words
-        st = _stanzas(lines, blanks)
-        if len(st) < 3:
-            return None
-        spans = []
-        for k, s_ in enumerate(st):
-            b0 = bar_at(s_[0][0])
-            b1 = bar_at(st[k + 1][0][0]) if k + 1 < len(st) else min(nb, bar_at(s_[-1][0]) + 2)
-            spans.append((b0, max(b0 + 1, b1)))
-        def chords_of(b0, b1):
-            return [h for i in range(b0, min(b1, nb)) for h in
-                    [tuple(harmony.basic(c) for c, _, _ in lead.bars[i][2] if c is not None)]]
-        sig = [chords_of(*sp) for sp in spans]
-        flat = [set(x for bar in sg for x in bar) for sg in sig]
-        import difflib
-        def alike(a_, b_):
-            return difflib.SequenceMatcher(None, a_, b_).ratio() >= 0.6
-        group = []
-        reps = []
-        for sg in sig:
-            for gi, r in enumerate(reps):
-                if alike(sg, r):
-                    group.append(gi)
-                    break
-            else:
-                reps.append(sg)
-                group.append(len(reps) - 1)
-        # how much of each stanza's words are sung again elsewhere
-        norm = [[_norm(w) for _, w in s_] for s_ in st]
-        def repeated(k):
-            others = [x for j, n in enumerate(norm) if j != k for x in n]
-            return sum(1 for x in norm[k] if x and x in others) / max(1, len(norm[k]))
-        rep = [repeated(k) for k in range(len(st))]
-        groups = sorted(set(group))
-        size = {g: group.count(g) for g in groups}
-        score = {g: sum(rep[k] for k in range(len(st)) if group[k] == g) / size[g] for g in groups}
-        multi = [g for g in groups if size[g] > 1]
-        chorus = None
-        if multi:
-            best = max(multi, key=lambda g: (score[g], -group.index(g)))
-            if size[best] >= 0.6 * len(st) and len(multi) == 1:
-                chorus = None  # verse and chorus on the same chords (as in Weak): the words alone tell
-            elif score[best] >= 0.15:
-                chorus = best
-            elif len(multi) > 1:
-                chorus = [g for g in multi if g != group[0]][0]  # the second kind of stanza heard
-        if chorus is None:
-            # no group of stanzas: a stanza whose words come back is the chorus
-            if max(rep) < 0.3:
-                return None
-        kinds = []
-        for k in range(len(st)):
-            g = group[k]
-            if chorus is not None and g == chorus or chorus is None and rep[k] >= 0.3:
-                kinds.append("Chorus")
-                continue
-            others = set(x for j in range(len(st)) if j != k for x in flat[j])
-            if size[g] == 1 and flat[k] and len(flat[k] & others) / len(flat[k]) < 0.5 and 0 < k < len(st) - 1:
-                kinds.append("Bridge")  # chords heard nowhere else in the song
-            else:
-                kinds.append("Verse")
-        # the last stanza singing one line over and over (a fade-out): the outro
-        last = norm[-1]
-        if len(st) > 2 and kinds[-1] != "Chorus" and len(last) >= 2 and len(set(last)) <= len(last) / 2:
-            kinds[-1] = "Outro"
-        prev = None
-        for s_, kind in zip(st, kinds):
-            if kind != prev:
-                blocks.append((s_[0][0], kind))
-                prev = kind
-    # the sung parts as bars; a gap without singing keeps the chords' part there
-    sung_end = {}
-    for k, (t, kind) in enumerate(blocks):
-        nxt = blocks[k + 1][0] if k + 1 < len(blocks) else None
-        inside = [lt for lt, _ in lines if lt >= t - 0.05 and (nxt is None or lt < nxt - 0.05)]
-        sung_end[k] = (max(inside) + 4.0) if inside else t + 4.0  # (a line lasts a few seconds)
+    else:  # 3. stanzas, grouped by their chords, named by their words; else verses (and a bridge)
+        blocks = (_by_stanzas(lead, lines, blanks, bar_at, nb, beat)
+                  or _verses(lead, lines, blanks, bar_at, nb, beat))
+    # which bars are sung: a line lasts until the next one, at most a bar and a half
+    bar_len = 4 * beat
+    sung = [False] * nb
+    for k, (t, _) in enumerate(lines):
+        t2 = lines[k + 1][0] if k + 1 < len(lines) else t + 1.5 * bar_len
+        for i in range(bar_at(t), min(nb, bar_at(min(t2, t + 1.5 * bar_len) - 0.01) + 1)):
+            sung[i] = True
     label = [None] * nb
     for k, (t, kind) in enumerate(blocks):
         b0 = bar_at(t)
         b1 = bar_at(blocks[k + 1][0]) if k + 1 < len(blocks) else nb
-        end = bar_at(sung_end[k]) + 1
         for i in range(b0, min(b1, nb)):
-            label[i] = kind if (i < end or kind in ("Intro", "Outro", "Bridge", "Instrumental")) else None
+            label[i] = kind
+    # four bars or more without singing: an intro, a solo or the outro (the chords' part there)
+    i = 0
+    while i < nb:
+        if sung[i]:
+            i += 1
+            continue
+        j = i
+        while j < nb and not sung[j]:
+            j += 1
+        if i == 0 or j - i >= 4:  # (a solo is a phrase or more; shorter gaps are fills)
+            g0 = i
+            if 0 < i and j < nb:  # a solo starts on a four-bar phrase
+                origin = bar_at(lines[0][0])
+                nxt = i + (-(i - origin)) % 4
+                if nxt - i <= 2 and j - nxt >= 4:
+                    g0 = nxt
+            for x in range(g0, j):
+                label[x] = None
+        i = j
     first = next((i for i, x in enumerate(label) if x), nb)
     for i in range(nb):
         if label[i] is None:  # no singing here: an intro, a solo or the outro

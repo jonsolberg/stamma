@@ -1134,6 +1134,11 @@ class ExportDialog(QDialog):
             self.settings["export_dir"] = folder
         self.settings["export_formats"] = fmts
         self.settings["export_lyrics"] = self.lyrics_box.isChecked()
+        if made and self.song_dir and os.path.isdir(self.song_dir):
+            try:  # the chord sheet shows the same parts from now on
+                songexport.save_parts(self.song_dir, lead)
+            except OSError:
+                E.log(traceback.format_exc())
         msg = QMessageBox(self)
         msg.setWindowTitle(APP_NAME)
         msg.setText(("Saved " + ", ".join(made) + "." if made else "") +
@@ -3261,7 +3266,30 @@ class ChordSheet(QWidget):
         if e.file_mode and getattr(e.song, "paths", None):
             song_dir = os.path.dirname(e.song.paths[0])  # a saved song: its own folder
         dlg = ExportDialog(self, lead, vstart, self.panel.instrument, self.panel.settings_ref, song_dir)
-        dlg.exec()
+        if dlg.exec():
+            self._look = None  # the parts may have been saved with the song: build the sheet again
+
+    def _saved_parts(self, song_bars):
+        """The parts saved with the song by an export (found from the lyrics, or corrected), as
+        sections of these bars – or None."""
+        song = getattr(self.panel.engine, "song", None)
+        paths = getattr(song, "paths", None)
+        if not paths or not song_bars:
+            return None
+        saved = songexport.load_parts(os.path.dirname(paths[0]))
+        if not saved:
+            return None
+        starts = [a / E.SR for a, _, _ in song_bars]
+        firsts = []
+        for t, kind, num in saved:
+            i = min(range(len(starts)), key=lambda k: abs(starts[k] - t))
+            if not firsts or i > firsts[-1][0]:
+                firsts.append((i, kind, num))
+        out = []
+        for k, (i, kind, num) in enumerate(firsts):
+            end = firsts[k + 1][0] if k + 1 < len(firsts) else len(song_bars)
+            out.append((i, end - i, kind, num))
+        return out
 
     def _vocals(self, song_bars):
         """How loud the vocals are in each bar of a saved song (0–1), to tell a guitar solo over
@@ -3314,7 +3342,9 @@ class ChordSheet(QWidget):
                 break
             k += 1
         song_bars = harmony.bars(clean, beats, grid.meter)
-        secs = harmony.sections(song_bars, self._vocals(song_bars) if file_mode else None)
+        secs = self._saved_parts(song_bars) if file_mode else None
+        if not secs:
+            secs = harmony.sections(song_bars, self._vocals(song_bars) if file_mode else None)
         self.sections = secs
         self.view.set_items(song_bars, True, grid.meter,
                             {b0: harmony.section_name(sec) for sec in secs for b0 in [sec[0]]})
