@@ -4533,6 +4533,36 @@ def selftest(out_file):
                                      convert=E.convert_wav,
                                      ableton_template=E.resource_path("assets", "ableton-live11-template.als"))
             assert not err and len(paths) == 4 and paths[0].endswith(fmt.lower()), (err, paths)
+        # the voice: its words are bundled and say a chord in time
+        assert sorted(voicemod.available()) == ["en_female", "en_male", "sv_female", "sv_male"], voicemod.available()
+        v = voicemod.Voice(E.SR)
+        v.configure("sv", "male", "Chatty")
+
+        class _Grid:
+            period, meter, downbeat_k = E.SR * 0.5, 4, 0
+            beat_pos = staticmethod(lambda k: k * E.SR * 0.5)
+            beat_number = staticmethod(lambda p_: int(round(p_ / (E.SR * 0.5))))
+        tl_ = [(int(i * 2 * E.SR), int((i + 1) * 2 * E.SR), c)
+               for i, c in enumerate([(0, "", None), (7, "", None), (9, "m", None), (5, "", None)] * 4)]
+        said = v.render(0, 8 * E.SR, tl_, _Grid(), harmony.MIXED)
+        assert np.abs(said).max() > 0.1, "the voice is silent"
+        # the export: every format, the PDF with the music font (Qt draws it)
+        if QApplication.instance() is None:
+            if ON_LINUX and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+                os.environ["QT_QPA_PLATFORM"] = "offscreen"
+            _app = QApplication(sys.argv[:1])  # noqa: F841 (kept alive for the drawing)
+        import songexport
+        bars_ = [(i * 2.0, i * 2.0 + 2, [(c, 0, 4)]) for i, (_, _, c) in enumerate(tl_)]
+        lead = songexport.Lead("Test", "Stämma", (0, False), 120, 4, bars_, harmony.sections(bars_),
+                               [(0.5, "A line to sing"), (8.5, "Another one")], True)
+        songexport.apply_fixes(lead, [(i["bar"], i["chord"], i["fix"]) for i in songexport.check_chords(lead)])
+        folder = tempfile.mkdtemp()
+        songexport.to_pdf(lead, os.path.join(folder, "t.pdf"), "both")
+        songexport.to_gp5(lead, os.path.join(folder, "t.gp5"))
+        assert "<harmony>" in songexport.to_musicxml(lead) and "[C]" in songexport.to_chordpro(lead)
+        assert os.path.getsize(os.path.join(folder, "t.pdf")) > 5000
+        import pdfsheet
+        assert pdfsheet._music_font(), "the music font is missing"
         import soundfile  # splitting a music file, with its tags read (mutagen)
         src = os.path.join(tempfile.mkdtemp(), "01 - Test.flac")
         soundfile.write(src, x, E.SR)
