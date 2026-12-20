@@ -259,7 +259,21 @@ class Voice:
             else:
                 events = {q: d for q, d in events.items() if abs(q - p) > 0.25 * self.sr}
                 events[p] = c
+        # words that would talk over each other: the less needed one goes (a count before a name,
+        # a name before the part of the song)
+        prio = lambda c: 0 if c.startswith("n_") else 2 if c.startswith("sec_") else 1
+        kept = []
         for p, c in sorted(events.items()):
+            if c not in self.clips:
+                continue
+            if kept:
+                q, d = kept[-1]
+                if p < q + len(self.clips[d]) - 0.04 * self.sr:
+                    if prio(c) > prio(d) and q not in self.said:
+                        kept[-1] = (p, c)
+                    continue
+            kept.append((p, c))
+        for p, c in kept:
             x = self.clips.get(c)
             if x is None:
                 continue
