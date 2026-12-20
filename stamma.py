@@ -775,9 +775,10 @@ class ExportDialog(QDialog):
                ("gp5", "Guitar Pro", "A guitar track strumming the chords, with the chord diagrams and the parts"),
                ("cho", "ChordPro", "Plain text for songbook apps (OnSong, SongbookPro …)")]
 
-    def __init__(self, parent, lead, vocals_start, instrument, settings):
+    def __init__(self, parent, lead, vocals_start, instrument, settings, song_dir=None):
         super().__init__(parent)
         self.setWindowTitle("Export the song – Stämma")
+        self.song_dir = song_dir
         self.setStyleSheet(f"QDialog {{ background: {BG}; }}")
         self.lead, self.vocals_start, self.instrument = lead, vocals_start, instrument
         self.settings = settings if settings is not None else {}
@@ -842,21 +843,41 @@ class ExportDialog(QDialog):
             b.setChecked(key in saved)
             lay.addWidget(b)
             self.fmt_boxes[key] = b
+        lay.addWidget(self._section("Save in"))
+        frow = QHBoxLayout()
+        self.folder = QLineEdit(self._start_dir())
+        self.folder.setToolTip("A saved song's files go in its own folder, with its audio; choose another if you like")
+        pick = QPushButton("Choose…")
+        pick.clicked.connect(self._pick)
+        frow.addWidget(self.folder, 1)
+        frow.addWidget(pick)
+        lay.addLayout(frow)
         btns = QHBoxLayout()
         btns.addStretch()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
-        go = QPushButton("Export…")
+        go = QPushButton("Export")
         go.setObjectName("primary")
         go.clicked.connect(self._go)
         btns.addWidget(cancel)
         btns.addWidget(go)
         lay.addLayout(btns)
-        self.resize(720, 640)
+        self.table.setMinimumHeight(120)
+        self.resize(720, 730)
         self.issues = songexport.check_chords(lead)
         self._fill()
         if self.lyrics_box.isChecked() and self.title.text().strip():
             QTimer.singleShot(50, self._find)
+
+    def _start_dir(self):
+        if self.song_dir and os.path.isdir(self.song_dir):
+            return self.song_dir
+        return self.settings.get("export_dir") or QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+
+    def _pick(self):
+        f = choose_path(self, "Where to save the files", self.folder.text() or self._start_dir(), folder=True)
+        if f:
+            self.folder.setText(f)
 
     def _section(self, text):
         l = QLabel(text.upper())
@@ -926,10 +947,11 @@ class ExportDialog(QDialog):
             fixes.append((it["bar"], it["chord"], None if use == "out" else use))
         if fixes:
             songexport.apply_fixes(lead, fixes)
-        start = self.settings.get("export_dir") or QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
-        folder = choose_path(self, "Where to save the files", start, folder=True)
-        if not folder:
-            return
+        folder = self.folder.text().strip()
+        if not folder or not os.path.isdir(folder):
+            folder = choose_path(self, "Where to save the files", self._start_dir(), folder=True)
+            if not folder:
+                return
         base = os.path.join(folder, lead.file_name())
         made, failed = [], []
         for k in fmts:
@@ -953,7 +975,8 @@ class ExportDialog(QDialog):
                     os.remove(path)
                 except OSError:
                     pass
-        self.settings["export_dir"] = folder
+        if folder != self.song_dir:
+            self.settings["export_dir"] = folder
         self.settings["export_formats"] = fmts
         self.settings["export_lyrics"] = self.lyrics_box.isChecked()
         msg = QMessageBox(self)
@@ -3077,7 +3100,10 @@ class ChordSheet(QWidget):
         if vocals:
             k = next((i for i, v in enumerate(vocals) if v > 0.3), None)
             vstart = bars[k][0] if k is not None else None
-        dlg = ExportDialog(self, lead, vstart, self.panel.instrument, self.panel.settings_ref)
+        song_dir = None
+        if e.file_mode and getattr(e.song, "paths", None):
+            song_dir = os.path.dirname(e.song.paths[0])  # a saved song: its own folder
+        dlg = ExportDialog(self, lead, vstart, self.panel.instrument, self.panel.settings_ref, song_dir)
         dlg.exec()
 
     def _vocals(self, song_bars):
