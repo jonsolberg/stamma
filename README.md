@@ -6,27 +6,23 @@
 
 *Stämma* is Swedish for one part in a piece of music, as in *basstämma* (the bass part).
 
-<p align="center"><img src="docs/screenshot-song.png" width="560" alt="Stämma on Windows: a channel per part, and the chords"> <img src="docs/android-mixer.png" width="160" alt="Stämma Player on Android"></p>
+<p align="center"><img src="docs/screenshot-song.png" width="418" alt="Stämma on Windows: a channel per part, and the chords"> <img src="docs/chord-sheet.png" width="326" alt="The chord sheet: the song bar by bar, and scales to solo with"> <img src="docs/android-mixer.png" width="131" alt="Stämma Player on Android"></p>
 
 > **Download:** **[Windows](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** (10/11, 64-bit) · **[Ubuntu](https://github.com/jonsolberg/stamma/releases/latest/download/stamma_amd64.deb)** (22.04 or later) · **[Stämma Player for Android](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** (8 or later)
 
-<p align="center"><img src="docs/desktop.jpg" width="100%" alt="Stämma in use on a Windows desktop: the mixer, the circle of fifths and the chord sheet"></p>
-
 ## Features
 
-- **Listen** to Spotify, YouTube or any app and hear it split as it plays (3–8 seconds behind, as the AI listens ahead)
-- **Mixer:** volume, on/off and solo per part; split vocals into lead/backing and guitar into left/centre/right
-- **Chords:** found with AI as the music arrives, so they show before you hear them – the chord now and next, its guitar or piano shape, the key, the circle of fifths and the bars. **Chords** turns it on or off
-- **Chord sheet:** the song bar by bar with its parts (verse, chorus …) and chord shapes, and scales to solo with on the guitar neck
-- **Export** a song as a PDF lead sheet with the lyrics, MusicXML, Guitar Pro or ChordPro – the chords are checked first
-- **Voice** that says the next chord and counts down to it, in English or Swedish
+- **Listen** to Spotify, YouTube or any app and hear it split as it plays, a few seconds behind
+- **Mixer:** volume, on/off and solo per part; lead and backing vocals, guitar left/centre/right
+- **Chords** found before you hear them: the chord now and next with its guitar or piano shape, the key and the circle of fifths
+- **Chord sheet:** the song bar by bar with its parts (verse, chorus …), and scales to solo with on the guitar neck
+- **Voice** that says the next chord and counts down to it – English or Swedish, female or male
 - **Click** that follows the band, or tap or type a BPM
-- **Record** each song as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig; **Auto** records a whole set
+- **Export** a song as a PDF lead sheet with the lyrics, MusicXML, Guitar Pro or ChordPro
+- **Record** each song as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig
 - **Split a music file** without playing it
 - **Practise on the phone** in Stämma Player (mute, solo, loop, slow down, with the chords) or [Side B](https://github.com/jonsolberg/Side-B)
 - Runs on the processor, or faster on an NVIDIA graphics card ([see below](#graphics-card-version-nvidia))
-
-<p align="center"><img src="docs/chord-sheet.png" width="560" alt="The chord sheet: chords bar by bar, and scales to solo with"></p>
 
 ## Installation
 
@@ -60,7 +56,8 @@ With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/ta
 | **Split guitar / vocals** | Guitar L, C, R or Lead and Backing vocals – works best when the lead is in the centre |
 | **Click** | *Auto tempo* finds the beat; type a BPM, **Tap** or use **½×** / **2×** |
 | **Voice** | Says the next chord before it comes; female or male, English or Swedish, *Quiet*, *Normal* or *Chatty* |
-| **Chords** | Click a chord in a saved song to play from there. **I – IV – V** shows numbers in the key. **Sheet** shows the chords bar by bar and scales to solo with on the guitar neck. **Simplify** shows plain chords, without the quick ones in between. Saved with the song in `chords.json` |
+| **Chords** | Click a chord in a saved song to play from there. **I – IV – V**: numbers in the key. **Simplify**: without the quick chords in between. **Guitar / Piano**: which shapes show (on the piano, blue is the bass note) |
+| **Sheet** | The song bar by bar with its parts, the chord shapes and scales on the guitar neck. **Export…** saves it as PDF, MusicXML, Guitar Pro or ChordPro, with lyrics from [LRCLIB](https://lrclib.net); the chords are checked first |
 | **Original** | The unprocessed music |
 | **Record** | Name it and choose what to keep when you stop. Saved in *Music\\Stämma* |
 | **Open…** | Play a saved song, or split a music file |
@@ -76,6 +73,7 @@ With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/ta
 | You hear the music while Stämma is stopped | The music app isn't sending to **CABLE Input** (step 3). |
 | Silent after Start | Press **All** (every part may be off), check *Play on*, and check that music is playing. |
 | Sound stutters | Choose a longer *Delay*. |
+| The voice says few chords | Choose a longer *Delay*: the chords must be found before they are said. |
 | Something else | See the log in `%APPDATA%\Stamma\stamma.log`. |
 
 ## Graphics card version (NVIDIA)
