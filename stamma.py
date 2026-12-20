@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoub
                                QMessageBox, QSizePolicy, QGraphicsDropShadowEffect,
                                QDialog, QCheckBox, QLineEdit, QMenu, QFileDialog, QSlider,
                                QScrollArea, QSplitter, QTextBrowser, QTableWidget, QTableWidgetItem,
-                               QHeaderView, QAbstractItemView)
+                               QHeaderView, QAbstractItemView, QStackedWidget, QSpinBox)
 
 import engine as E
 import export
@@ -815,11 +815,53 @@ class ExportDialog(QDialog):
         lrow.addWidget(self.find_btn)
         lrow.addWidget(self.lyrics_lbl, 1)
         lay.addLayout(lrow)
-        lay.addWidget(self._section("Check the chords"))
+        # two pages: the parts of the song (to correct), and the check of the chords
+        tabs = QHBoxLayout()
+        tabs.setSpacing(6)
+        self.tab_parts = QPushButton("Parts of the song")
+        self.tab_check = QPushButton("Check the chords")
+        for k, b in enumerate((self.tab_parts, self.tab_check)):
+            b.setObjectName("toggle")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=k: self._page(k))
+            tabs.addWidget(b)
+        tabs.addStretch()
+        lay.addLayout(tabs)
+        self.pages = QStackedWidget()
+        lay.addWidget(self.pages, 1)
+        pp = QWidget()
+        pl = QVBoxLayout(pp)
+        pl.setContentsMargins(0, 0, 0, 0)
+        self.parts_lbl = QLabel("Found from where the chords and the lyrics repeat – a guess. Change a part's name or "
+                                "the bar it starts on if it's wrong; numbers are given on export.")
+        self.parts_lbl.setObjectName("status")
+        self.parts_lbl.setWordWrap(True)
+        pl.addWidget(self.parts_lbl)
+        self.parts = QTableWidget(0, 4)
+        self.parts.setHorizontalHeaderLabels(["Part", "From bar", "Bars", ""])
+        self.parts.verticalHeader().hide()
+        self.parts.setSelectionMode(QAbstractItemView.NoSelection)
+        self.parts.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        ph = self.parts.horizontalHeader()
+        ph.setSectionResizeMode(0, QHeaderView.Stretch)
+        for c in (1, 2, 3):
+            ph.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        pl.addWidget(self.parts, 1)
+        add = QPushButton("+ Add a part")
+        add.clicked.connect(self._add_part)
+        arow = QHBoxLayout()
+        arow.addWidget(add)
+        arow.addStretch()
+        pl.addLayout(arow)
+        self.pages.addWidget(pp)
+        cp = QWidget()
+        cl_ = QVBoxLayout(cp)
+        cl_.setContentsMargins(0, 0, 0, 0)
         self.check_lbl = QLabel()
         self.check_lbl.setObjectName("status")
         self.check_lbl.setWordWrap(True)
-        lay.addWidget(self.check_lbl)
+        cl_.addWidget(self.check_lbl)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Bar", "Chord", "Why", "Use"])
         self.table.verticalHeader().hide()
@@ -833,7 +875,9 @@ class ExportDialog(QDialog):
         self.table.setStyleSheet(f"QTableWidget {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px;"
                                  f" gridline-color: {LINE}; }} QHeaderView::section {{ background: {CARD_HI};"
                                  f" color: {MUTED}; border: none; padding: 5px; font-weight: 600; }}")
-        lay.addWidget(self.table, 1)
+        self.parts.setStyleSheet(self.table.styleSheet())
+        cl_.addWidget(self.table, 1)
+        self.pages.addWidget(cp)
         lay.addWidget(self._section("Formats"))
         self.fmt_boxes = {}
         saved = self.settings.get("export_formats", ["pdf"])
@@ -863,10 +907,13 @@ class ExportDialog(QDialog):
         btns.addWidget(go)
         lay.addLayout(btns)
         self.table.setMinimumHeight(120)
-        self.resize(720, 730)
+        self.parts.setMinimumHeight(190)
+        self.resize(720, 820)
         self.chord_sections = list(lead.sections)  # the parts as the chords tell them
         self.issues = songexport.check_chords(lead)
         self._fill()
+        self._fill_parts()
+        self._page(1 if self.issues else 0)
         if self.lyrics_box.isChecked() and self.title.text().strip():
             QTimer.singleShot(50, self._find)
 
@@ -879,6 +926,88 @@ class ExportDialog(QDialog):
         f = choose_path(self, "Where to save the files", self.folder.text() or self._start_dir(), folder=True)
         if f:
             self.folder.setText(f)
+
+    def _page(self, k):
+        self.pages.setCurrentIndex(k)
+        self.tab_parts.setChecked(k == 0)
+        self.tab_check.setChecked(k == 1)
+
+    KINDS = ["Intro", "Verse", "Pre-chorus", "Chorus", "Bridge", "Instrumental", "Outro"]
+
+    def _fill_parts(self, secs=None):
+        """The parts of the song in the list, to correct."""
+        secs = self.lead.sections if secs is None else secs
+        nb = len(self.lead.bars)
+        self.parts.setRowCount(0)
+        for sec in sorted(secs, key=lambda x: x[0]):
+            self._part_row(sec[2], sec[0] + 1, nb)
+        self._part_lengths()
+
+    def _part_row(self, kind, first, nb):
+        r = self.parts.rowCount()
+        self.parts.insertRow(r)
+        box = QComboBox()
+        box.setObjectName("small")
+        box.setEditable(True)
+        box.addItems(self.KINDS)
+        box.setCurrentText(kind)
+        self.parts.setCellWidget(r, 0, box)
+        spin = QSpinBox()
+        spin.setRange(1, max(1, nb))
+        spin.setValue(min(max(1, first), max(1, nb)))
+        spin.valueChanged.connect(self._part_lengths)
+        self.parts.setCellWidget(r, 1, spin)
+        self.parts.setItem(r, 2, QTableWidgetItem(""))
+        rm = QPushButton("✕")
+        rm.setToolTip("Remove this part (the one before it runs on)")
+        rm.setFixedWidth(34)
+        rm.clicked.connect(lambda _=False, w=rm: self._remove_part(w))
+        self.parts.setCellWidget(r, 3, rm)
+
+    def _rows(self):
+        out = []
+        for r in range(self.parts.rowCount()):
+            kind = self.parts.cellWidget(r, 0).currentText().strip() or "Part"
+            out.append((self.parts.cellWidget(r, 1).value() - 1, kind, r))
+        return sorted(out)
+
+    def _part_lengths(self, *_):
+        rows = self._rows()
+        nb = len(self.lead.bars)
+        for k, (first, kind, r) in enumerate(rows):
+            end = rows[k + 1][0] if k + 1 < len(rows) else nb
+            it = self.parts.item(r, 2)
+            if it is not None:
+                it.setText(str(max(0, end - first)))
+
+    def _add_part(self):
+        rows = self._rows()
+        last = rows[-1][0] + 1 if rows else 0
+        self._part_row("Verse", min(len(self.lead.bars), last + 4) or 1, len(self.lead.bars))
+        self._part_lengths()
+
+    def _remove_part(self, button):
+        for r in range(self.parts.rowCount()):
+            if self.parts.cellWidget(r, 3) is button:
+                self.parts.removeRow(r)
+                break
+        self._part_lengths()
+
+    def _parts_from_list(self):
+        """The parts as they are in the list now: (first bar, bars, kind, number)."""
+        rows = self._rows()
+        nb = len(self.lead.bars)
+        out, count = [], {}
+        for k, (first, kind, _) in enumerate(rows):
+            end = rows[k + 1][0] if k + 1 < len(rows) else nb
+            if end <= first:
+                continue
+            num = 0
+            if kind in ("Verse", "Chorus"):
+                count[kind] = count.get(kind, 0) + 1
+                num = count[kind]
+            out.append((first, end - first, kind, num))
+        return out
 
     def _section(self, text):
         l = QLabel(text.upper())
@@ -946,6 +1075,7 @@ class ExportDialog(QDialog):
             self.lead.sections = secs
             self.issues = songexport.check_chords(self.lead)
             self._fill()
+            self._fill_parts()
         self.lyrics_lbl.setText(f"Found {sung} lines" + (", timed" if synced else ", not timed (they come after the chords)")
                                 + (f" · moved {shift:+.1f} s to the singing" if abs(shift) >= 0.3 else "")
                                 + (" · verse and chorus from the lyrics" if secs else ""))
@@ -961,7 +1091,9 @@ class ExportDialog(QDialog):
         lead.album = self.album.text().strip()
         if not self.lyrics_box.isChecked():
             lead.lyrics, lead.synced = None, False
-            lead.sections = list(self.chord_sections)
+        parts = self._parts_from_list()
+        if parts:
+            lead.sections = parts
         fixes = []
         for it, box in zip(self.issues, self.uses):
             use = box.currentData()
