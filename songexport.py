@@ -559,15 +559,34 @@ def _norm(line):
     return re.sub(r"\s+", " ", re.sub(r"[^\w ]+", "", line.lower(), flags=re.UNICODE)).strip()
 
 
+def _stanzas(lines, blanks):
+    """Timed lines in stanzas: split where the lyrics have an empty line, or a pause clearly
+    longer than between the lines around it."""
+    if not lines:
+        return []
+    gaps = [lines[i + 1][0] - lines[i][0] for i in range(len(lines) - 1)]
+    typical = sorted(gaps)[len(gaps) // 2] if gaps else 4.0
+    out = [[lines[0]]]
+    for i in range(1, len(lines)):
+        t = lines[i][0]
+        blank = any(lines[i - 1][0] < b < t for b in blanks)
+        if blank or t - lines[i - 1][0] > 2.2 * typical:
+            out.append([])
+        out[-1].append(lines[i])
+    return out
+
+
 def lyric_sections(lead):
-    """The parts of the song from its timed lyrics, or None when they don't tell.
-    Parts named in the lyrics ("[Chorus]", "Verse 2:") are used as they are. Otherwise the chorus
-    is where the same lines come back: runs of two or more lines heard again later in the song
-    (or one line heard three times or more). Sung lines heard once are verses. Where nobody sings
-    for two bars or more, the chords' own parts stay (intro, bridge, solo, outro)."""
+    """The parts of the song from its timed lyrics and its chords, or None when they don't tell.
+    Parts named in the lyrics ("[Chorus]", "Verse 2:") are used as they are. Otherwise the lyrics
+    are cut into stanzas (at their empty lines, or longer pauses), and the stanzas played over the
+    same chords are grouped: the group whose words come back the most is the chorus, the group
+    the singing starts with the verse, and a stanza over chords heard nowhere else the bridge.
+    Where nobody sings for two bars or more, the chords' own parts stay (intro, solo, outro)."""
     if not lead.lyrics or not lead.synced or not lead.bars:
         return None
     timed = [(t, w) for t, w in lead.lyrics if t is not None and w]
+    blanks = [t for t, w in lead.lyrics if t is not None and not w]
     if len(timed) < 6:
         return None
     nb = len(lead.bars)
@@ -580,37 +599,78 @@ def lyric_sections(lead):
             best -= 1
         return best
 
-    # 1. parts named in the lyrics
     marks = [(t, marker(w)) for t, w in timed if marker(w)]
     lines = [(t, w) for t, w in timed if not marker(w)]
     blocks = []  # (time, kind)
-    if len(marks) >= 2:
-        blocks = [(t, k) for t, k in marks]
-    else:
-        # 2. repeated lines
-        n = [_norm(w) for _, w in lines]
-        chorus = [False] * len(n)
-        for i in range(len(n)):
-            for j in range(i + 1, len(n)):
-                L = 0
-                while j + L < len(n) and i + L < j and n[i + L] == n[j + L] and n[i + L]:
-                    L += 1
-                if L >= 2:
-                    for k in range(L):
-                        chorus[i + k] = chorus[j + k] = True
-        count = {}
-        for x in n:
-            count[x] = count.get(x, 0) + 1
-        for i, x in enumerate(n):
-            if x and count[x] >= 3:
-                chorus[i] = True
-        if not any(chorus) or all(chorus):
+    if len(marks) >= 2:  # 1. the parts named in the lyrics
+        blocks = list(marks)
+    else:  # 2. stanzas, grouped by their chords, named by their words
+        st = _stanzas(lines, blanks)
+        if len(st) < 3:
             return None
+        spans = []
+        for k, s_ in enumerate(st):
+            b0 = bar_at(s_[0][0])
+            b1 = bar_at(st[k + 1][0][0]) if k + 1 < len(st) else min(nb, bar_at(s_[-1][0]) + 2)
+            spans.append((b0, max(b0 + 1, b1)))
+        def chords_of(b0, b1):
+            return [h for i in range(b0, min(b1, nb)) for h in
+                    [tuple(harmony.basic(c) for c, _, _ in lead.bars[i][2] if c is not None)]]
+        sig = [chords_of(*sp) for sp in spans]
+        flat = [set(x for bar in sg for x in bar) for sg in sig]
+        import difflib
+        def alike(a_, b_):
+            return difflib.SequenceMatcher(None, a_, b_).ratio() >= 0.6
+        group = []
+        reps = []
+        for sg in sig:
+            for gi, r in enumerate(reps):
+                if alike(sg, r):
+                    group.append(gi)
+                    break
+            else:
+                reps.append(sg)
+                group.append(len(reps) - 1)
+        # how much of each stanza's words are sung again elsewhere
+        norm = [[_norm(w) for _, w in s_] for s_ in st]
+        def repeated(k):
+            others = [x for j, n in enumerate(norm) if j != k for x in n]
+            return sum(1 for x in norm[k] if x and x in others) / max(1, len(norm[k]))
+        rep = [repeated(k) for k in range(len(st))]
+        groups = sorted(set(group))
+        size = {g: group.count(g) for g in groups}
+        score = {g: sum(rep[k] for k in range(len(st)) if group[k] == g) / size[g] for g in groups}
+        multi = [g for g in groups if size[g] > 1]
+        chorus = None
+        if multi:
+            best = max(multi, key=lambda g: (score[g], -group.index(g)))
+            if score[best] >= 0.15:
+                chorus = best
+            elif len(multi) > 1:
+                chorus = [g for g in multi if g != group[0]][0]  # the second kind of stanza heard
+        if chorus is None:
+            # no group of stanzas: a stanza whose words come back is the chorus
+            if max(rep) < 0.3:
+                return None
+        kinds = []
+        for k in range(len(st)):
+            g = group[k]
+            if chorus is not None and g == chorus or chorus is None and rep[k] >= 0.3:
+                kinds.append("Chorus")
+                continue
+            others = set(x for j in range(len(st)) if j != k for x in flat[j])
+            if size[g] == 1 and flat[k] and len(flat[k] & others) / len(flat[k]) < 0.5 and 0 < k < len(st) - 1:
+                kinds.append("Bridge")  # chords heard nowhere else in the song
+            else:
+                kinds.append("Verse")
+        # the last stanza singing one line over and over (a fade-out): the outro
+        last = norm[-1]
+        if len(st) > 2 and kinds[-1] != "Chorus" and len(last) >= 2 and len(set(last)) <= len(last) / 2:
+            kinds[-1] = "Outro"
         prev = None
-        for (t, _), c in zip(lines, chorus):
-            kind = "Chorus" if c else "Verse"
+        for s_, kind in zip(st, kinds):
             if kind != prev:
-                blocks.append((t, kind))
+                blocks.append((s_[0][0], kind))
                 prev = kind
     # the sung parts as bars; a gap without singing keeps the chords' part there
     sung_end = {}
@@ -626,18 +686,10 @@ def lyric_sections(lead):
         for i in range(b0, min(b1, nb)):
             label[i] = kind if (i < end or kind in ("Intro", "Outro", "Bridge", "Instrumental")) else None
     first = next((i for i, x in enumerate(label) if x), nb)
-    chord_kind = [None] * nb
-    for sec in lead.sections:
-        for i in range(sec[0], min(sec[0] + sec[1], nb)):
-            chord_kind[i] = sec[2]
     for i in range(nb):
-        if label[i] is None:  # no singing here: the chords' part, else an intro, solo or outro
-            ck = chord_kind[i]
+        if label[i] is None:  # no singing here: an intro, a solo or the outro
             label[i] = ("Intro" if i < first else
-                        "Outro" if all(x is None or x == "Outro" for x in label[i:]) else
-                        ck if ck in ("Bridge", "Instrumental") else "Instrumental")
-        elif chord_kind[i] == "Bridge" and label[i] == "Verse":
-            label[i] = "Bridge"  # chords heard only once, under lines sung once: the bridge
+                        "Outro" if all(x is None or x == "Outro" for x in label[i:]) else "Instrumental")
     out, count = [], {}
     for i, kind in enumerate(label):
         if out and out[-1][2] == kind:
@@ -648,5 +700,4 @@ def lyric_sections(lead):
             count[kind] = count.get(kind, 0) + 1
             num = count[kind]
         out.append((i, 1, kind, num))
-    # a new verse or chorus right after one of the same kind (two blocks in a row) keeps one number
     return out
