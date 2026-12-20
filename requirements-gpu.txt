@@ -4,5 +4,7 @@ transformers>=4.51,<4.60
 huggingface_hub
 muq
 x-transformers
+ema-pytorch
+loguru
 omegaconf
 scipy

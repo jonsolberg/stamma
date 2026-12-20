@@ -34,7 +34,7 @@ if importlib.util.find_spec("muq") is not None:
                       "transformers.modeling_outputs", "transformers.activations", "scipy.signal",
                       "scipy.interpolate", "torchaudio", "torchaudio.transforms"]
     for pkg in ("muq", "x_transformers", "assoc_scan", "torch_einops_utils", "omegaconf", "antlr4", "einx", "easydict", "nnAudio",
-                "huggingface_hub", "ema_pytorch", "beartype"):
+                "huggingface_hub", "ema_pytorch", "loguru", "beartype"):
         if importlib.util.find_spec(pkg) is not None:
             hiddenimports += collect_submodules(pkg)
             datas += collect_data_files(pkg)
