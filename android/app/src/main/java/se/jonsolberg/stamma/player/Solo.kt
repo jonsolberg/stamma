@@ -474,7 +474,11 @@ object Sections {
         }
         if (start > 0) parts.add(0, Part(0, start, null))
         val seen = parts.groupBy { it.sig }
-        val repeated = parts.mapNotNull { it.sig }.distinct().filter { (seen[it]?.size ?: 0) > 1 }
+        var repeated = parts.mapNotNull { it.sig }.distinct().filter { (seen[it]?.size ?: 0) > 1 }
+        if (repeated.isEmpty()) {  // one pattern over and over (a loop, a blues): verses
+            val long = parts.filter { it.sig != null && it.nb >= 2 * phrase }
+            if (long.isNotEmpty()) repeated = listOf(long.maxByOrNull { p -> seen[p.sig]!!.sumOf { it.nb } }!!.sig!!)
+        }
         val names = HashMap<List<Int>, String>()
         if (repeated.isNotEmpty()) {
             names[repeated[0]] = "Verse"

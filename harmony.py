@@ -1284,6 +1284,10 @@ def sections(song_bars, vocals=None, lyric_chorus=None, phrase=4):
         seen.setdefault(p[2], []).append(p)
     repeated = [s for s in dict.fromkeys(p[2] for p in parts) if s is not None and len(seen[s]) > 1]
     names = {}
+    if not repeated:  # one pattern over and over (a loop, a blues): verses
+        long = [p[2] for p in parts if p[2] is not None and p[1] >= 2 * phrase]
+        if long:
+            repeated = [max(long, key=lambda s_: sum(p[1] for p in seen[s_]))]
     if repeated:
         names[repeated[0]] = "Verse"
         if len(repeated) > 1:
