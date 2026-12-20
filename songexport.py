@@ -94,12 +94,35 @@ def load_parts(folder):
 # -- lyrics ----------------------------------------------------------------------------------
 
 def clean_title(title):
-    """A title as LRCLIB knows it: without "- Remastered 2011", "(Live)", "[Official Video]", a BPM …"""
+    """A title as LRCLIB knows it: without "- Remastered 2011", "(Live)", "[Official Video]", a BPM
+    ("95 BPM", "95.1 BPM", even "95 (2).1 BPM"), or a copy number like "(2)"."""
+    t = re.sub(r"\s*\d{2,3}(?:\s*\(\d+\))?(?:[.,]\d+)?\s*BPM\b.*$", "", title, flags=re.I)
+    t = re.sub(r"\s*\(\d+\)\s*$", "", t)
     t = re.sub(r"\s*[\(\[][^\)\]]*(remaster|live|version|edit|mix|video|audio|mono|stereo|deluxe|bonus)[^\)\]]*[\)\]]",
-               "", title, flags=re.I)
+               "", t, flags=re.I)
     t = re.sub(r"\s+-\s+.*(remaster|live|version|edit|mix|mono|stereo).*$", "", t, flags=re.I)
-    t = re.sub(r"\s*\d{2,3}(?:[.,]\d)?\s*BPM\b", "", t, flags=re.I)
     return t.strip() or title
+
+
+def guess_from_folder(folder, artist="", title=""):
+    """(artist, title, album) of a song saved by Stämma, from its folders:
+    Music/Stämma/<Artist – Album>/<Title 120 BPM>/ – the BPM, copy numbers like "(2)" and the like
+    taken away. Folders of other shapes give what they can."""
+    name = os.path.basename(os.path.normpath(folder))
+    parent = os.path.basename(os.path.dirname(os.path.normpath(folder)))
+    t = clean_title(name)
+    album = ""
+    for sep in (" – ", " — ", " - "):
+        if sep in parent:
+            artist, album = (x.strip() for x in parent.split(sep, 1))
+            break
+    else:
+        if parent and parent.lower() not in ("stämma", "stamma", "music", "musik", "recordings"):
+            artist = artist or parent
+    for sep in (" – ", " - "):  # "Artist - Title" in the song's own folder name
+        if sep in t and not artist:
+            artist, t = (x.strip() for x in t.split(sep, 1))
+    return artist, t or title, album
 
 
 def fetch_lyrics(artist, title, duration=None, album=None, timeout=20, log=None):

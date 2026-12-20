@@ -3236,17 +3236,8 @@ class ChordSheet(QWidget):
             name = e.song.name
             artist, title = (name.split(" - ", 1) + [""])[:2] if " - " in name else ("", name)
             paths = getattr(e.song, "paths", [])
-            if paths:  # the tags of the song's files, else the folder names
-                try:
-                    a_, t_, al_, _ = songfile.song_info(paths[0])
-                    artist, album = a_ or artist, al_
-                    if t_ and songfile.part_label(os.path.basename(paths[0])).lower() not in t_.lower():
-                        title = t_
-                    if not album:
-                        up = os.path.basename(os.path.dirname(os.path.dirname(paths[0])))
-                        album = "" if up.lower() in ("stämma", "stamma", "music", "musik") else up
-                except Exception:
-                    pass
+            if paths:
+                artist, title, album = songexport.guess_from_folder(os.path.dirname(paths[0]), artist, title)
         else:
             np_ = getattr(self.panel, "now_playing", None)
             if np_ is not None and np_.history:
