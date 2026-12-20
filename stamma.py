@@ -1763,8 +1763,8 @@ class PianoKeys(QWidget):
 
     def _layout(self):
         whites = [n for n in range(self.LOW, self.HIGH + 1) if self._white(n)]
-        kw = (self.W - 2) / len(whites)
-        top, h = 2.0, self.H - 4.0
+        kw = (self.width() - 2) / len(whites)  # the size it was given, which a card may make smaller
+        top, h = 2.0, self.height() - 4.0
         rects = {}
         for i, n in enumerate(whites):
             rects[n] = QRectF(1 + i * kw, top, kw, h)
