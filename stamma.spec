@@ -33,7 +33,7 @@ if importlib.util.find_spec("muq") is not None:
                       "transformers.models.wav2vec2_conformer.configuration_wav2vec2_conformer",
                       "transformers.modeling_outputs", "transformers.activations", "scipy.signal",
                       "scipy.interpolate", "torchaudio", "torchaudio.transforms"]
-    for pkg in ("muq", "x_transformers", "omegaconf", "antlr4", "einx", "easydict", "nnAudio",
+    for pkg in ("muq", "x_transformers", "assoc_scan", "torch_einops_utils", "omegaconf", "antlr4", "einx", "easydict", "nnAudio",
                 "huggingface_hub", "ema_pytorch", "beartype"):
         if importlib.util.find_spec(pkg) is not None:
             hiddenimports += collect_submodules(pkg)
@@ -58,8 +58,10 @@ a = Analysis(
     excludes=["tkinter", "matplotlib", "IPython", "pandas", "notebook", "pytest",
               "hf_xet", "torchvision"],  # torchvision: pulled in by muq's packages, never used
     noarchive=False,
-    # as source files: Triton (where installed) reads the code of the functions it compiles
-    module_collection_mode={"x_transformers": "py"},
+    # as source files: TorchScript and Triton read the code of the functions they compile
+    # (assoc_scan compiles one as x_transformers loads)
+    module_collection_mode={m: "py" for m in ("x_transformers", "assoc_scan", "torch_einops_utils",
+                                              "einx", "muq", "nnAudio")},
 )
 
 
