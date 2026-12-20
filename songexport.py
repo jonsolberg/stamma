@@ -644,7 +644,9 @@ def lyric_sections(lead):
         chorus = None
         if multi:
             best = max(multi, key=lambda g: (score[g], -group.index(g)))
-            if score[best] >= 0.15:
+            if size[best] >= 0.6 * len(st) and len(multi) == 1:
+                chorus = None  # verse and chorus on the same chords (as in Weak): the words alone tell
+            elif score[best] >= 0.15:
                 chorus = best
             elif len(multi) > 1:
                 chorus = [g for g in multi if g != group[0]][0]  # the second kind of stanza heard
