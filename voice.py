@@ -251,6 +251,11 @@ class Voice:
         if not tl or not self._load():
             return out
         b = a + n
+        # only the chords near here (a long evening listening live gathers thousands); the parts
+        # of the song are found from the last six minutes
+        tl = [x for x in tl if x[1] > a - 360 * self.sr and x[0] < b + 30 * self.sr]
+        if not tl:
+            return out
         events = dict(self.plan(tl, grid, spell, a, b))
         # words already begun stay as they were, even if the chords were heard again since
         for p, c in list(self.said.items()):

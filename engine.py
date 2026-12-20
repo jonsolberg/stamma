@@ -800,17 +800,17 @@ class Engine:
         the click's beat (mono). Silent when the voice channel is off, or there are no chords."""
         if self.gvec[E_VOICE] <= 0 and self.recorder is None:
             return np.zeros(n, np.float32)
-        if self.file_mode:
-            sc = self.song_chords
-            tl = sc["chords"] if sc else []
-            key = harmony.key_at(sc["keys"], pos) if sc else None
-        else:
-            lc = self.live_chords
-            tl = lc.timeline() if lc is not None else []
-            key = lc.key(pos) if lc is not None else None
-        g = self.beat_grid if self.click_ready() else None
-        spell = harmony.key_spell(*key) if key else harmony.MIXED
         try:
+            if self.file_mode:
+                sc = getattr(self, "song_chords", None)
+                tl = sc["chords"] if sc else []
+                key = harmony.key_at(sc["keys"], pos) if sc else None
+            else:
+                lc = getattr(self, "live_chords", None)
+                tl = lc.timeline() if lc is not None else []
+                key = lc.key(pos) if lc is not None else None
+            g = getattr(self, "beat_grid", None) if self.click_ready() else None
+            spell = harmony.key_spell(*key) if key else harmony.MIXED
             return self.voice.render(int(pos), n, tl, g, spell)
         except Exception:
             log(traceback.format_exc())
