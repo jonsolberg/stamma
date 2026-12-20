@@ -3417,6 +3417,7 @@ class Bridge(QObject):
     chords_ready = Signal(object, object)  # (the song, its chords and keys in seconds)
     chords_progress = Signal(object, str)  # (the song, a message)
     form_ready = Signal(object)            # the song, whose parts the AI has found
+    song_prepared = Signal(object)         # the song, its chords and parts found: it can play
     saved = Signal(str)
     status = Signal(str)
     started = Signal()
@@ -3448,6 +3449,7 @@ class MainWindow(QWidget):
         self.bridge.chords_ready.connect(self._chords_ready)
         self.bridge.chords_progress.connect(self._chords_progress)
         self.bridge.form_ready.connect(self._form_ready)
+        self.bridge.song_prepared.connect(self._song_prepared)
         self.bridge.saved_paths.connect(lambda paths: self._load_song_files(
             [p for p in paths if p.lower().endswith(songfile.AUDIO)]))
         self.settings = self._load_settings()
@@ -4099,6 +4101,21 @@ class MainWindow(QWidget):
         if self.loading:
             self.notice.show_message("Starting…", self._load_text, None)
             return
+        prep = getattr(self, "_prep", None)
+        if prep:  # a song's chords and parts being found before it plays
+            name, st = prep
+            bits, fr = [], None
+            if st["chords"] is not None:
+                fr = float(st["chords"])
+                bits.append("Chords: " + ("done" if fr >= 1 else f"{int(fr * 100)} %"))
+            if st["parts"] is not None:
+                bits.append("Verse, chorus …: " + {"done": "done", "download": "downloading the AI model (2.7 GB, once)"}
+                            .get(st["parts"], "finding them"))
+                if st["chords"] is None or fr >= 1:
+                    fr = None if st["parts"] != "done" else 1.0  # only the parts left: a busy bar
+            self.notice.show_message(f"Getting “{name}” ready…",
+                                     "  ·  ".join(bits) + "\nIt plays when they're found – only the first time.", fr)
+            return
         if not e.running or e.file_mode:
             self.notice.hide()
             return
@@ -4352,12 +4369,14 @@ class MainWindow(QWidget):
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _song_ready(self, song):
+    def _song_ready(self, song, prepared=False):
         e = self.engine
         self._auto_recording = False
         if e.running:
             self.rec_btn.setChecked(False)
             e.stop()
+        if not prepared and self._prepare_song(song):
+            return  # it plays when its chords and parts are found
         out_idx = self._out_index()
         if out_idx is None:
             QMessageBox.warning(self, APP_NAME, "Choose where to play.")
@@ -4384,6 +4403,62 @@ class MainWindow(QWidget):
         e.play(True)
         if e.chords_on:
             self._find_song_chords(song)
+
+    def _prepare_song(self, song):
+        """A saved song's chords and parts, found with AI before it plays (once – then they're
+        kept in its folder), with the progress shown. False if there's nothing to find."""
+        e = self.engine
+        folder = getattr(song, "folder", None)
+        if not folder:
+            return False
+        need_chords = e.chords_on and harmony.model_available() and not harmony.load(folder)
+        need_parts = (songform.available() and not songform.load(folder)
+                      and not songexport.firm_parts(folder))
+        if not (need_chords or need_parts):
+            return False
+        token = object()
+        self._prep_token = token
+        state = {"chords": 0.0 if need_chords else None, "parts": "working" if need_parts else None}
+        self._prep = (song.name, state)
+        self.start_btn.setEnabled(False)
+        self.open_btn.setEnabled(False)
+        self._set_status(f"Getting “{song.name}” ready – finding its chords and parts…")
+
+        def chords():
+            try:
+                result = harmony.analyse({E.TRACKS[i]: x.astype(np.float32) / 32768 for i, x in song.tracks.items()},
+                                         E.SR, progress=lambda f: state.__setitem__("chords", f))
+                harmony.save(folder, result)
+            except Exception:
+                E.log(traceback.format_exc())
+            state["chords"] = 1.0
+
+        def parts():
+            try:
+                songform.find(folder, form_tracks(song), E.SR,
+                              progress=lambda m: state.__setitem__("parts", "download" if "Download" in m else "working"),
+                              log=E.log)
+            except Exception:
+                E.log(traceback.format_exc())
+            state["parts"] = "done"
+
+        def run():
+            jobs = [threading.Thread(target=f, daemon=True) for f, need in ((chords, need_chords), (parts, need_parts)) if need]
+            for j in jobs:
+                j.start()
+            for j in jobs:
+                j.join()
+            if getattr(self, "_prep_token", None) is token:
+                self.bridge.song_prepared.emit(song)
+
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    def _song_prepared(self, song):
+        self._prep = None
+        self.start_btn.setEnabled(True)
+        self.open_btn.setEnabled(True)
+        self._song_ready(song, prepared=True)
 
     def _show_help(self):
         dlg = getattr(self, "_help", None)
