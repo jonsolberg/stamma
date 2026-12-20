@@ -58,7 +58,7 @@ def controls():
                    "to see it large."),
         ("Sheet", "The song bar by bar, with its parts, the chord shapes and scales to solo with on the "
                   "guitar neck."),
-        ("Export", "The song as a PDF lead sheet with the lyrics, or as MusicXML, Guitar Pro or ChordPro. "
+        ("Export", "The song as a PDF lead sheet with the lyrics, or as MusicXML, Guitar Pro or ChordPro. With the lyrics, verse and chorus come from them: where they are named, or where the lines repeat. "
                    "The chords are checked first."),
         ("Original", "The music as it was, not split."),
         ("Record", "Name it and choose what to keep when you stop. Saved in <i>Music/Stämma</i>. "

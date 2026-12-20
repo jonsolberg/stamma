@@ -864,6 +864,7 @@ class ExportDialog(QDialog):
         lay.addLayout(btns)
         self.table.setMinimumHeight(120)
         self.resize(720, 730)
+        self.chord_sections = list(lead.sections)  # the parts as the chords tell them
         self.issues = songexport.check_chords(lead)
         self._fill()
         if self.lyrics_box.isChecked() and self.title.text().strip():
@@ -938,9 +939,16 @@ class ExportDialog(QDialog):
             self.lyrics_lbl.setText("Not found – check the title and artist, or export without them")
             return
         shift = songexport.align_lyrics(self.lead, self.vocals_start)
-        sung = sum(1 for _, w in lines if w)
+        sung = sum(1 for _, w in lines if w and not songexport.marker(w))
+        # the parts of the song from the lyrics: where they are named, or where the lines repeat
+        secs = songexport.lyric_sections(self.lead)
+        if secs:
+            self.lead.sections = secs
+            self.issues = songexport.check_chords(self.lead)
+            self._fill()
         self.lyrics_lbl.setText(f"Found {sung} lines" + (", timed" if synced else ", not timed (they come after the chords)")
-                                + (f" · moved {shift:+.1f} s to the singing" if abs(shift) >= 0.3 else ""))
+                                + (f" · moved {shift:+.1f} s to the singing" if abs(shift) >= 0.3 else "")
+                                + (" · verse and chorus from the lyrics" if secs else ""))
 
     def _go(self):
         fmts = [k for k, b in self.fmt_boxes.items() if b.isChecked()]
@@ -953,6 +961,7 @@ class ExportDialog(QDialog):
         lead.album = self.album.text().strip()
         if not self.lyrics_box.isChecked():
             lead.lyrics, lead.synced = None, False
+            lead.sections = list(self.chord_sections)
         fixes = []
         for it, box in zip(self.issues, self.uses):
             use = box.currentData()

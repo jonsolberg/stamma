@@ -116,14 +116,48 @@ def fetch_lyrics(artist, title, duration=None, album=None, timeout=20, log=None)
 
 
 def parse_lrc(text):
+    """[(time s, line)] from LRC. A part's name in brackets ("[Chorus]") is kept as a line of its own;
+    a name with no time of its own takes the time of the line after it."""
     out = []
+    pending = []
     for line in text.splitlines():
         stamps = re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\]", line)
-        words = re.sub(r"\[[^\]]*\]", "", line).strip()
+        words = re.sub(r"\[\d+:\d+(?:\.\d+)?\]", "", line).strip()
+        if not stamps:
+            if marker(words):
+                pending.append(words)
+            continue
         for m, s in stamps:
-            out.append((int(m) * 60 + float(s), words))
+            t = int(m) * 60 + float(s)
+            for p in pending:
+                out.append((t - 0.01, p))
+            pending = []
+            out.append((t, words))
     out.sort(key=lambda x: x[0])
     return out
+
+
+_MARK = re.compile(r"^[\[\(]?\s*(intro|verse|vers|chorus|refrain|refräng|hook|pre[- ]?chorus|bridge|stick|"
+                   r"middle ?8|solo|instrumental|interlude|outro|post[- ]?chorus)\s*(\d+)?\s*[^\]\)]*[\]\):]?\s*$", re.I)
+_KINDS = {"intro": "Intro", "verse": "Verse", "vers": "Verse", "chorus": "Chorus", "refrain": "Chorus",
+          "refräng": "Chorus", "hook": "Chorus", "bridge": "Bridge", "stick": "Bridge", "middle 8": "Bridge",
+          "middle8": "Bridge", "solo": "Instrumental", "instrumental": "Instrumental", "interlude": "Instrumental",
+          "outro": "Outro"}
+
+
+def marker(text):
+    """A part's name written in the lyrics ("[Chorus]", "Verse 2:", "(Bridge)") -> kind, else None."""
+    if not text or len(text) > 40:
+        return None
+    m = _MARK.match(text.strip())
+    if not m:
+        return None
+    w = m.group(1).lower()
+    if w.startswith("pre"):
+        return "Pre-chorus"
+    if w.startswith("post"):
+        return "Chorus"
+    return _KINDS.get(w, _KINDS.get(w.replace(" ", ""), None))
 
 
 def align_lyrics(lead, vocals_start=None):
@@ -145,7 +179,7 @@ def lyric_lines(lead):
     """[(time, end, text)] of the sung lines (empty lines dropped), each ending where the next begins."""
     if not lead.lyrics or not lead.synced:
         return []
-    ls = [(t, w) for t, w in lead.lyrics if t is not None]
+    ls = [(t, w) for t, w in lead.lyrics if t is not None and not marker(w)]
     end = lead.bars[-1][1] if lead.bars else (ls[-1][0] + 4 if ls else 0)
     out = []
     for i, (t, w) in enumerate(ls):
@@ -331,9 +365,14 @@ def to_chordpro(lead):
                     if tc <= t + 0.15:
                         cur = c
                 pos = place_chords(w, changes, t, e, cur)
+                at = {}
+                for i, c in pos:  # chords on the same word stay in the order they come
+                    names = at.setdefault(i, [])
+                    if not names or names[-1] != lead.name(c):
+                        names.append(lead.name(c))
                 s = w
-                for i, c in sorted(pos, reverse=True):
-                    s = s[:i] + f"[{lead.name(c)}]" + s[i:]
+                for i in sorted(at, reverse=True):
+                    s = s[:i] + "".join(f"[{n}]" for n in at[i]) + s[i:]
                 out.append(s)
         else:
             row = []
@@ -512,3 +551,102 @@ def to_pdf(lead, path, instrument="guitar", font_family=None):
     where nothing is sung), then the song on staves with slashes and chord symbols."""
     import pdfsheet
     pdfsheet.write(lead, path, instrument, font_family)
+
+
+# -- the parts of the song from its lyrics ---------------------------------------------------
+
+def _norm(line):
+    return re.sub(r"\s+", " ", re.sub(r"[^\w ]+", "", line.lower(), flags=re.UNICODE)).strip()
+
+
+def lyric_sections(lead):
+    """The parts of the song from its timed lyrics, or None when they don't tell.
+    Parts named in the lyrics ("[Chorus]", "Verse 2:") are used as they are. Otherwise the chorus
+    is where the same lines come back: runs of two or more lines heard again later in the song
+    (or one line heard three times or more). Sung lines heard once are verses. Where nobody sings
+    for two bars or more, the chords' own parts stay (intro, bridge, solo, outro)."""
+    if not lead.lyrics or not lead.synced or not lead.bars:
+        return None
+    timed = [(t, w) for t, w in lead.lyrics if t is not None and w]
+    if len(timed) < 6:
+        return None
+    nb = len(lead.bars)
+    starts = [b[0] for b in lead.bars]
+    beat = (lead.bars[0][1] - lead.bars[0][0]) / max(1, lead.meter)
+
+    def bar_at(t):  # the bar a part starting at t begins in (a pickup a beat early counts as the next bar)
+        best = min(range(nb), key=lambda i: abs(starts[i] - t))
+        if starts[best] - t > 1.5 * beat and best > 0:
+            best -= 1
+        return best
+
+    # 1. parts named in the lyrics
+    marks = [(t, marker(w)) for t, w in timed if marker(w)]
+    lines = [(t, w) for t, w in timed if not marker(w)]
+    blocks = []  # (time, kind)
+    if len(marks) >= 2:
+        blocks = [(t, k) for t, k in marks]
+    else:
+        # 2. repeated lines
+        n = [_norm(w) for _, w in lines]
+        chorus = [False] * len(n)
+        for i in range(len(n)):
+            for j in range(i + 1, len(n)):
+                L = 0
+                while j + L < len(n) and i + L < j and n[i + L] == n[j + L] and n[i + L]:
+                    L += 1
+                if L >= 2:
+                    for k in range(L):
+                        chorus[i + k] = chorus[j + k] = True
+        count = {}
+        for x in n:
+            count[x] = count.get(x, 0) + 1
+        for i, x in enumerate(n):
+            if x and count[x] >= 3:
+                chorus[i] = True
+        if not any(chorus) or all(chorus):
+            return None
+        prev = None
+        for (t, _), c in zip(lines, chorus):
+            kind = "Chorus" if c else "Verse"
+            if kind != prev:
+                blocks.append((t, kind))
+                prev = kind
+    # the sung parts as bars; a gap without singing keeps the chords' part there
+    sung_end = {}
+    for k, (t, kind) in enumerate(blocks):
+        nxt = blocks[k + 1][0] if k + 1 < len(blocks) else None
+        inside = [lt for lt, _ in lines if lt >= t - 0.05 and (nxt is None or lt < nxt - 0.05)]
+        sung_end[k] = (max(inside) + 4.0) if inside else t + 4.0  # (a line lasts a few seconds)
+    label = [None] * nb
+    for k, (t, kind) in enumerate(blocks):
+        b0 = bar_at(t)
+        b1 = bar_at(blocks[k + 1][0]) if k + 1 < len(blocks) else nb
+        end = bar_at(sung_end[k]) + 1
+        for i in range(b0, min(b1, nb)):
+            label[i] = kind if (i < end or kind in ("Intro", "Outro", "Bridge", "Instrumental")) else None
+    first = next((i for i, x in enumerate(label) if x), nb)
+    chord_kind = [None] * nb
+    for sec in lead.sections:
+        for i in range(sec[0], min(sec[0] + sec[1], nb)):
+            chord_kind[i] = sec[2]
+    for i in range(nb):
+        if label[i] is None:  # no singing here: the chords' part, else an intro, solo or outro
+            ck = chord_kind[i]
+            label[i] = ("Intro" if i < first else
+                        "Outro" if all(x is None or x == "Outro" for x in label[i:]) else
+                        ck if ck in ("Bridge", "Instrumental") else "Instrumental")
+        elif chord_kind[i] == "Bridge" and label[i] == "Verse":
+            label[i] = "Bridge"  # chords heard only once, under lines sung once: the bridge
+    out, count = [], {}
+    for i, kind in enumerate(label):
+        if out and out[-1][2] == kind:
+            out[-1] = (out[-1][0], out[-1][1] + 1, kind, out[-1][3])
+            continue
+        num = 0
+        if kind in ("Verse", "Chorus"):
+            count[kind] = count.get(kind, 0) + 1
+            num = count[kind]
+        out.append((i, 1, kind, num))
+    # a new verse or chorus right after one of the same kind (two blocks in a row) keeps one number
+    return out
