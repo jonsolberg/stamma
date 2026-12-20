@@ -36,6 +36,7 @@ import traceback
 import numpy as np
 
 import harmony
+import voice as voicemod
 
 APP_NAME = "Stämma"
 APP_VERSION = "1.18.4"
@@ -64,8 +65,9 @@ GUITAR_SPLIT = [("guitar_l", "Guitar L"), ("guitar_c", "Guitar C"), ("guitar_r",
 VOCAL_SPLIT = [("vocals_lead", "Lead vocal"), ("vocals_back", "Backing vocals")]
 # Track order in the engine: the stems, the guitar split, the vocal split, then the original mix
 TRACKS = ([name for name, _, _ in STEMS] + [name for name, _ in GUITAR_SPLIT]
-          + [name for name, _ in VOCAL_SPLIT] + ["click", "original"])
+          + [name for name, _ in VOCAL_SPLIT] + ["voice", "click", "original"])
 E_ORIGINAL = len(TRACKS) - 1
+E_VOICE = TRACKS.index("voice")  # the voice saying the chords (voice.py)
 SPLIT_N_FFT, SPLIT_HOP, SPLIT_SHARPNESS = 4096, 1024, 3.0
 
 
@@ -426,6 +428,7 @@ class Engine:
         self.recorder = None
         # click track: tempo from the drums ("auto") or set by hand ("manual")
         self.click_mode = "auto"
+        self.voice = voicemod.Voice(SR)  # says the next chord and counts down to it
         self.manual_bpm = 120.0
         self.tap_anchor = None    # absolute input position of a tapped beat
         self.detected_bpm = None
@@ -641,6 +644,7 @@ class Engine:
                     stems = self._song_stems(i - L, i + n)
                     music = np.zeros((n, 2), np.float32); music[:k] = blk[:, -1]
                     blk[:, -2] = self._click(stems, i, L, n, music=music)[:k, None]
+                    blk[:, E_VOICE] = self._voice_block(i, k)[:, None]
                 except Exception:
                     log(traceback.format_exc())
                 self.seg_map.append((self.fifo.w, i))
@@ -683,6 +687,7 @@ class Engine:
             self.fifo.clear()
             self.play_index = int(min(max(seconds, 0), self.song.length / SR) * SR)
             self._restart_grid()
+            self.voice.reset()
             self.play_pos = (time.monotonic(), self.play_index)
             self.primed = False
 
@@ -788,6 +793,28 @@ class Engine:
             rec.feed(mix, blk)
         else:  # the last half second, so an automatic recording can include the very start
             self.preroll.append((mix.copy(), blk.copy()))
+
+    # -- the voice -------------------------------------------------------------------
+    def _voice_block(self, pos, n):
+        """The voice for positions [pos, pos + n): the next chords said ahead of time, in time with
+        the click's beat (mono). Silent when the voice channel is off, or there are no chords."""
+        if self.gvec[E_VOICE] <= 0 and self.recorder is None:
+            return np.zeros(n, np.float32)
+        if self.file_mode:
+            sc = self.song_chords
+            tl = sc["chords"] if sc else []
+            key = harmony.key_at(sc["keys"], pos) if sc else None
+        else:
+            lc = self.live_chords
+            tl = lc.timeline() if lc is not None else []
+            key = lc.key(pos) if lc is not None else None
+        g = self.beat_grid if self.click_ready() else None
+        spell = harmony.key_spell(*key) if key else harmony.MIXED
+        try:
+            return self.voice.render(int(pos), n, tl, g, spell)
+        except Exception:
+            log(traceback.format_exc())
+            return np.zeros(n, np.float32)
 
     # -- click track ---------------------------------------------------------------
     def _pos_at(self, when):
@@ -1086,12 +1113,15 @@ class Engine:
                 self._track_silence(win[L:L + H], next_pos)
                 self._find_chords(stems[L:L + H], next_pos)
                 seg[:, -2] = self._click(stems, next_pos, L, H + F, music=win[L:L + H + F])[:, None]
+                seg[:, E_VOICE] = self._voice_block(next_pos, H + F)[:, None]
                 self.bpm_log.append((next_pos, self.current_bpm() if self.click_ready() else None))
                 seg[:, -1] = win[L:L + H + F]
                 if tail is not None:
                     click = seg[:F, -2].copy()
+                    said = seg[:F, E_VOICE].copy()
                     seg[:F] = tail * (1 - fade_in) + seg[:F] * fade_in
                     seg[:F, -2] = click  # never crossfade the click: two grids would give double clicks
+                    seg[:F, E_VOICE] = said  # nor the voice (the same words, twice)
                 tail = seg[H:].copy()
                 self.seg_map.append((self.fifo.w, next_pos))
                 self.fifo.push(seg[:H])

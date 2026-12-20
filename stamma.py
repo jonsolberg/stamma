@@ -39,6 +39,7 @@ import engine as E
 import export
 import harmony
 import helptext
+import voice as voicemod
 import media
 import songfile
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
@@ -57,7 +58,9 @@ STEM_COLORS = {
     "vocals_lead": "#F2A93B",
     "vocals_back": "#E9CF6A",
     "click": "#D9DEE6",
+    "voice": "#7FD6D0",
 }
+AUX = ("voice", "click")  # channels that aren't parts of the music
 BG = "#121418"
 BG2 = "#171A1F"
 CARD = "#1C1F25"
@@ -1236,6 +1239,48 @@ class ChordLane(QWidget):
         x = self._x(now, now)
         p.setPen(QPen(QColor(ACCENT), 2))
         p.drawLine(QPointF(x, 3), QPointF(x, h - 3))
+
+
+class VoiceCard(StemCard):
+    """The voice channel: says the next chord, counts down to it and names the parts of the song.
+    Like a part, plus the voice, the language and how much it says."""
+
+    def __init__(self, on_change, on_solo, engine, settings):
+        super().__init__("voice", "Voice", "", on_change, on_solo)
+        self.engine = engine
+        self.solo_btn.hide()
+        self.meter.hide()
+        box = QVBoxLayout()
+        box.setSpacing(4)
+        self.who = QComboBox()
+        self.lang = QComboBox()
+        self.level = QComboBox()
+        for b, items, key, default, tip in (
+                (self.who, voicemod.GENDERS, "voice_gender", "female", "A female or a male voice"),
+                (self.lang, voicemod.LANGS, "voice_lang", "en", "The language the voice speaks"),
+                (self.level, {k: k for k in voicemod.LEVELS}, "voice_level", "Normal",
+                 "How much the voice says:\n" + "\n".join(f"{k}: {v}" for k, v in voicemod.LEVEL_TIPS.items()))):
+            b.setObjectName("small")
+            b.setToolTip(tip)
+            for k, text in items.items():
+                b.addItem(text, k)
+            i = b.findData(settings.get(key, default))
+            b.setCurrentIndex(max(0, i))
+            b.currentIndexChanged.connect(self._changed)
+            box.addWidget(b)
+        lay = self.layout()
+        lay.insertLayout(3, box)
+        self.slider.setMinimumHeight(110)
+        self._changed()
+        if not voicemod.available():
+            self.setToolTip("The voice's words aren't installed in this version")
+
+    def _changed(self, *_):
+        self.engine.voice.configure(self.lang.currentData(), self.who.currentData(), self.level.currentData())
+
+    def settings(self):
+        return {"voice_gender": self.who.currentData(), "voice_lang": self.lang.currentData(),
+                "voice_level": self.level.currentData()}
 
 
 class ChordShape(QWidget):
@@ -2961,7 +3006,17 @@ class MainWindow(QWidget):
         self.click_card.pct.setText(f"{self.click_card.slider.value()} %")
         self.click_card.slider.blockSignals(False)
         self.cards["click"] = self.click_card
+        self.voice_card = VoiceCard(self.update_gains, self.solo, self.engine, self.settings)
+        self.voice_card.set_on(bool(saved_on.get("voice", False)))
+        self.voice_card.slider.blockSignals(True)
+        self.voice_card.slider.setValue(int(saved_vol.get("voice", 100)))
+        self.voice_card.pct.setText(f"{self.voice_card.slider.value()} %")
+        self.voice_card.slider.blockSignals(False)
+        self.voice_card.setToolTip("A voice that says the next chord before it comes, counts down to it and "
+                                   "names the parts of the song (verse, chorus …)")
+        self.cards["voice"] = self.voice_card
         grid.addWidget(self.click_card)
+        grid.addWidget(self.voice_card)
         QShortcut(QKeySequence("T"), self, activated=self.click_card.tap)
 
         QShortcut(QKeySequence("C"), self, activated=lambda: self._key_toggle("click"))
@@ -3353,6 +3408,7 @@ class MainWindow(QWidget):
             "chord_numbers": self.chord_panel.numbers.isChecked(),
             "chord_simple": self.chord_panel.simple.isChecked(),
             "pos_numbering": self.chord_panel.pos_numbering,
+            **self.voice_card.settings(),
             "chord_instrument": self.chord_panel.instrument,
 
             "quality": self.quality_box.currentText(),
@@ -3381,8 +3437,8 @@ class MainWindow(QWidget):
         vis = self.visible()
         for n, c in self.cards.items():
             c.setVisible(n in vis)
-            parts = [m for m in vis if m != "click"]
-            c.set_key("C" if n == "click" else
+            parts = [m for m in vis if m not in AUX]
+            c.set_key("C" if n == "click" else "" if n == "voice" else
                       str(parts.index(n) + 1) if n in parts and parts.index(n) < 9 else "")
         # more channels need a wider window
         need = 60 + len(vis) * 140
@@ -3410,6 +3466,7 @@ class MainWindow(QWidget):
             for name in self.visible():
                 g[TRACKS.index(name)] = self.cards[name].gain()
         g[TRACKS.index("click")] = self.cards["click"].gain()  # the click plays with the original too
+        g[TRACKS.index("voice")] = self.cards["voice"].gain()  # and the voice
         self.engine.set_gains(g)
 
     def _key_channel(self, index, solo=False):
@@ -3430,7 +3487,7 @@ class MainWindow(QWidget):
 
     def parts(self):
         """Visible music channels (not the click)."""
-        return [n for n in self.visible() if n != "click"]
+        return [n for n in self.visible() if n not in AUX]
 
     def solo(self, name):
         vis = self.parts()
@@ -3442,14 +3499,14 @@ class MainWindow(QWidget):
 
     def all_on(self):
         for n, c in self.cards.items():
-            if n != "click":
+            if n not in AUX:
                 c.set_on(True)
         self.orig_btn.setChecked(False)
         self.update_gains()
 
     def _sync_all_none(self):
         """Light All when every part is on, None when every part is off."""
-        ons = [self.cards[n].is_on() for n in self.visible() if n != "click"]
+        ons = [self.cards[n].is_on() for n in self.visible() if n not in AUX]
         orig = self.orig_btn.isChecked()
         for b, lit in zip(self.seg_btns, (bool(ons) and all(ons) and not orig, bool(ons) and not any(ons) and not orig)):
             if b.isChecked() != lit:
@@ -3457,7 +3514,7 @@ class MainWindow(QWidget):
 
     def all_off(self):
         for n, c in self.cards.items():
-            if n != "click":
+            if n not in AUX:
                 c.set_on(False)
         self.orig_btn.setChecked(False)
         self.update_gains()
@@ -3694,6 +3751,7 @@ class MainWindow(QWidget):
         """{lower-case label: track name} for every channel, as part files are named."""
         out = {c.label.lower(): n for n, c in self.cards.items()}
         out["click"] = "click"
+        out["voice"] = "voice"
         return out
 
     def _out_index(self):
@@ -3755,7 +3813,7 @@ class MainWindow(QWidget):
         self.split_btn.setChecked(bool(names & {"guitar_l", "guitar_c", "guitar_r"}))
         self.vsplit_btn.setChecked(bool(names & {"vocals_lead", "vocals_back"}))
         for n, c in self.cards.items():
-            c.set_on(n in names and n != "click")
+            c.set_on(n in names and n not in AUX)
         self.orig_btn.setChecked(False)
         self.update_gains()
         self.song_title.setText(song.name + (f"  ·  {export.bpm_text(song.bpm)}" if song.bpm else ""))
@@ -4056,7 +4114,7 @@ class MainWindow(QWidget):
                 self.rec_btn.setChecked(False)
                 return
             # everything is recorded; what to keep is chosen when it stops
-            names = self.parts() + (["click"] if self.cards["click"].is_on() else [])
+            names = self.parts() + [n for n in AUX if self.cards[n].is_on()]
             parts = [(TRACKS.index(n), self.cards[n].label, n) for n in names]
             try:
                 rec = e.start_recording(self.rec_folder(), parts=parts, preroll=self._auto_recording)
