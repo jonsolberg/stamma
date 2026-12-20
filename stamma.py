@@ -862,6 +862,7 @@ class ExportDialog(QDialog):
         self.check_lbl = QLabel()
         self.check_lbl.setObjectName("status")
         self.check_lbl.setWordWrap(True)
+        self.check_lbl.setAlignment(Qt.AlignTop | Qt.AlignLeft)  # at the top when there's no list below
         cl_.addWidget(self.check_lbl)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Bar", "Chord", "Why", "Use"])
@@ -944,6 +945,12 @@ class ExportDialog(QDialog):
             self._part_row(sec[2], sec[0] + 1, nb)
         self._part_lengths()
         self._filled = [r[:2] for r in self._rows()]  # to tell later whether they were corrected by hand
+        how = {"ai": "Found from the sound with AI.",
+               "named": "As the lyrics name them.",
+               "saved": "As you exported them last time."}.get(getattr(self.lead, "parts_from", ""),
+                                                             "Found from where the chords and the lyrics repeat – a guess.")
+        self.parts_lbl.setText(how + " Change a part's name or the bar it starts on if it's wrong; "
+                               "numbers are given on export.")
 
     def _part_row(self, kind, first, nb):
         r = self.parts.rowCount()
@@ -4387,10 +4394,10 @@ class MainWindow(QWidget):
         """A saved song's chords: from its chords.json, or found now (first quickly, then with
         the AI model) and saved there for next time."""
         folder = getattr(song, "folder", None)
+        self._find_song_form(song)  # the parts, found alongside the chords
         saved = harmony.load(folder) if folder else None
         if saved:
             self._chords_ready(song, saved)
-            self._find_song_form(song)
             return
         self.chord_panel.message = "Finding the chords…"
         tracks = {E.TRACKS[i]: data for i, data in song.tracks.items()}
@@ -4415,12 +4422,10 @@ class MainWindow(QWidget):
             except Exception:
                 E.log(traceback.format_exc())
                 self.bridge.chords_progress.emit(song, "Could not find the chords")
-                return
-            self._find_song_form(song, thread=False)
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _find_song_form(self, song, thread=True):
+    def _find_song_form(self, song):
         """The parts of a saved song (verse, chorus, bridge …) found from its sound with AI, in
         the build for graphics cards – once, then kept in its folder as form.json."""
         folder = getattr(song, "folder", None)
@@ -4438,10 +4443,7 @@ class MainWindow(QWidget):
                 E.log(traceback.format_exc())
                 self.bridge.chords_progress.emit(song, "")
 
-        if thread:
-            threading.Thread(target=run, daemon=True).start()
-        else:
-            run()
+        threading.Thread(target=run, daemon=True).start()
 
     def _form_ready(self, song):
         if getattr(self.engine, "song", None) is song and self.chord_panel.sheet is not None:
