@@ -33,11 +33,12 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoub
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
                                QMessageBox, QSizePolicy, QGraphicsDropShadowEffect,
                                QDialog, QCheckBox, QLineEdit, QMenu, QFileDialog, QSlider,
-                               QScrollArea, QSplitter)
+                               QScrollArea, QSplitter, QTextBrowser)
 
 import engine as E
 import export
 import harmony
+import helptext
 import media
 import songfile
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
@@ -707,6 +708,58 @@ class DeviceCombo(QComboBox):
     def showPopup(self):
         self.on_open()
         super().showPopup()
+
+
+class HelpDialog(QDialog):
+    """Help and program information in a window of its own: getting started, the controls, the keys,
+    troubleshooting and about (credits, support, license)."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Stämma – Help")
+        self.setStyleSheet(f"QDialog {{ background: {BG}; }}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 16, 16, 16)
+        lay.setSpacing(14)
+        side = QVBoxLayout()
+        side.setSpacing(6)
+        self.text = QTextBrowser()
+        self.text.setOpenExternalLinks(True)
+        self.text.setStyleSheet(f"QTextBrowser {{ background: {CARD}; border: 1px solid {LINE}; "
+                                f"border-radius: 14px; padding: 14px 18px; font-size: 13px; }}")
+        self.text.document().setDefaultStyleSheet(
+            f"h2 {{ color: {ACCENT}; font-size: 20px; margin-bottom: 6px; }} "
+            f"h3 {{ color: {TEXT}; font-size: 14px; margin-top: 14px; }} "
+            f"a {{ color: {ACCENT}; }} td {{ border-bottom: 1px solid {LINE}; }} "
+            f"li {{ margin-bottom: 4px; }}")
+        self.btns = []
+        for k, (name, _) in enumerate(helptext.PAGES):
+            b = QPushButton(name)
+            b.setObjectName("toggle")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet("text-align: left; padding: 9px 14px;")
+            b.clicked.connect(lambda _=False, k=k: self.show_page(k))
+            side.addWidget(b)
+            self.btns.append(b)
+        side.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        side.addWidget(close)
+        holder = QWidget()
+        holder.setLayout(side)
+        holder.setFixedWidth(170)
+        lay.addWidget(holder)
+        lay.addWidget(self.text, 1)
+        self.resize(820, 600)
+        self.show_page(0)
+
+    def show_page(self, k):
+        for i, b in enumerate(self.btns):
+            b.setChecked(i == k)
+        name, fn = helptext.PAGES[k]
+        self.text.setHtml(helptext.about(APP_VERSION) if fn is None else fn())
+        self.text.verticalScrollBar().setValue(0)
 
 
 class SaveDialog(QDialog):
@@ -2888,6 +2941,7 @@ class MainWindow(QWidget):
             QShortcut(QKeySequence(str(i + 1)), self, activated=lambda i=i: self._key_channel(i))
             QShortcut(QKeySequence(f"Shift+{i + 1}"), self, activated=lambda i=i: self._key_channel(i, True))
         QShortcut(QKeySequence("A"), self, activated=self.all_on)
+        QShortcut(QKeySequence("F1"), self, activated=self._show_help)
         QShortcut(QKeySequence("O"), self, activated=self.orig_btn.toggle)
         QShortcut(QKeySequence("R"), self,
                   activated=lambda: self.rec_btn.isEnabled() and self.rec_btn.toggle())
@@ -2999,8 +3053,8 @@ class MainWindow(QWidget):
         about = QPushButton(f"Stämma {APP_VERSION}  ·  Help")
         about.setObjectName("link")
         about.setCursor(Qt.PointingHandCursor)
-        about.clicked.connect(lambda: QDesktopServices.openUrl(
-            QUrl("https://github.com/jonsolberg/stamma#usage")))
+        about.setToolTip("Help, keyboard keys, troubleshooting and about Stämma")
+        about.clicked.connect(self._show_help)
         sb.addWidget(self.chip)
         sb.addWidget(self.load_bar)
         sb.addSpacing(4)
@@ -3556,6 +3610,14 @@ class MainWindow(QWidget):
         e.play(True)
         if e.chords_on:
             self._find_song_chords(song)
+
+    def _show_help(self):
+        dlg = getattr(self, "_help", None)
+        if dlg is None:
+            dlg = self._help = HelpDialog(self)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     # -- chords ----------------------------------------------------------------------------
     def _show_chords(self, on):
