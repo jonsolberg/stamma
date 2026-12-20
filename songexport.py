@@ -1,0 +1,474 @@
+# Stämma – a song's chords (and lyrics) exported: a PDF lead sheet, MusicXML, Guitar Pro 5 and ChordPro.
+# Copyright (C) 2026 Jon Solberg. GNU GPL v3 or later; see LICENSE.
+#
+# The chords are Stämma's own (found with ChordNet), checked first (check_chords). The lyrics,
+# when wanted, come from LRCLIB (lrclib.net), an open database of song lyrics with timestamps.
+
+import json
+import os
+import re
+import urllib.parse
+import urllib.request
+from xml.sax.saxutils import escape
+
+import harmony
+
+LRCLIB = "https://lrclib.net/api"
+USER_AGENT = "Stamma (https://github.com/jonsolberg/stamma)"
+
+# key signatures: the major key's tonic -> sharps (+) or flats (−)
+FIFTHS = {0: 0, 7: 1, 2: 2, 9: 3, 4: 4, 11: 5, 6: 6, 1: -5, 8: -4, 3: -3, 10: -2, 5: -1}
+
+
+class Lead:
+    """The song to export. bars: [(start s, end s, [(chord, first beat, beats)])], sections as
+    harmony.sections() gives them, lyrics: [(time s, line)] or None."""
+
+    def __init__(self, title, artist, key, bpm, meter, bars, sections, lyrics=None, synced=False):
+        self.title, self.artist = title or "Untitled", artist or ""
+        self.key, self.bpm, self.meter = key, bpm, meter
+        self.bars, self.sections = bars, sections
+        self.lyrics, self.synced = lyrics, synced
+        self.spell = harmony.key_spell(*key) if key else harmony.MIXED
+
+    def name(self, chord):
+        return harmony.name(chord, self.spell) if chord is not None else ""
+
+    def chords(self):
+        """Every chord in the song, in the order they first come."""
+        return list(dict.fromkeys(c for _, _, parts in self.bars for c, _, _ in parts if c is not None))
+
+    def section_at(self, bar):
+        for sec in self.sections:
+            if sec[0] <= bar < sec[0] + sec[1]:
+                return sec
+        return None
+
+    def key_text(self):
+        return harmony.key_name(*self.key) if self.key else ""
+
+    def file_name(self):
+        base = f"{self.artist} - {self.title}" if self.artist else self.title
+        return re.sub(r"[^\w .\-]+", "", base, flags=re.UNICODE).strip() or "Song"
+
+
+def lead_from(timeline, sr, beats, meter, key, title, artist, bpm=None, vocals=None, offset=0.0):
+    """The Lead for a song from Stämma's chord timeline (samples at sr), its beats (samples, the
+    first on beat 1 of a bar) and meter. offset: seconds where the song starts (live songs)."""
+    bars = harmony.bars(timeline, beats, meter)
+    secs = harmony.sections(bars, vocals)
+    bars_s = [((a - offset * sr) / sr, (b - offset * sr) / sr, parts) for a, b, parts in bars]
+    if bpm is None and len(beats) > 2:
+        import numpy as np
+        bpm = 60.0 * sr / float(np.median(np.diff(beats)))
+    return Lead(title, artist, key, bpm, meter, bars_s, secs)
+
+
+# -- lyrics ----------------------------------------------------------------------------------
+
+def fetch_lyrics(artist, title, duration=None, timeout=8):
+    """The song's lyrics from LRCLIB: ([(time s or None, line)], synced) or (None, False)."""
+    q = {"artist_name": artist, "track_name": title}
+    if duration:
+        q["duration"] = str(int(round(duration)))
+    data = None
+    for url in (f"{LRCLIB}/get?" + urllib.parse.urlencode(q),
+                f"{LRCLIB}/search?" + urllib.parse.urlencode({"track_name": title, "artist_name": artist})):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                got = json.loads(r.read().decode("utf-8"))
+        except Exception:
+            continue
+        if isinstance(got, list):  # search: the best match, one with timestamps if there is one
+            got = sorted(got, key=lambda x: (not x.get("syncedLyrics"),
+                                             abs((x.get("duration") or 0) - (duration or 0))))
+            got = got[0] if got else None
+        if got and (got.get("syncedLyrics") or got.get("plainLyrics")):
+            data = got
+            break
+    if not data:
+        return None, False
+    if data.get("syncedLyrics"):
+        return parse_lrc(data["syncedLyrics"]), True
+    return [(None, line.strip()) for line in data["plainLyrics"].splitlines()], False
+
+
+def parse_lrc(text):
+    out = []
+    for line in text.splitlines():
+        stamps = re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\]", line)
+        words = re.sub(r"\[[^\]]*\]", "", line).strip()
+        for m, s in stamps:
+            out.append((int(m) * 60 + float(s), words))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def align_lyrics(lead, vocals_start=None):
+    """Synced lyrics shifted so the first line starts where the singing does (a recording may
+    start a little before or after the track LRCLIB timed)."""
+    if not lead.lyrics or not lead.synced or vocals_start is None:
+        return 0.0
+    first = next((t for t, w in lead.lyrics if w), None)
+    if first is None:
+        return 0.0
+    shift = vocals_start - first
+    if abs(shift) > 12:
+        return 0.0
+    lead.lyrics = [(t + shift, w) for t, w in lead.lyrics]
+    return shift
+
+
+def lyric_lines(lead):
+    """[(time, end, text)] of the sung lines (empty lines dropped), each ending where the next begins."""
+    if not lead.lyrics or not lead.synced:
+        return []
+    ls = [(t, w) for t, w in lead.lyrics if t is not None]
+    end = lead.bars[-1][1] if lead.bars else (ls[-1][0] + 4 if ls else 0)
+    out = []
+    for i, (t, w) in enumerate(ls):
+        nxt = ls[i + 1][0] if i + 1 < len(ls) else end
+        if w:
+            out.append((t, min(nxt, t + 12), w))
+    return out
+
+
+def chord_changes(lead):
+    """[(time s, chord)] where the chords change."""
+    out = []
+    for a, b, parts in lead.bars:
+        beat = (b - a) / max(1, sum(n for _, _, n in parts))
+        for c, first, n in parts:
+            t = a + first * beat
+            if c is not None and (not out or out[-1][1] != c):
+                out.append((t, c))
+    return out
+
+
+def place_chords(line, changes, t0, t1, current):
+    """Chords over a lyric line: [(character index, chord)], each at the start of the word sung
+    when it comes (the line's time spread evenly over its letters); the chord already playing first."""
+    out = []
+    inside = [(t, c) for t, c in changes if t0 + 0.15 <= t < t1]
+    if current is not None and (not inside or inside[0][0] > t0 + 0.6):
+        out.append((0, current))
+    for t, c in inside:
+        i = int(round((t - t0) / max(0.1, t1 - t0) * len(line)))
+        i = min(max(i, 0), max(len(line) - 1, 0))
+        while 0 < i < len(line) and line[i - 1] != " ":
+            i -= 1
+        if out and i < out[-1][0]:
+            i = out[-1][0]
+        out.append((i, c))
+    return out
+
+
+# -- checking the chords ---------------------------------------------------------------------
+
+def _degree_ok(key, chord):
+    """'diatonic', 'common' (borrowed, secondary dominant) or 'unusual'."""
+    tonic, minor = key
+    r, sfx, _ = chord
+    fam = harmony.SUFFIX_FAMILY.get(sfx, "M")
+    q = {"m": "m", "d": "d", "a": "a"}.get(fam, "M")
+    d = (r - tonic) % 12
+    if minor:
+        dia = {0: "m", 2: "d", 3: "M", 5: "m", 7: "m", 8: "M", 10: "M"}
+        common = {(7, "M"), (5, "M"), (2, "m"), (0, "M"), (11, "d"), (1, "M")}
+    else:
+        dia = {0: "M", 2: "m", 4: "m", 5: "M", 7: "M", 9: "m", 11: "d"}
+        common = {(10, "M"), (8, "M"), (3, "M"), (5, "m"), (2, "M"), (4, "M"), (9, "M"), (0, "M"), (6, "d")}
+    if dia.get(d) == q or (q == "M" and sfx in ("sus2", "sus4", "5") and d in dia):
+        return "diatonic"
+    if (d, q) in common or q == "M" and sfx == "7":
+        return "common"
+    return "unusual"
+
+
+def check_chords(lead):
+    """Chords that may be wrong, to look at before exporting: [{bar, chord, why, fix}] where fix
+    is a chord to use instead, or None to leave it out (it joins the chord before it)."""
+    issues = []
+    count = {}
+    beats_of = {}
+    for i, (_, _, parts) in enumerate(lead.bars):
+        for c, _, n in parts:
+            if c is not None:
+                count[c] = count.get(c, 0) + 1
+                beats_of[c] = beats_of.get(c, 0) + n
+    # 1. the same part of the song played again, but one bar has another chord than the rest
+    by_kind = {}
+    for sec in lead.sections:
+        if sec[2] in ("Verse", "Chorus", "Pre-chorus"):
+            by_kind.setdefault((sec[2], sec[1]), []).append(sec[0])
+    for (kind, nb), firsts in by_kind.items():
+        if len(firsts) < 3:
+            continue
+        for k in range(nb):
+            toks = [tuple(c for c, _, _ in lead.bars[f + k][2]) for f in firsts if f + k < len(lead.bars)]
+            most = max(set(toks), key=toks.count)
+            if toks.count(most) < 2 or toks.count(most) < len(toks) - 1:
+                continue
+            for f, t in zip(firsts, toks):
+                if t != most and len(t) == len(most):
+                    for c, m in zip(t, most):
+                        if c != m and c is not None and m is not None:
+                            issues.append({"bar": f + k, "chord": c, "fix": m,
+                                           "why": f"Played as {lead.name(m)} in the other {kind.lower()}es"
+                                                  if kind == "Chorus" else
+                                                  f"Played as {lead.name(m)} in the other {kind.lower()}s"})
+    seen = {(x["bar"], x["chord"]) for x in issues}
+    # 2. a chord heard once, for a beat or less: most likely the change between two chords
+    for i, (_, _, parts) in enumerate(lead.bars):
+        for c, _, n in parts:
+            if c is not None and count[c] == 1 and beats_of[c] <= 1 and (i, c) not in seen:
+                issues.append({"bar": i, "chord": c, "fix": None,
+                               "why": "Heard only once, for a beat – probably the change between two chords"})
+                seen.add((i, c))
+    # 3. chords far from the key
+    if lead.key:
+        for c in lead.chords():
+            if _degree_ok(lead.key, c) != "unusual":
+                continue
+            bars_ = [i for i, (_, _, parts) in enumerate(lead.bars) if any(x == c for x, _, _ in parts)]
+            if beats_of[c] > 3 * lead.meter and len(bars_) > 2:
+                continue  # heard a lot: the song means it
+            fix = _nearest_in_key(lead.key, c)
+            for i in bars_:
+                if (i, c) not in seen:
+                    issues.append({"bar": i, "chord": c, "fix": fix,
+                                   "why": f"Unusual in {lead.key_text()}"
+                                          + (f" – {lead.name(fix)} fits the key" if fix else "")})
+                    seen.add((i, c))
+    issues.sort(key=lambda x: x["bar"])
+    return issues
+
+
+def _nearest_in_key(key, chord):
+    tones = harmony.chord_tones(chord)
+    best = None
+    tonic, minor = key
+    degrees = [(0, "m"), (2, "dim"), (3, ""), (5, "m"), (7, "m"), (8, ""), (10, "")] if minor else \
+              [(0, ""), (2, "m"), (4, "m"), (5, ""), (7, ""), (9, "m"), (11, "dim")]
+    for d, sfx in degrees:
+        c = ((tonic + d) % 12, sfx, None)
+        shared = len(tones & harmony.chord_tones(c)) + (2 if c[0] == chord[0] else 0)
+        if best is None or shared > best[0]:
+            best = (shared, c)
+    return best[1] if best and best[0] >= 2 else None
+
+
+def apply_fixes(lead, fixes):
+    """fixes: [(bar, chord, new chord or None)]. None: the chord joins the one before it."""
+    bars = []
+    for i, (a, b, parts) in enumerate(lead.bars):
+        new = []
+        for c, first, n in parts:
+            for fb, fc, nc in fixes:
+                if fb == i and fc == c:
+                    c = nc if nc is not None else (new[-1][0] if new else
+                                                    (bars[-1][2][-1][0] if bars and bars[-1][2] else c))
+                    break
+            if new and new[-1][0] == c:
+                new[-1] = (c, new[-1][1], new[-1][2] + n)
+            else:
+                new.append((c, first, n))
+        bars.append((a, b, new))
+    lead.bars = bars
+
+
+# -- ChordPro --------------------------------------------------------------------------------
+
+def to_chordpro(lead):
+    out = [f"{{title: {lead.title}}}"]
+    if lead.artist:
+        out.append(f"{{artist: {lead.artist}}}")
+    if lead.key:
+        out.append(f"{{key: {lead.name((lead.key[0], 'm' if lead.key[1] else '', None))}}}")
+    if lead.bpm:
+        out.append(f"{{tempo: {round(lead.bpm)}}}")
+    out.append(f"{{time: {lead.meter}/4}}")
+    out.append("")
+    lines = lyric_lines(lead)
+    changes = chord_changes(lead)
+    tag = {"Verse": "verse", "Chorus": "chorus", "Bridge": "bridge"}
+    for sec in lead.sections:
+        b0, nb = sec[0], sec[1]
+        t0 = lead.bars[b0][0]
+        t1 = lead.bars[min(b0 + nb, len(lead.bars)) - 1][1]
+        label = harmony.section_name(sec)
+        env = tag.get(sec[2])
+        out.append(f"{{start_of_{env}: {label}}}" if env else f"{{comment: {label}}}")
+        sung = [ln for ln in lines if t0 - 0.3 <= ln[0] < t1 - 0.3]
+        if sung:
+            for t, e, w in sung:
+                cur = None
+                for tc, c in changes:
+                    if tc <= t + 0.15:
+                        cur = c
+                pos = place_chords(w, changes, t, e, cur)
+                s = w
+                for i, c in sorted(pos, reverse=True):
+                    s = s[:i] + f"[{lead.name(c)}]" + s[i:]
+                out.append(s)
+        else:
+            row = []
+            for i in range(b0, min(b0 + nb, len(lead.bars))):
+                cells = " ".join(lead.name(c) if c is not None else "%" for c, _, _ in lead.bars[i][2]) or "%"
+                row.append(cells)
+                if len(row) == 4:
+                    out.append("| " + " | ".join(row) + " |")
+                    row = []
+            if row:
+                out.append("| " + " | ".join(row) + " |")
+        if env:
+            out.append(f"{{end_of_{env}}}")
+        out.append("")
+    return "\n".join(out)
+
+
+# -- MusicXML --------------------------------------------------------------------------------
+
+_STEP = ["C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B"]
+_KIND_XML = {"": "major", "m": "minor", "7": "dominant", "maj7": "major-seventh", "m7": "minor-seventh",
+             "dim": "diminished", "dim7": "diminished-seventh", "m7♭5": "half-diminished", "aug": "augmented",
+             "sus4": "suspended-fourth", "sus2": "suspended-second", "6": "major-sixth", "m6": "minor-sixth",
+             "9": "dominant-ninth", "maj9": "major-ninth", "m9": "minor-ninth", "11": "dominant-11th",
+             "13": "dominant-13th", "5": "power", "7sus4": "suspended-fourth", "m(maj7)": "major-minor"}
+
+
+def _xml_pitch(pc, spell):
+    n = spell[pc % 12]
+    alter = 1 if "♯" in n else -1 if "♭" in n else 0
+    return n[0], alter
+
+
+def to_musicxml(lead):
+    fifths = 0
+    if lead.key:
+        t = lead.key[0] if not lead.key[1] else (lead.key[0] + 3) % 12
+        fifths = FIFTHS[t]
+    m = lead.meter
+    x = ['<?xml version="1.0" encoding="UTF-8"?>',
+         '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" '
+         '"http://www.musicxml.org/dtds/partwise.dtd">',
+         '<score-partwise version="4.0">',
+         f'<work><work-title>{escape(lead.title)}</work-title></work>',
+         f'<identification><creator type="composer">{escape(lead.artist)}</creator>'
+         '<encoding><software>Stämma</software></encoding></identification>',
+         '<part-list><score-part id="P1"><part-name>Chords</part-name></score-part></part-list>',
+         '<part id="P1">']
+    starts = {sec[0]: harmony.section_name(sec) for sec in lead.sections}
+    for i, (a, b, parts) in enumerate(lead.bars):
+        x.append(f'<measure number="{i + 1}">')
+        if i == 0:
+            x.append(f'<attributes><divisions>1</divisions><key><fifths>{fifths}</fifths>'
+                     f'<mode>{"minor" if lead.key and lead.key[1] else "major"}</mode></key>'
+                     f'<time><beats>{m}</beats><beat-type>4</beat-type></time>'
+                     '<clef><sign>G</sign><line>2</line></clef>'
+                     '<measure-style><slash type="start" use-stems="no"/></measure-style></attributes>')
+            if lead.bpm:
+                x.append(f'<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
+                         f'<per-minute>{round(lead.bpm)}</per-minute></metronome></direction-type>'
+                         f'<sound tempo="{round(lead.bpm)}"/></direction>')
+        if i in starts:
+            x.append(f'<direction placement="above"><direction-type><rehearsal>{escape(starts[i])}'
+                     '</rehearsal></direction-type></direction>')
+        beat = 0
+        for c, first, n in parts:
+            if c is not None:
+                step, alter = _xml_pitch(c[0], lead.spell)
+                kind = _KIND_XML.get(c[1], "major")
+                bass = ""
+                if c[2] is not None:
+                    bs, ba = _xml_pitch(c[2], lead.spell)
+                    bass = f'<bass><bass-step>{bs}</bass-step>' + (f'<bass-alter>{ba}</bass-alter>' if ba else "") + '</bass>'
+                x.append(f'<harmony><root><root-step>{step}</root-step>'
+                         + (f'<root-alter>{alter}</root-alter>' if alter else "")
+                         + f'</root><kind text="{escape(harmony.name((0, c[1], None), harmony.MIXED)[1:])}">{kind}</kind>{bass}</harmony>')
+            for _ in range(n):
+                x.append('<note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration>'
+                         '<type>quarter</type><stem>none</stem><notehead>slash</notehead></note>')
+                beat += 1
+        for _ in range(beat, m):
+            x.append('<note><rest/><duration>1</duration><type>quarter</type></note>')
+        if i == len(lead.bars) - 1:
+            x.append('<barline location="right"><bar-style>light-heavy</bar-style></barline>')
+        x.append('</measure>')
+    x.append('</part></score-partwise>')
+    return "\n".join(x)
+
+
+# -- Guitar Pro 5 ----------------------------------------------------------------------------
+
+def to_gp5(lead, path):
+    """A Guitar Pro 5 file: a guitar track strumming each chord's shape on the beats, with the
+    chord diagrams, the parts of the song as markers, and the tempo."""
+    import guitarpro as gp
+    song = gp.Song()
+    song.title, song.artist = lead.title, lead.artist
+    song.tempo = int(round(lead.bpm or 120))
+    track = song.tracks[0]
+    track.name = "Chords"
+    n = len(lead.bars)
+    while len(song.measureHeaders) < n:
+        h = gp.MeasureHeader()
+        song.addMeasureHeader(h)
+    for t in song.tracks:
+        while len(t.measures) < n:
+            t.measures.append(gp.Measure(t, song.measureHeaders[len(t.measures)]))
+    starts = {sec[0]: harmony.section_name(sec) for sec in lead.sections}
+    fifths = 0
+    if lead.key:
+        t = lead.key[0] if not lead.key[1] else (lead.key[0] + 3) % 12
+        fifths = FIFTHS[t]
+    for i, (a, b, parts) in enumerate(lead.bars):
+        h = song.measureHeaders[i]
+        h.timeSignature.numerator = lead.meter
+        h.timeSignature.denominator.value = 4
+        try:
+            h.keySignature = gp.KeySignature((fifths, 1 if lead.key and lead.key[1] else 0))
+        except Exception:
+            pass
+        if i in starts:
+            h.marker = gp.Marker(title=starts[i])
+        voice = track.measures[i].voices[0]
+        voice.beats = []
+        for c, first, k in parts:
+            shape = harmony.guitar_shape(c) if c is not None else None
+            for j in range(k):
+                beat = gp.Beat(voice)
+                beat.duration = gp.Duration(value=4)
+                if shape:
+                    frets = shape[0]
+                    beat.status = gp.BeatStatus.normal
+                    for s, f in enumerate(frets):  # gp strings: 1 = high e … 6 = low E
+                        if f >= 0:
+                            note = gp.Note(beat, value=f, string=6 - s, type=gp.NoteType.normal)
+                            beat.notes.append(note)
+                    if j == 0:
+                        ch = gp.Chord(6)
+                        ch.name = lead.name(c)
+                        ch.strings = [frets[5 - s] for s in range(6)]
+                        played = [f for f in frets if f > 0]
+                        ch.firstFret = (shape[1] or min(played)) if played and max(played) > 4 else 1
+                        ch.newFormat = True
+                        ch.show = True
+                        beat.effect.chord = ch
+                else:
+                    beat.status = gp.BeatStatus.rest
+                voice.beats.append(beat)
+        while sum(1 for _ in voice.beats) < lead.meter:
+            beat = gp.Beat(voice, duration=gp.Duration(value=4), status=gp.BeatStatus.rest)
+            voice.beats.append(beat)
+    gp.write(song, path, version=(5, 1, 0))
+
+
+# -- PDF -------------------------------------------------------------------------------------
+
+def to_pdf(lead, path, instrument="guitar", font_family=None):
+    """A lead sheet: the chord shapes, then the chords over the lyrics part by part (or the bars,
+    where nothing is sung), then the song on staves with slashes and chord symbols."""
+    import pdfsheet
+    pdfsheet.write(lead, path, instrument, font_family)

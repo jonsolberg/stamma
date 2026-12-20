@@ -122,6 +122,7 @@ Ke Chen, Wei Li and Gus Xia, as lv-chordia (MIT): the chords; librosa (ISC)</li>
 <li><a href="https://github.com/rhasspy/piper">Piper</a> voices (MIT; each voice has its own licence): the counting voice</li>
 <li><a href="https://lrclib.net">LRCLIB</a>: lyrics for the export</li>
 <li><a href="https://vb-audio.com/Cable/">VB-CABLE</a> by VB-Audio: the virtual audio cable</li>
+<li><a href="https://github.com/steinbergmedia/bravura">Bravura</a> by Steinberg (SIL OFL 1.1): music symbols in the PDF; PyGuitarPro (LGPL v3): Guitar Pro files</li>
 <li>Qt for Python (LGPL v3), PyTorch, python-sounddevice, NumPy, PyInstaller and Inno Setup</li>
 </ul>
 <h3>License</h3>

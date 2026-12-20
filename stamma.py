@@ -33,12 +33,14 @@ from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, QDoub
                                QComboBox, QHBoxLayout, QVBoxLayout, QGridLayout, QFrame,
                                QMessageBox, QSizePolicy, QGraphicsDropShadowEffect,
                                QDialog, QCheckBox, QLineEdit, QMenu, QFileDialog, QSlider,
-                               QScrollArea, QSplitter, QTextBrowser)
+                               QScrollArea, QSplitter, QTextBrowser, QTableWidget, QTableWidgetItem,
+                               QHeaderView, QAbstractItemView)
 
 import engine as E
 import export
 import harmony
 import helptext
+import songexport
 import voice as voicemod
 import media
 import songfile
@@ -763,6 +765,199 @@ class HelpDialog(QDialog):
         name, fn = helptext.PAGES[k]
         self.text.setHtml(helptext.about(APP_VERSION) if fn is None else fn())
         self.text.verticalScrollBar().setValue(0)
+
+
+class ExportDialog(QDialog):
+    """Exporting a song's chords: the title and artist (for the lyrics), a check of the chords,
+    and the formats."""
+    FORMATS = [("pdf", "PDF lead sheet", "Chords over the lyrics, the chord shapes, and the song on staves"),
+               ("musicxml", "MusicXML", "Opens in MuseScore, Guitar Pro, Sibelius, Finale and Dorico"),
+               ("gp5", "Guitar Pro", "A guitar track strumming the chords, with the chord diagrams and the parts"),
+               ("cho", "ChordPro", "Plain text for songbook apps (OnSong, SongbookPro …)")]
+
+    def __init__(self, parent, lead, vocals_start, instrument, settings):
+        super().__init__(parent)
+        self.setWindowTitle("Export the song – Stämma")
+        self.setStyleSheet(f"QDialog {{ background: {BG}; }}")
+        self.lead, self.vocals_start, self.instrument = lead, vocals_start, instrument
+        self.settings = settings if settings is not None else {}
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(10)
+        head = QLabel("Export the song")
+        head.setStyleSheet(f"font-size: 18px; font-weight: 700; color: {ACCENT};")
+        lay.addWidget(head)
+        row = QGridLayout()
+        row.setHorizontalSpacing(10)
+        self.title = QLineEdit(lead.title if lead.title != "Untitled" else "")
+        self.title.setPlaceholderText("Title")
+        self.artist = QLineEdit(lead.artist)
+        self.artist.setPlaceholderText("Artist")
+        row.addWidget(QLabel("Title"), 0, 0)
+        row.addWidget(self.title, 0, 1)
+        row.addWidget(QLabel("Artist"), 1, 0)
+        row.addWidget(self.artist, 1, 1)
+        lay.addLayout(row)
+        lrow = QHBoxLayout()
+        self.lyrics_box = QCheckBox("Lyrics from LRCLIB")
+        self.lyrics_box.setChecked(bool(self.settings.get("export_lyrics", True)))
+        self.lyrics_box.setToolTip("Find the lyrics, with the time of each line, on lrclib.net (needs the internet)")
+        self.find_btn = QPushButton("Find")
+        self.find_btn.clicked.connect(self._find)
+        self.lyrics_lbl = QLabel("")
+        self.lyrics_lbl.setObjectName("status")
+        lrow.addWidget(self.lyrics_box)
+        lrow.addWidget(self.find_btn)
+        lrow.addWidget(self.lyrics_lbl, 1)
+        lay.addLayout(lrow)
+        lay.addWidget(self._section("Check the chords"))
+        self.check_lbl = QLabel()
+        self.check_lbl.setObjectName("status")
+        self.check_lbl.setWordWrap(True)
+        lay.addWidget(self.check_lbl)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Bar", "Chord", "Why", "Use"])
+        self.table.verticalHeader().hide()
+        self.table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table.setStyleSheet(f"QTableWidget {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px;"
+                                 f" gridline-color: {LINE}; }} QHeaderView::section {{ background: {CARD_HI};"
+                                 f" color: {MUTED}; border: none; padding: 5px; font-weight: 600; }}")
+        lay.addWidget(self.table, 1)
+        lay.addWidget(self._section("Formats"))
+        self.fmt_boxes = {}
+        saved = self.settings.get("export_formats", ["pdf"])
+        for key, name, tip in self.FORMATS:
+            b = QCheckBox(name)
+            b.setToolTip(tip)
+            b.setChecked(key in saved)
+            lay.addWidget(b)
+            self.fmt_boxes[key] = b
+        btns = QHBoxLayout()
+        btns.addStretch()
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        go = QPushButton("Export…")
+        go.setObjectName("primary")
+        go.clicked.connect(self._go)
+        btns.addWidget(cancel)
+        btns.addWidget(go)
+        lay.addLayout(btns)
+        self.resize(720, 640)
+        self.issues = songexport.check_chords(lead)
+        self._fill()
+        if self.lyrics_box.isChecked() and self.title.text().strip():
+            QTimer.singleShot(50, self._find)
+
+    def _section(self, text):
+        l = QLabel(text.upper())
+        l.setObjectName("value")
+        l.setStyleSheet("margin-top: 6px;")
+        return l
+
+    def _fill(self):
+        n = len(self.issues)
+        self.check_lbl.setText(
+            "The chords look right." if not n else
+            f"{n} chord{'s' if n > 1 else ''} to look at – most likely mistakes in finding them. "
+            "Choose what to use; the sheet in Stämma stays as it is.")
+        self.table.setVisible(bool(n))
+        self.table.setRowCount(n)
+        self.uses = []
+        for r, it in enumerate(self.issues):
+            self.table.setItem(r, 0, QTableWidgetItem(str(it["bar"] + 1)))
+            self.table.setItem(r, 1, QTableWidgetItem(self.lead.name(it["chord"])))
+            self.table.setItem(r, 2, QTableWidgetItem(it["why"]))
+            box = QComboBox()
+            box.setObjectName("small")
+            if it["fix"] is not None:
+                box.addItem(self.lead.name(it["fix"]), it["fix"])
+            else:
+                box.addItem("Leave it out", "out")
+            box.addItem(f"Keep {self.lead.name(it['chord'])}", "keep")
+            self.table.setCellWidget(r, 3, box)
+            self.uses.append(box)
+
+    def _find(self):
+        artist, title = self.artist.text().strip(), self.title.text().strip()
+        if not title:
+            self.lyrics_lbl.setText("Type the title first")
+            return
+        self.find_btn.setEnabled(False)
+        self.lyrics_lbl.setText("Looking on lrclib.net …")
+        QApplication.processEvents()
+        dur = self.lead.bars[-1][1] if self.lead.bars else None
+        lines, synced = songexport.fetch_lyrics(artist, title, dur)
+        self.find_btn.setEnabled(True)
+        self.lead.lyrics, self.lead.synced = lines, synced
+        if not lines:
+            self.lyrics_lbl.setText("Not found – the export works without them")
+            return
+        shift = songexport.align_lyrics(self.lead, self.vocals_start)
+        sung = sum(1 for _, w in lines if w)
+        self.lyrics_lbl.setText(f"Found {sung} lines" + (", timed" if synced else ", not timed (they come after the chords)")
+                                + (f" · moved {shift:+.1f} s to the singing" if abs(shift) >= 0.3 else ""))
+
+    def _go(self):
+        fmts = [k for k, b in self.fmt_boxes.items() if b.isChecked()]
+        if not fmts:
+            QMessageBox.information(self, APP_NAME, "Choose at least one format.")
+            return
+        lead = self.lead
+        lead.title = self.title.text().strip() or "Untitled"
+        lead.artist = self.artist.text().strip()
+        if not self.lyrics_box.isChecked():
+            lead.lyrics, lead.synced = None, False
+        fixes = []
+        for it, box in zip(self.issues, self.uses):
+            use = box.currentData()
+            if use == "keep":
+                continue
+            fixes.append((it["bar"], it["chord"], None if use == "out" else use))
+        if fixes:
+            songexport.apply_fixes(lead, fixes)
+        start = self.settings.get("export_dir") or QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+        folder = choose_path(self, "Where to save the files", start, folder=True)
+        if not folder:
+            return
+        base = os.path.join(folder, lead.file_name())
+        made, failed = [], []
+        for k in fmts:
+            path = base + {"pdf": ".pdf", "musicxml": ".musicxml", "gp5": ".gp5", "cho": ".cho"}[k]
+            try:
+                if k == "pdf":
+                    songexport.to_pdf(lead, path, self.instrument, QApplication.font().family())
+                elif k == "musicxml":
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(songexport.to_musicxml(lead))
+                elif k == "gp5":
+                    songexport.to_gp5(lead, path)
+                else:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(songexport.to_chordpro(lead))
+                made.append(os.path.basename(path))
+            except Exception as ex:
+                E.log(traceback.format_exc())
+                failed.append(f"{os.path.basename(path)}: {ex}")
+        self.settings["export_dir"] = folder
+        self.settings["export_formats"] = fmts
+        self.settings["export_lyrics"] = self.lyrics_box.isChecked()
+        msg = QMessageBox(self)
+        msg.setWindowTitle(APP_NAME)
+        msg.setText(("Saved " + ", ".join(made) + "." if made else "") +
+                    ("\n\nCould not save:\n" + "\n".join(failed) if failed else ""))
+        open_btn = msg.addButton("Open folder", QMessageBox.AcceptRole)
+        msg.addButton("Close", QMessageBox.RejectRole)
+        msg.exec()
+        if msg.clickedButton() is open_btn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+        if made:
+            self.accept()
 
 
 class SaveDialog(QDialog):
@@ -1655,6 +1850,7 @@ class ChordPanel(QFrame):
         side.addStretch()
         self._simple_cache = (None, None)
         self.pos_numbering = pos_numbering  # how the chord sheet names scale positions
+        self.settings_ref = None
         self.sheet = None
         self._solo_sig = None
         self.circle = FifthsCircle(self)
@@ -2446,6 +2642,11 @@ class ChordSheet(QWidget):
         self.simple_btn.setToolTip(panel.simple.toolTip())
         self.simple_btn.toggled.connect(panel.simple.setChecked)  # one setting, shown in both places
         crow.addWidget(self.simple_btn)
+        self.export_btn = QPushButton("Export…")
+        self.export_btn.setCursor(Qt.PointingHandCursor)
+        self.export_btn.setToolTip("The song as a PDF lead sheet with the lyrics, MusicXML, Guitar Pro or ChordPro")
+        self.export_btn.clicked.connect(self._export)
+        crow.addWidget(self.export_btn)
         cl.addLayout(crow)
         self._simple_shown = panel.simple.isChecked()
         self.caption = QLabel()
@@ -2792,6 +2993,37 @@ class ChordSheet(QWidget):
         anim.setStartValue(sb.value())
         anim.setEndValue(target)
         anim.start()
+
+    def _export(self):
+        """The song's chords (and lyrics) to files: first a check of the chords."""
+        e = self.panel.engine
+        items = self.view.items
+        if not self.view.by_bar or not items:
+            QMessageBox.information(self, APP_NAME, "The export needs the song's bars: wait until the tempo is "
+                                                    "found (the sheet shows one box per bar), then try again.")
+            return
+        g = getattr(e, "beat_grid", None)
+        meter = self.view.meter
+        offset = 0.0 if e.file_mode else items[0][0] / E.SR
+        bars = [((a / E.SR) - offset, (b / E.SR) - offset, parts) for a, b, parts in items]
+        bpm = 60.0 * E.SR / g.period if g is not None and g.period else None
+        artist, title = "", ""
+        if e.file_mode and getattr(e, "song", None) is not None:
+            name = e.song.name
+            artist, title = (name.split(" - ", 1) + [""])[:2] if " - " in name else ("", name)
+        else:
+            np_ = getattr(self.panel, "now_playing", None)
+            if np_ is not None and np_.history:
+                artist, title = np_.history[-1][2], np_.history[-1][3]
+        lead = songexport.Lead(title.strip(), artist.strip(), self.key, bpm, meter, bars,
+                               list(getattr(self, "sections", [])))
+        vocals = self._vocals(items) if e.file_mode else None
+        vstart = None
+        if vocals:
+            k = next((i for i, v in enumerate(vocals) if v > 0.3), None)
+            vstart = bars[k][0] if k is not None else None
+        dlg = ExportDialog(self, lead, vstart, self.panel.instrument, self.panel.settings_ref)
+        dlg.exec()
 
     def _vocals(self, song_bars):
         """How loud the vocals are in each bar of a saved song (0–1), to tell a guitar solo over
@@ -3141,6 +3373,7 @@ class MainWindow(QWidget):
                                       self.settings.get("pos_numbering", "root"),
                                       self.settings.get("chord_instrument", "guitar"))
         self.chord_panel.now_playing = self.now_playing  # the chord sheet starts over when the song changes
+        self.chord_panel.settings_ref = self.settings  # the export remembers its folder and formats
         self.chord_panel.setVisible(bool(self.settings.get("show_chords", False)))
         self.chords_btn.setChecked(not self.chord_panel.isHidden())
         self.engine.chords_on = self.chords_btn.isChecked()
@@ -3401,7 +3634,8 @@ class MainWindow(QWidget):
             "split_guitar": self.split_btn.isChecked(),
             "split_vocals": self.vsplit_btn.isChecked(),
             **{k: self.settings[k] for k in ("rec_mix", "rec_parts", "rec_format", "rec_project", "rec_zip",
-                                                   "last_song_dir", "last_split_dir")
+                                                   "last_song_dir", "last_split_dir", "export_dir", "export_formats",
+                                                   "export_lyrics")
                if k in self.settings},
             "rec_auto": self.auto_btn.isChecked(),
             "show_chords": self.chords_btn.isChecked(),

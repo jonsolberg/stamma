@@ -90,6 +90,8 @@ GitHub Actions builds the Windows installer, the Ubuntu package and the Android 
 - [Beat This!](https://github.com/CPJKU/beat_this) by Francesco Foscarin, Jan Schlüter and Gerhard Widmer, JKU Linz (MIT License): the beat tracking model for the click
 - [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio: the virtual audio cable
 - [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/) (LGPL v3): the user interface
+- [Piper](https://github.com/rhasspy/piper) voices (MIT): the voice that says the chords; [LRCLIB](https://lrclib.net): lyrics for the export
+- [Bravura](https://github.com/steinbergmedia/bravura) by Steinberg (SIL OFL 1.1): music symbols in the PDF; [PyGuitarPro](https://github.com/Perlence/PyGuitarPro) (LGPL v3): Guitar Pro files
 - [PyTorch](https://pytorch.org/), [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) and [NumPy](https://numpy.org/)
 - [PyInstaller](https://pyinstaller.org/) and [Inno Setup](https://jrsoftware.org/isinfo.php): the Windows app and installer
 
