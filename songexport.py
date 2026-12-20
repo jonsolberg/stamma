@@ -225,18 +225,71 @@ def marker(text):
     return _KINDS.get(w, _KINDS.get(w.replace(" ", ""), None))
 
 
-def align_lyrics(lead, vocals_start=None):
-    """Synced lyrics shifted so the first line starts where the singing does (a recording may
-    start a little before or after the track LRCLIB timed)."""
-    if not lead.lyrics or not lead.synced or vocals_start is None:
+def vocal_envelope(x, sr, hop=0.05):
+    """How loud the singing is every hop seconds (0–1), from the vocal track (int16 or float,
+    mono or stereo) – to place the lyrics on it."""
+    import numpy as np
+    y = x.astype(np.float32)
+    if x.dtype == np.int16:
+        y /= 32768.0
+    if y.ndim == 2:
+        y = y.mean(axis=1)
+    step = max(1, int(round(hop * sr)))
+    n = len(y) // step
+    if n < 10:
+        return None
+    env = np.sqrt((y[:n * step].reshape(n, step) ** 2).mean(axis=1))
+    top = float(np.percentile(env, 95))
+    return np.clip(env / top, 0.0, 1.0) if top > 0 else None
+
+
+def _sung_mask(lines, n, hop, shift):
+    """Which hops are sung, with the lyrics moved by shift seconds: each line from its time over
+    three quarters of the way to the next line (the rest is often a breath), at most 5 s."""
+    import numpy as np
+    m = np.zeros(n, bool)
+    for k, (t, w) in enumerate(lines):
+        if not w:
+            continue
+        end = lines[k + 1][0] if k + 1 < len(lines) else t + 4
+        a, b = int((t + shift) / hop), int((t + min(0.75 * (end - t), 5.0) + shift) / hop)
+        a, b = max(0, a), min(n, b)
+        if b > a:
+            m[a:b] = True
+    return m
+
+
+def lyric_shift(lead, env, hop=0.05, most=12.0):
+    """How far to move synced lyrics so their lines lie where the singing is (a recording may
+    start a little before or after the one LRCLIB timed): every shift up to most seconds is tried
+    on the whole song, and 0 is kept unless another fits clearly better."""
+    import numpy as np
+    lines = [(t, w) for t, w in (lead.lyrics or []) if t is not None and not marker(w)]
+    if env is None or len(lines) < 4:
         return 0.0
-    first = next((t for t, w in lead.lyrics if w), None)
-    if first is None:
+    n = len(env)
+
+    def score(shift):
+        m = _sung_mask(lines, n, hop, shift)
+        if m.all() or not m.any():
+            return -1.0
+        return float(env[m].mean() - env[~m].mean())
+
+    shifts = np.arange(-most, most + hop / 2, hop)
+    scores = np.array([score(s_) for s_ in shifts])
+    best = int(np.argmax(scores))
+    if scores[best] - score(0.0) < 0.03:  # no better than where LRCLIB put them
         return 0.0
-    shift = vocals_start - first
-    if abs(shift) > 12:
+    return float(shifts[best])
+
+
+def align_lyrics(lead, env=None, hop=0.05):
+    """Synced lyrics moved to where the singing is (see lyric_shift). Returns the shift."""
+    if not lead.lyrics or not lead.synced or env is None:
         return 0.0
-    lead.lyrics = [(t + shift, w) for t, w in lead.lyrics]
+    shift = lyric_shift(lead, env, hop)
+    if shift:
+        lead.lyrics = [(t + shift if t is not None else None, w) for t, w in lead.lyrics]
     return shift
 
 

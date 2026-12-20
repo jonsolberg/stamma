@@ -776,12 +776,12 @@ class ExportDialog(QDialog):
                ("gp5", "Guitar Pro", "A guitar track strumming the chords, with the chord diagrams and the parts"),
                ("cho", "ChordPro", "Plain text for songbook apps (OnSong, SongbookPro …)")]
 
-    def __init__(self, parent, lead, vocals_start, instrument, settings, song_dir=None):
+    def __init__(self, parent, lead, vocals_env, instrument, settings, song_dir=None):
         super().__init__(parent)
         self.setWindowTitle("Export the song – Stämma")
         self.song_dir = song_dir
         self.setStyleSheet(f"QDialog {{ background: {BG}; }}")
-        self.lead, self.vocals_start, self.instrument = lead, vocals_start, instrument
+        self.lead, self.vocals_env, self.instrument = lead, vocals_env, instrument
         self.settings = settings if settings is not None else {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 18)
@@ -1076,7 +1076,7 @@ class ExportDialog(QDialog):
         if not lines:
             self.lyrics_lbl.setText("Not found – check the title and artist, or export without them")
             return
-        shift = songexport.align_lyrics(self.lead, self.vocals_start)
+        shift = songexport.align_lyrics(self.lead, self.vocals_env)
         sung = sum(1 for _, w in lines if w and not songexport.marker(w))
         # the parts of the song from the lyrics: where they are named, or where the lines repeat
         # (parts found with AI are kept, unless the lyrics name the parts themselves)
@@ -3263,17 +3263,18 @@ class ChordSheet(QWidget):
         lead = songexport.Lead(title.strip(), artist.strip(), self.key, bpm, meter, bars,
                                list(getattr(self, "sections", [])), album=album.strip())
         lead.parts_from = self.parts_from
-        vocals = self._vocals(items) if e.file_mode else None
-        vstart = None
-        if vocals:
-            k = next((i for i, v in enumerate(vocals) if v > 0.3), None)
-            vstart = bars[k][0] if k is not None else None
+        venv = None  # how loud the singing is, to place the lyrics on (a saved song only)
+        tracks = (getattr(getattr(e, "song", None), "tracks", None) or {}) if e.file_mode else {}
+        for name in ("vocals_lead", "vocals"):
+            if TRACKS.index(name) in tracks:
+                venv = songexport.vocal_envelope(tracks[TRACKS.index(name)], E.SR)
+                break
         if e.file_mode and getattr(e, "song", None) is not None:
             lead.length = e.song.length / E.SR
         song_dir = None
         if e.file_mode and getattr(e.song, "paths", None):
             song_dir = os.path.dirname(e.song.paths[0])  # a saved song: its own folder
-        dlg = ExportDialog(self, lead, vstart, self.panel.instrument, self.panel.settings_ref, song_dir)
+        dlg = ExportDialog(self, lead, venv, self.panel.instrument, self.panel.settings_ref, song_dir)
         if dlg.exec():
             self._look = None  # the parts may have been saved with the song: build the sheet again
 
@@ -3300,11 +3301,18 @@ class ChordSheet(QWidget):
         firsts = []
         for t, kind, num in saved:
             i = min(range(len(starts)), key=lambda k: abs(starts[k] - t))
-            if not firsts or i > firsts[-1][0]:
-                firsts.append((i, kind, num))
-        out = []
-        for k, (i, kind, num) in enumerate(firsts):
+            if firsts and i <= firsts[-1][0]:
+                # two parts on the same bar: the earlier was shorter than a bar (a moment of intro
+                # before the verse), so the later one starts there
+                firsts.pop()
+            if not firsts or firsts[-1][1] != kind:
+                firsts.append((i, kind))
+        out, count = [], {}
+        for k, (i, kind) in enumerate(firsts):
             end = firsts[k + 1][0] if k + 1 < len(firsts) else len(song_bars)
+            num = 0
+            if kind in ("Verse", "Chorus"):  # numbered again: a part may have gone
+                count[kind] = num = count.get(kind, 0) + 1
             out.append((i, end - i, kind, num))
         return out
 
