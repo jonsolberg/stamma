@@ -918,6 +918,35 @@ class ExportDialog(QDialog):
         self._page(1 if self.issues else 0)
         if self.lyrics_box.isChecked() and self.title.text().strip():
             QTimer.singleShot(50, self._find)
+        # opened while the AI is still finding the parts: they come into the list when it's done
+        if (song_dir and getattr(lead, "parts_from", "") == "chords" and songform.available()
+                and not songexport.firm_parts(song_dir)):
+            self._ai_wait = QTimer(self)
+            self._ai_wait.timeout.connect(self._ai_parts)
+            self._ai_wait.start(2000)
+            self.parts_lbl.setText("The AI is still finding the parts – they come here when it's done. "
+                                   "Until then: a guess from where the chords repeat.")
+
+    def _ai_parts(self):
+        saved = songform.load(self.song_dir)
+        if not saved:
+            return
+        self._ai_wait.stop()
+        if getattr(self.lead, "parts_from", "") == "named":
+            return  # the lyrics name the parts: those stay
+        if [r[:2] for r in self._rows()] != getattr(self, "_filled", None):
+            return  # corrected by hand meanwhile: those stay
+        secs = songexport.sections_from_times(saved, [b[0] for b in self.lead.bars], len(self.lead.bars))
+        if not secs:
+            return
+        self.lead.sections, self.lead.parts_from = secs, "ai"
+        if self.lead.lyrics and self.lead.synced:  # the lyrics found already: to their first lines
+            self.lead.sections = songexport.snap_to_lines(self.lead)
+        self.issues = songexport.check_chords(self.lead)
+        self._fill()
+        self._fill_parts()
+        self.lyrics_lbl.setText(self.lyrics_lbl.text().replace(" · verse and chorus from the lyrics", "")
+                                + ("" if "found with AI" in self.lyrics_lbl.text() else " · the parts found with AI"))
 
     def _start_dir(self):
         if self.song_dir and os.path.isdir(self.song_dir):
@@ -1085,12 +1114,20 @@ class ExportDialog(QDialog):
             self.lead.sections = secs
             named = sum(1 for _, w in lines if w and songexport.marker(w)) >= 2
             self.lead.parts_from = "named" if named else "lyrics"
+        elif getattr(self.lead, "parts_from", "") != "hand":
+            # the parts' starts moved to where their first lines are sung
+            secs = songexport.snap_to_lines(self.lead)
+            if secs == self.lead.sections:
+                secs = None
+            else:
+                self.lead.sections = secs
+        if secs:
             self.issues = songexport.check_chords(self.lead)
             self._fill()
             self._fill_parts()
         self.lyrics_lbl.setText(f"Found {sung} lines" + (", timed" if synced else ", not timed (they come after the chords)")
                                 + (f" · moved {shift:+.1f} s to the singing" if abs(shift) >= 0.3 else "")
-                                + (" · verse and chorus from the lyrics" if secs else
+                                + (" · verse and chorus from the lyrics" if getattr(self.lead, "parts_from", "") in ("named", "lyrics") else
                                    " · the parts found with AI" if getattr(self.lead, "parts_from", "") == "ai" else ""))
 
     def _go(self):
@@ -3297,24 +3334,7 @@ class ChordSheet(QWidget):
             self.parts_from = "saved"
         if not saved:
             return None
-        starts = [a / E.SR for a, _, _ in song_bars]
-        firsts = []
-        for t, kind, num in saved:
-            i = min(range(len(starts)), key=lambda k: abs(starts[k] - t))
-            if firsts and i <= firsts[-1][0]:
-                # two parts on the same bar: the earlier was shorter than a bar (a moment of intro
-                # before the verse), so the later one starts there
-                firsts.pop()
-            if not firsts or firsts[-1][1] != kind:
-                firsts.append((i, kind))
-        out, count = [], {}
-        for k, (i, kind) in enumerate(firsts):
-            end = firsts[k + 1][0] if k + 1 < len(firsts) else len(song_bars)
-            num = 0
-            if kind in ("Verse", "Chorus"):  # numbered again: a part may have gone
-                count[kind] = num = count.get(kind, 0) + 1
-            out.append((i, end - i, kind, num))
-        return out
+        return songexport.sections_from_times(saved, [a / E.SR for a, _, _ in song_bars], len(song_bars))
 
     def _vocals(self, song_bars):
         """How loud the vocals are in each bar of a saved song (0–1), to tell a guitar solo over

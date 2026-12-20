@@ -80,6 +80,31 @@ def save_parts(folder, lead, source=""):
         json.dump(data, f, ensure_ascii=False)
 
 
+def sections_from_times(saved, starts, nbars):
+    """[(start s, kind, number)] as sections of bars [(first bar, bars, kind, number)]: each
+    part starts at the bar nearest its time. Two parts on one bar: the earlier was shorter than
+    a bar (a moment of intro before the verse), so the later starts there. Verses and choruses
+    are numbered again (a part may have gone)."""
+    if not saved or not starts:
+        return []
+    firsts = []
+    for t, kind, _ in saved:
+        i = min(range(len(starts)), key=lambda k: abs(starts[k] - t))
+        if firsts and i <= firsts[-1][0]:
+            firsts.pop()
+        if not firsts or firsts[-1][1] != kind:
+            firsts.append((i, kind))
+    out, count = [], {}
+    for k, (i, kind) in enumerate(firsts):
+        end = firsts[k + 1][0] if k + 1 < len(firsts) else nbars
+        num = 0
+        if kind in ("Verse", "Chorus"):
+            count[kind] = num = count.get(kind, 0) + 1
+        if end > i:
+            out.append((i, end - i, kind, num))
+    return out
+
+
 def parts_source(folder):
     """Where the parts saved with the song came from (see save_parts); "" if not said."""
     try:
@@ -276,7 +301,9 @@ def lyric_shift(lead, env, hop=0.05, most=12.0):
         return float(env[m].mean() - env[~m].mean())
 
     shifts = np.arange(-most, most + hop / 2, hop)
-    scores = np.array([score(s_) for s_ in shifts])
+    # each second of shift costs 4 %: with evenly spaced lines, moving them a whole line also
+    # fits the singing, and a recording is seldom more than a second or two off LRCLIB's
+    scores = np.array([score(s_) for s_ in shifts]) * (1 - 0.04 * np.abs(shifts))
     best = int(np.argmax(scores))
     if scores[best] - score(0.0) < 0.03:  # no better than where LRCLIB put them
         return 0.0
@@ -313,6 +340,43 @@ def pickup(lead):
     if not lead.bars:
         return 0.3
     return 1.5 * (lead.bars[0][1] - lead.bars[0][0]) / max(1, lead.meter)
+
+
+def snap_to_lines(lead):
+    """The parts' starts moved to the singing: where a sung line starts within a bar of a part's
+    first bar, the part starts in the bar that line starts in (or the bar after, if the line is
+    its pickup) – so a line sung a little before the bar a part was rounded to isn't left in the
+    part before. Lines are taken as they are timed now (after align_lyrics)."""
+    if not lead.sections or not lead.bars or not lead.synced:
+        return lead.sections
+    lines = [t for t, w in (lead.lyrics or []) if t is not None and w and not marker(w)]
+    if not lines:
+        return lead.sections
+    starts = [b[0] for b in lead.bars]
+    bar = (lead.bars[0][1] - lead.bars[0][0])
+    up = pickup(lead)
+    secs = sorted(lead.sections, key=lambda x: x[0])
+    firsts = [secs[0][0]]
+    for sec in secs[1:]:
+        b0 = sec[0]
+        if b0 >= len(starts):
+            firsts.append(b0)
+            continue
+        t0 = starts[b0]
+        near = [t for t in lines if abs(t - t0) < bar]
+        if not near:
+            firsts.append(b0)
+            continue
+        line = min(near, key=lambda t: abs(t - t0))
+        # the bar the line belongs to: the last one that starts no later than a pickup after it
+        nb = max(k for k in range(len(starts)) if starts[k] - up <= line) if line >= starts[0] - up else 0
+        firsts.append(nb if firsts[-1] < nb < len(starts) else b0)
+    out = []
+    for k, sec in enumerate(secs):
+        end = firsts[k + 1] if k + 1 < len(secs) else len(lead.bars)
+        if end > firsts[k]:
+            out.append((firsts[k], end - firsts[k], sec[2], sec[3]))
+    return out
 
 
 def chord_changes(lead):
