@@ -1,0 +1,29 @@
+name: Voice clips
+
+# Makes the counting voice's words with Piper and commits them to assets/voice.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y libsndfile1
+      - run: pip install piper-tts soundfile librosa numpy
+      - run: python tools/make_voice.py
+      - run: du -sh assets/voice/*
+      - name: Commit
+        run: |
+          git config user.name "Jon Solberg"
+          git config user.email "96501413+jonsolberg@users.noreply.github.com"
+          git add assets/voice
+          git diff --cached --quiet || git commit -m "Voice clips"
+          git pull --rebase
+          git push
