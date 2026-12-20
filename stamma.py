@@ -4094,6 +4094,11 @@ class MainWindow(QWidget):
         saving = getattr(self, "_saving", {})
         if saving:  # converting to MP3/FLAC takes a while: keep Stämma open
             name, f = next(iter(saving.items()))
+            if name in getattr(self, "_split_names", ()):  # a split song: the first step of getting it ready
+                self.notice.show_message(f"Getting “{songexport.clean_title(name)}” ready…",
+                                         f"Saving the parts: {int(f * 100)} %  ·  then its chords and its verse, chorus …\n"
+                                         "It plays when they're found – please keep Stämma open.", f)
+                return
             more = f" (+{len(saving) - 1} more)" if len(saving) > 1 else ""
             self.notice.show_message(f"Saving “{name}”{more}…",
                                      f"{int(f * 100)} % – please keep Stämma open until it's done.", f)
@@ -4104,6 +4109,9 @@ class MainWindow(QWidget):
         prep = getattr(self, "_prep", None)
         if prep:  # a song's chords and parts being found before it plays
             name, st = prep
+            if st.get("opening"):
+                self.notice.show_message(f"Getting “{songexport.clean_title(name)}” ready…", "Opening the song…", None)
+                return
             bits, fr = [], None
             if st["chords"] is not None:
                 fr = float(st["chords"])
@@ -4113,7 +4121,7 @@ class MainWindow(QWidget):
                             .get(st["parts"], "finding them"))
                 if st["chords"] is None or fr >= 1:
                     fr = None if st["parts"] != "done" else 1.0  # only the parts left: a busy bar
-            self.notice.show_message(f"Getting “{name}” ready…",
+            self.notice.show_message(f"Getting “{songexport.clean_title(name)}” ready…",
                                      "  ·  ".join(bits) + "\nIt plays when they're found – only the first time.", fr)
             return
         if not e.running or e.file_mode:
@@ -4358,6 +4366,8 @@ class MainWindow(QWidget):
 
     def _load_song_files(self, files):
         self._set_status("Loading the song…")
+        name = os.path.basename(os.path.dirname(files[0])) if files else ""
+        self._prep = (name, {"chords": None, "parts": None, "opening": True})
         labels = self._labels()
 
         def run():
@@ -4365,6 +4375,7 @@ class MainWindow(QWidget):
                 self.bridge.song_ready.emit(songfile.load_song(files, labels))
             except Exception as e:
                 E.log(traceback.format_exc())
+                self._prep = None
                 self.bridge.failed.emit(f"{type(e).__name__}: {e}")
 
         threading.Thread(target=run, daemon=True).start()
@@ -4377,6 +4388,7 @@ class MainWindow(QWidget):
             e.stop()
         if not prepared and self._prepare_song(song):
             return  # it plays when its chords and parts are found
+        self._prep = None
         out_idx = self._out_index()
         if out_idx is None:
             QMessageBox.warning(self, APP_NAME, "Choose where to play.")
@@ -4699,6 +4711,7 @@ class MainWindow(QWidget):
         name = dlg.name.text().strip() or name
         self._set_status("Saving the parts…")
         shown = export.safe_name(name)
+        self._split_names = getattr(self, "_split_names", set()) | {shown}
         self.bridge.save_progress.emit(shown, 0.0)
 
         def finish():

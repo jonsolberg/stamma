@@ -44,41 +44,77 @@ def downloaded():
 # -- saved with the song ------------------------------------------------------------------------
 
 def load(folder):
-    """[(start s, kind, number)] found for the song before, or None."""
+    """[(start s, kind, number)] found for the song before, or None. Made again from the model's
+    pieces with the song's chords (chords.json) when they're there – see to_parts."""
     try:
         with open(os.path.join(folder, FORM_FILE), encoding="utf-8") as f:
             d = json.load(f)
-        if d.get("version") == 1:
-            return [(float(t), str(k), int(n)) for t, k, n in d["parts"]]
+        if d.get("version") != 1:
+            return None
+        segs = [(float(a), float(b), str(lab)) for a, b, lab in d.get("segments", [])]
+        if segs:
+            try:
+                import harmony
+                saved = harmony.load(folder)
+            except Exception:
+                saved = None
+            parts = to_parts(segs, saved["chords"] if saved else None)
+            if parts:
+                return parts
+        return [(float(t), str(k), int(n)) for t, k, n in d["parts"]]
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
 
 
-def save(folder, parts, raw):
-    path = os.path.join(folder, FORM_FILE)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "model": "SongFormer (ASLP-lab)",
-                   "parts": [[round(t, 3), k, n] for t, k, n in parts],
-                   "segments": [[round(a, 3), round(b, 3), lab] for a, b, lab in raw]}, f, ensure_ascii=False)
-    os.replace(path + ".tmp", path)
+def _chord_share(chords, a, b):
+    """How long each chord is heard from a to b, as a share (the chord as found, without its
+    bass note: F#7 and F# are different chords, C#/3 and C# the same)."""
+    dur = {}
+    for s, e, lab in chords:
+        lo, hi = max(a, s), min(b, e)
+        if hi - lo < 0.2 or not lab or lab in ("N", "X"):
+            continue
+        name = str(lab).split("/")[0]
+        dur[name] = dur.get(name, 0.0) + hi - lo
+    total = sum(dur.values())
+    return {k: v / total for k, v in dur.items()} if total else {}
 
 
-def to_parts(segments):
-    """The model's segments as the song's parts: [(start s, kind, number)]. Silence goes, two
-    parts of the same kind in a row are one part (a long verse, a double chorus), and verses and
-    choruses are numbered."""
-    out, count = [], {}
+def same_chords(chords, a1, b1, a2, b2):
+    """Whether two stretches of the song are played over (much the same of) the same chords."""
+    d1, d2 = _chord_share(chords, a1, b1), _chord_share(chords, a2, b2)
+    if not d1 or not d2:
+        return True  # nothing to tell them apart by
+    return sum(min(d1.get(k, 0), d2.get(k, 0)) for k in set(d1) | set(d2)) >= 0.3
+
+
+def to_parts(segments, chords=None):
+    """The model's segments as the song's parts: [(start s, kind, number)]. Silence goes, and two
+    pieces of the same kind in a row are one part (a long verse, a double chorus) – unless the
+    song's chords tell otherwise: a piece over other chords than the one before is a part of its
+    own, a bridge (the model may call a bridge after a chorus "chorus" too). Verses and choruses
+    are numbered."""
+    pieces, run = [], None  # (start, kind as used); run: the first piece of a run of one kind
     for a, b, lab in segments:
         kind = KIND.get(str(lab).lower())
         if kind is None:  # silence (or a label we don't know): the part before goes on
             continue
+        if run is None or run[2] != kind:
+            run = (a, b, kind)
+            pieces.append((float(a), kind))
+        elif chords and kind not in ("Intro", "Outro") and not same_chords(chords, run[0], run[1], a, b):
+            pieces.append((float(a), "Bridge"))  # in a run of one kind, but over other chords
+        else:
+            pieces.append((float(a), kind))
+    out, count = [], {}
+    for t, kind in pieces:
         if out and out[-1][1] == kind:
             continue
         num = 0
         if kind in NUMBERED:
             count[kind] = num = count.get(kind, 0) + 1
-        out.append((float(a), kind, num))
+        out.append((t, kind, num))
     if out and out[0][0] < 1.0:
         out[0] = (0.0,) + out[0][1:]
     return out
