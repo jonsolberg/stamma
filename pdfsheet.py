@@ -32,11 +32,22 @@ def _music_font():
     return _bravura
 
 
+def text_font(wanted=None):
+    """A plain font for the text that has å, ä, ö and the rest in a PDF. Windows' variable
+    fonts (Segoe UI Variable, the app's own) lose those letters when Qt puts them in a PDF, so a
+    classic font is used: Segoe UI, Arial, or on Ubuntu its own font or DejaVu Sans."""
+    have = set(QFontDatabase.families())
+    for f in ("Segoe UI", "Arial", "Ubuntu", "DejaVu Sans", "Noto Sans", "Liberation Sans", "Helvetica"):
+        if f in have:
+            return f
+    return wanted if wanted and "Variable" not in wanted else "Helvetica"
+
+
 class Sheet:
     def __init__(self, lead, path, instrument, family):
         self.lead = lead
         self.instrument = instrument
-        self.family = family or "Helvetica"
+        self.family = text_font(family)
         self.pdf = QPdfWriter(path)
         self.pdf.setResolution(72)
         self.pdf.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(0, 0, 0, 0)))
