@@ -59,8 +59,9 @@ def controls():
         ("Sheet", "The song bar by bar, with its parts, the chord shapes and scales to solo with on the "
                   "guitar neck. In the graphics card version, AI finds the parts (verse, chorus, bridge…) "
                   "from the sound; the first time, it downloads its model (2.7 GB)."),
-        ("Export", "The song as a PDF lead sheet with the lyrics, or as MusicXML, Guitar Pro or ChordPro. With the lyrics, verse and chorus come from them: where they are named, or where the lines repeat. "
-                   "The chords are checked first."),
+        ("Export", "The song as a PDF lead sheet with the lyrics, or as MusicXML, Guitar Pro or ChordPro – to "
+                   "correct the parts and chords. A split or recorded song gets its lead sheet by itself: choose "
+                   "it under <i>Lead sheet</i> when you save. The chords are checked first."),
         ("Original", "The music as it was, not split."),
         ("Record", "Name it and choose what to keep when you stop. Saved in <i>Music/Stämma</i>. "
                    "<b>Auto</b> records a whole set, one song at a time."),

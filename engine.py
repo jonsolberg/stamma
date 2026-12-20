@@ -1012,28 +1012,34 @@ class Engine:
                 log(traceback.format_exc())
                 time.sleep(3)
 
+    def find_song_beats(self, song):
+        """A saved song's beats and beat 1s in seconds: from beats.json, or heard once now by the
+        beat model (and kept there)."""
+        folder = getattr(song, "folder", None)
+        saved = beatfind.load(folder) if folder else None
+        if saved is None:
+            if E_ORIGINAL in song.tracks:
+                mono = song.tracks[E_ORIGINAL].mean(axis=1).astype(np.float32) / 32768
+            else:
+                mono = np.zeros(song.length, np.float32)
+                for t, data in song.tracks.items():
+                    if t < len(STEMS):
+                        mono[:len(data)] += data.mean(axis=1) / 32768
+            finder = self.beat_finder(big=True)
+            b, d = finder.find(mono, SR)
+            saved = (b / SR, d / SR)
+            if folder:
+                try:
+                    beatfind.save(folder, saved[0], saved[1], finder.name)
+                except OSError:
+                    log(traceback.format_exc())
+        return saved
+
     def _song_beats(self, song):
         """A saved song: its beats from beats.json, or heard once now by the beat model (and
         kept there). Until then the click finds the beat the old way."""
         try:
-            folder = getattr(song, "folder", None)
-            saved = beatfind.load(folder) if folder else None
-            if saved is None:
-                if E_ORIGINAL in song.tracks:
-                    mono = song.tracks[E_ORIGINAL].mean(axis=1).astype(np.float32) / 32768
-                else:
-                    mono = np.zeros(song.length, np.float32)
-                    for t, data in song.tracks.items():
-                        if t < len(STEMS):
-                            mono[:len(data)] += data.mean(axis=1) / 32768
-                finder = self.beat_finder(big=True)
-                b, d = finder.find(mono, SR)
-                saved = (b / SR, d / SR)
-                if folder:
-                    try:
-                        beatfind.save(folder, saved[0], saved[1], finder.name)
-                    except OSError:
-                        log(traceback.format_exc())
+            saved = self.find_song_beats(song)
             if self.running and self.file_mode and self.song is song and len(saved[0]) > 1:
                 g = beatfind.SongGrid(SR, saved[0] * SR, saved[1] * SR)
                 g.set_meter(getattr(self, "meter_choice", "Auto"))

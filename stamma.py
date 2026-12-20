@@ -45,6 +45,8 @@ import voice as voicemod
 import media
 import songfile
 import songform
+import leadsheet
+import beats as beatfind
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
                     APP_NAME, APP_VERSION, EXTRA_DELAY)
 
@@ -936,10 +938,11 @@ class ExportDialog(QDialog):
             return  # the lyrics name the parts: those stay
         if [r[:2] for r in self._rows()] != getattr(self, "_filled", None):
             return  # corrected by hand meanwhile: those stay
-        secs = songexport.sections_from_times(saved, [b[0] for b in self.lead.bars], len(self.lead.bars))
+        times = {}
+        secs = songexport.sections_from_times(saved, [b[0] for b in self.lead.bars], len(self.lead.bars), times)
         if not secs:
             return
-        self.lead.sections, self.lead.parts_from = secs, "ai"
+        self.lead.sections, self.lead.parts_from, self.lead.part_times = secs, "ai", times
         if self.lead.lyrics and self.lead.synced:  # the lyrics found already: to their first lines
             self.lead.sections = songexport.snap_to_lines(self.lead)
         self.issues = songexport.check_chords(self.lead)
@@ -1158,28 +1161,7 @@ class ExportDialog(QDialog):
             if not folder:
                 return
         base = os.path.join(folder, lead.file_name())
-        made, failed = [], []
-        for k in fmts:
-            path = base + {"pdf": ".pdf", "musicxml": ".musicxml", "gp5": ".gp5", "cho": ".cho"}[k]
-            try:
-                if k == "pdf":
-                    songexport.to_pdf(lead, path, self.instrument, QApplication.font().family())
-                elif k == "musicxml":
-                    with open(path, "w", encoding="utf-8") as f:
-                        f.write(songexport.to_musicxml(lead))
-                elif k == "gp5":
-                    songexport.to_gp5(lead, path)
-                else:
-                    with open(path, "w", encoding="utf-8") as f:
-                        f.write(songexport.to_chordpro(lead))
-                made.append(os.path.basename(path))
-            except Exception as ex:
-                E.log(traceback.format_exc())
-                failed.append(f"{os.path.basename(path)}: {ex}")
-                try:  # not a half-written file left behind
-                    os.remove(path)
-                except OSError:
-                    pass
+        made, failed = leadsheet.write_files(lead, base, fmts, self.instrument, QApplication.font().family(), E.log)
         if folder != self.song_dir:
             self.settings["export_dir"] = folder
         self.settings["export_formats"] = fmts
@@ -1280,6 +1262,27 @@ class SaveDialog(QDialog):
         self.hint.setWordWrap(True)
         v.addWidget(self.hint)
 
+        field("Lead sheet")  # written into the song's folder once its chords and parts are found
+        srow = QHBoxLayout()
+        srow.setSpacing(14)
+        chosen = settings.get("rec_sheet", ["pdf"])
+        self.sheet_boxes = {}
+        for key, text in (("pdf", "PDF"), ("gp5", "Guitar Pro"), ("musicxml", "MusicXML"), ("cho", "ChordPro")):
+            b = QCheckBox(text)
+            b.setChecked(key in chosen)
+            self.sheet_boxes[key] = b
+            srow.addWidget(b)
+        srow.addStretch(1)
+        v.addLayout(srow)
+        self.sheet_lyrics = QCheckBox("With the lyrics from lrclib.net")
+        self.sheet_lyrics.setChecked(settings.get("rec_sheet_lyrics", True))
+        v.addWidget(self.sheet_lyrics)
+        sh = QLabel("The chords, the parts of the song and the lyrics, written next to the song when "
+                    "they're found. To correct them: Export on the chord sheet.")
+        sh.setObjectName("hint")
+        sh.setWordWrap(True)
+        v.addWidget(sh)
+
         if auto:  # Auto record goes on with the next song while this waits
             note = QLabel("Saving automatically, as shown here, when the next song ends – "
                           "a whole set can be recorded without you doing anything")
@@ -1325,7 +1328,9 @@ class SaveDialog(QDialog):
     def choices(self):
         return {"rec_mix": self.mix.isChecked(), "rec_parts": self.parts.isChecked(),
                 "rec_format": self.fmt.currentText(), "rec_project": self.proj.currentData(),
-                "rec_zip": self.zip.isChecked()}
+                "rec_zip": self.zip.isChecked(),
+                "rec_sheet": [k for k, b in self.sheet_boxes.items() if b.isChecked()],
+                "rec_sheet_lyrics": self.sheet_lyrics.isChecked()}
 
 
 class Notice(QFrame):
@@ -3300,6 +3305,7 @@ class ChordSheet(QWidget):
         lead = songexport.Lead(title.strip(), artist.strip(), self.key, bpm, meter, bars,
                                list(getattr(self, "sections", [])), album=album.strip())
         lead.parts_from = self.parts_from
+        lead.part_times = getattr(self, "part_times", None) if self.parts_from == "ai" else None
         venv = None  # how loud the singing is, to place the lyrics on (a saved song only)
         tracks = (getattr(getattr(e, "song", None), "tracks", None) or {}) if e.file_mode else {}
         for name in ("vocals_lead", "vocals"):
@@ -3334,7 +3340,12 @@ class ChordSheet(QWidget):
             self.parts_from = "saved"
         if not saved:
             return None
-        return songexport.sections_from_times(saved, [a / E.SR for a, _, _ in song_bars], len(song_bars))
+        self.part_times = {}
+        secs = songexport.sections_from_times(saved, [a / E.SR for a, _, _ in song_bars], len(song_bars),
+                                              self.part_times)
+        if self.parts_from != "ai":
+            self.part_times = None
+        return secs
 
     def _vocals(self, song_bars):
         """How loud the vocals are in each bar of a saved song (0–1), to tell a guitar solo over
@@ -4121,6 +4132,11 @@ class MainWindow(QWidget):
                             .get(st["parts"], "finding them"))
                 if st["chords"] is None or fr >= 1:
                     fr = None if st["parts"] != "done" else 1.0  # only the parts left: a busy bar
+            if st.get("sheet") not in (None, "waiting"):
+                bits = ["Chords and parts: done", "Lead sheet: " + {"done": "done", "working": "starting"}
+                        .get(st["sheet"], "writing the files" if st["sheet"].startswith("Writing")
+                             else st["sheet"].rstrip(" …").replace("Looking for", "looking for"))]
+                fr = None
             self.notice.show_message(f"Getting “{songexport.clean_title(name)}” ready…",
                                      "  ·  ".join(bits) + "\nIt plays when they're found – only the first time.", fr)
             return
@@ -4423,14 +4439,17 @@ class MainWindow(QWidget):
         folder = getattr(song, "folder", None)
         if not folder:
             return False
-        need_chords = e.chords_on and harmony.model_available() and not harmony.load(folder)
+        sheet = self._take_sheet(folder)
+        need_chords = (e.chords_on or sheet) and harmony.model_available() and not harmony.load(folder)
         need_parts = (songform.available() and not songform.load(folder)
                       and not songexport.firm_parts(folder))
-        if not (need_chords or need_parts):
+        need_beats = bool(sheet) and beatfind.load(folder) is None
+        if not (need_chords or need_parts or sheet):
             return False
         token = object()
         self._prep_token = token
-        state = {"chords": 0.0 if need_chords else None, "parts": "working" if need_parts else None}
+        state = {"chords": 0.0 if need_chords else None, "parts": "working" if need_parts else None,
+                 "sheet": "waiting" if sheet else None}
         self._prep = (song.name, state)
         self.start_btn.setEnabled(False)
         self.open_btn.setEnabled(False)
@@ -4454,12 +4473,26 @@ class MainWindow(QWidget):
                 E.log(traceback.format_exc())
             state["parts"] = "done"
 
+        def beats():
+            try:
+                e.find_song_beats(song)
+            except Exception:
+                E.log(traceback.format_exc())
+
         def run():
-            jobs = [threading.Thread(target=f, daemon=True) for f, need in ((chords, need_chords), (parts, need_parts)) if need]
+            jobs = [threading.Thread(target=f, daemon=True)
+                    for f, need in ((chords, need_chords), (parts, need_parts), (beats, need_beats)) if need]
             for j in jobs:
                 j.start()
             for j in jobs:
                 j.join()
+            if sheet and harmony.load(folder) and getattr(self, "_prep_token", None) is token:
+                state["sheet"] = "working"
+                try:
+                    self._make_sheet(song, sheet, progress=lambda m: state.__setitem__("sheet", m))
+                except Exception:
+                    E.log(traceback.format_exc())
+                state["sheet"] = "done"
             if getattr(self, "_prep_token", None) is token:
                 self.bridge.song_prepared.emit(song)
 
@@ -4564,6 +4597,45 @@ class MainWindow(QWidget):
         if getattr(self.engine, "song", None) is song and self.chord_panel.sheet is not None:
             self.chord_panel.sheet._look = None  # the sheet is built again, with the parts
 
+    # -- the lead sheet written when a song is saved ------------------------------------------
+    def _request_sheet(self, paths, choices, artist, title, album):
+        """Remember to write a lead sheet for a song just saved (split or recorded), when its
+        chords and parts are found: the formats and lyrics chosen in the Save dialog."""
+        files = [p for p in paths if p.lower().endswith(songfile.AUDIO)]
+        fmts = list(choices.get("rec_sheet") or [])
+        if not files or not fmts:
+            return
+        req = getattr(self, "_sheet_requests", None)
+        if req is None:
+            req = self._sheet_requests = {}
+        req[os.path.normcase(os.path.normpath(os.path.dirname(files[0])))] = {
+            "fmts": fmts, "lyrics": bool(choices.get("rec_sheet_lyrics", True)),
+            "artist": artist or "", "title": title or "", "album": album or ""}
+
+    def _take_sheet(self, folder):
+        req = getattr(self, "_sheet_requests", None) or {}
+        return req.pop(os.path.normcase(os.path.normpath(folder)), None) if folder else None
+
+    def _make_sheet(self, song, sheet, progress=None):
+        """Write the lead sheet asked for (in a worker thread); its result goes to the status line."""
+        folder = song.folder
+        vocal = None
+        for name in ("vocals_lead", "vocals"):
+            if TRACKS.index(name) in song.tracks:
+                vocal = song.tracks[TRACKS.index(name)]
+                break
+        made, failed, note = leadsheet.make(
+            folder, None, E.SR, sheet["title"], sheet["artist"], sheet["album"], song.length / E.SR,
+            sheet["fmts"], sheet["lyrics"], instrument=self.chord_panel.instrument,
+            font=QApplication.font().family(), simple=bool(self.settings.get("chord_simple", False)),
+            vocal=vocal, log=E.log, progress=progress)
+        name = songexport.clean_title(os.path.basename(os.path.normpath(folder)))
+        if made:
+            msg = f"Lead sheet for “{name}”: " + ", ".join(made) + (f" ({note})" if note else "")
+        else:
+            msg = f"Could not write the lead sheet for “{name}”: " + ("; ".join(failed) or note)
+        self.bridge.saved.emit(msg)
+
     def _queue_chords(self, paths, labels):
         """A saved recording's chords are found in the background (not while listening live,
         where the separation needs the computer), so they are in its folder and zip for the phone."""
@@ -4582,14 +4654,19 @@ class MainWindow(QWidget):
             folder = os.path.dirname(files[0])
             while self.engine.running and not self.engine.file_mode:
                 time.sleep(5)
-            if harmony.load(folder):
+            sheet = self._take_sheet(folder)
+            if harmony.load(folder) and not sheet:
                 continue
             try:
                 song = songfile.load_song(files, labels)
-                tracks = {E.TRACKS[i]: x.astype(np.float32) / 32768 for i, x in song.tracks.items()}
-                harmony.save(folder, harmony.analyse(tracks, E.SR))
+                if not harmony.load(folder):
+                    tracks = {E.TRACKS[i]: x.astype(np.float32) / 32768 for i, x in song.tracks.items()}
+                    harmony.save(folder, harmony.analyse(tracks, E.SR))
                 if songform.available():
                     songform.find(folder, form_tracks(song), E.SR, log=E.log)
+                if sheet:  # the lead sheet asked for when it was saved
+                    self.engine.find_song_beats(song)
+                    self._make_sheet(song, sheet)
             except Exception:
                 E.log(traceback.format_exc())
 
@@ -4696,6 +4773,7 @@ class MainWindow(QWidget):
         self.open_btn.setEnabled(True)
         self._set_running(False)
         artist, title, album, album_artist = songfile.song_info(path)
+        meta = (artist, title or songexport.clean_title(os.path.splitext(os.path.basename(path))[0]), album)
         rec.album = export.album_folder(album, album_artist) if album else ""
         name = export.default_name(rec.stamp, rec.bpm, "" if rec.album and artist == album_artist else artist,
                                    title)
@@ -4724,6 +4802,7 @@ class MainWindow(QWidget):
             self.bridge.save_progress.emit(shown, -1.0)
             self.bridge.saved.emit(f"Saved “{export.safe_name(name)}” ({len(paths)} files) in {folder}"
                                    + (f" · {error}" if error else ""))
+            self._request_sheet(paths, choices, *meta)
             if paths:
                 self.bridge.saved_paths.emit(paths)
 
@@ -4823,7 +4902,8 @@ class MainWindow(QWidget):
             st["rec_project"] = "ableton" if st.get("rec_ableton") else ""
         return {"rec_mix": st.get("rec_mix", True), "rec_parts": st.get("rec_parts", False),
                 "rec_format": st.get("rec_format", "WAV"), "rec_project": st.get("rec_project", ""),
-                "rec_zip": st.get("rec_zip", False)}
+                "rec_zip": st.get("rec_zip", False), "rec_sheet": st.get("rec_sheet", ["pdf"]),
+                "rec_sheet_lyrics": st.get("rec_sheet_lyrics", True)}
 
     def _save_recording(self, rec, ask=True):
         """Show the save dialog for a stopped recording. It doesn't block: Stämma keeps
@@ -4836,6 +4916,7 @@ class MainWindow(QWidget):
         song = getattr(rec, "song", None)
         rec.album = export.album_folder(*song[3:5]) if song and len(song) >= 5 else ""
         artist, title = song[1:3] if song else ("", "")
+        rec.meta = (artist, title, song[3] if song and len(song) >= 4 else "")  # for its lead sheet
         if rec.album and artist == song[4]:
             artist = ""  # the album folder already says who it is (kept on compilations)
         name = export.default_name(rec.stamp, bpm, artist, title)
@@ -4898,6 +4979,7 @@ class MainWindow(QWidget):
             if err:
                 msg += " · " + err
             self.bridge.saved.emit(msg)
+            self._request_sheet(paths, choices, *getattr(rec, "meta", ("", name, "")))
             self._queue_chords(paths, labels)
 
         threading.Thread(target=finish, daemon=True).start()
@@ -5062,6 +5144,17 @@ def selftest(out_file):
         msg = (f"ok device={eng.device} shape={y.shape} finite={bool(np.isfinite(y).all())} "
                f"seconds={time.time() - t0:.1f}")
         msg += locals().get("msg_live", "")
+        # a lead sheet straight from a song folder (as after a split): its beats and chords
+        import json as _json
+        sheet_dir = tempfile.mkdtemp()
+        with open(os.path.join(sheet_dir, "beats.json"), "w") as f:
+            _json.dump({"version": 1, "model": "test", "beats": [i * 0.5 for i in range(129)],
+                        "downbeats": [i * 2.0 for i in range(33)]}, f)
+        harmony.save(sheet_dir, {"chords": [(i * 4.0, i * 4.0 + 4, ["C:maj", "A:min", "F:maj", "G:maj"][i % 4])
+                                           for i in range(16)], "keys": [(0.0, 0, False)]})
+        made, failed, _ = leadsheet.make(sheet_dir, None, E.SR, "Test", "Stämma", fmts=("pdf", "gp5", "musicxml", "cho"),
+                                         lyrics=False, log=E.log)
+        assert len(made) == 4 and not failed, (made, failed)
         # the song's parts: the naming, and in the graphics-card build what the AI model needs
         assert [k for _, k, _ in songform.to_parts([(0, 0, "intro"), (5, 0, "verse"), (20, 0, "verse"),
                                                     (40, 0, "chorus"), (60, 0, "silence")])] == ["Intro", "Verse", "Chorus"]

@@ -80,7 +80,7 @@ def save_parts(folder, lead, source=""):
         json.dump(data, f, ensure_ascii=False)
 
 
-def sections_from_times(saved, starts, nbars):
+def sections_from_times(saved, starts, nbars, times=None):
     """[(start s, kind, number)] as sections of bars [(first bar, bars, kind, number)]: each
     part starts at the bar nearest its time. Two parts on one bar: the earlier was shorter than
     a bar (a moment of intro before the verse), so the later starts there. Verses and choruses
@@ -102,6 +102,13 @@ def sections_from_times(saved, starts, nbars):
             count[kind] = num = count.get(kind, 0) + 1
         if end > i:
             out.append((i, end - i, kind, num))
+    if times is not None:  # each part's own start time (the AI's are finer than a bar)
+        exact = {}
+        for t, kind, _ in saved:
+            i = min(range(len(starts)), key=lambda k: abs(starts[k] - t))
+            exact[i] = t
+        times.clear()
+        times.update({sec[0]: exact[sec[0]] for sec in out if sec[0] in exact})
     return out
 
 
@@ -343,10 +350,12 @@ def pickup(lead):
 
 
 def snap_to_lines(lead):
-    """The parts' starts moved to the singing: where a sung line starts within a bar of a part's
-    first bar, the part starts in the bar that line starts in (or the bar after, if the line is
-    its pickup) – so a line sung a little before the bar a part was rounded to isn't left in the
-    part before. Lines are taken as they are timed now (after align_lyrics)."""
+    """The parts' first bars moved to the singing, so each sung line is in the right part.
+    With the parts' own start times (lead.part_times – the AI's, finer than a bar): a part's
+    first line is the first one sung from just before its start (a pickup), and the part starts
+    in that line's bar. Without them: a line starting within a bar of a part's first bar is taken
+    as its first – except for an instrumental part, which starts where the singing stops.
+    Lines are taken as they are timed now (after align_lyrics)."""
     if not lead.sections or not lead.bars or not lead.synced:
         return lead.sections
     lines = [t for t, w in (lead.lyrics or []) if t is not None and w and not marker(w)]
@@ -355,21 +364,29 @@ def snap_to_lines(lead):
     starts = [b[0] for b in lead.bars]
     bar = (lead.bars[0][1] - lead.bars[0][0])
     up = pickup(lead)
+    times = getattr(lead, "part_times", None) or {}
     secs = sorted(lead.sections, key=lambda x: x[0])
+
+    def bar_of(line):  # the bar a line belongs to: the last that starts no later than a pickup after it
+        if line < starts[0] - up:
+            return 0
+        return max(k for k in range(len(starts)) if starts[k] - up <= line)
+
     firsts = [secs[0][0]]
     for sec in secs[1:]:
         b0 = sec[0]
-        if b0 >= len(starts):
+        if b0 >= len(starts) or (sec[2] == "Instrumental" and b0 not in times):
             firsts.append(b0)
             continue
-        t0 = starts[b0]
-        near = [t for t in lines if abs(t - t0) < bar]
-        if not near:
-            firsts.append(b0)
-            continue
-        line = min(near, key=lambda t: abs(t - t0))
-        # the bar the line belongs to: the last one that starts no later than a pickup after it
-        nb = max(k for k in range(len(starts)) if starts[k] - up <= line) if line >= starts[0] - up else 0
+        if b0 in times:
+            t0 = times[b0]
+            after = [t for t in lines if t >= t0 - min(up, 0.8)]
+            line = after[0] if after and after[0] - t0 < bar else None
+        else:
+            t0 = starts[b0]
+            near = [t for t in lines if abs(t - t0) < bar]
+            line = min(near, key=lambda t: abs(t - t0)) if near else None
+        nb = bar_of(line) if line is not None else b0
         firsts.append(nb if firsts[-1] < nb < len(starts) else b0)
     out = []
     for k, sec in enumerate(secs):
