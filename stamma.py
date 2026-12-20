@@ -1549,6 +1549,8 @@ class ChordPanel(QFrame):
             sp, k = self.spelling(st)
             cur = harmony.chord_at(st["timeline"], st["now"])[0] if st and st["now"] is not None else None
             self.sheet.refresh(st, sp, k, cur)
+        if not self.isVisible():
+            return
         self.lane.state = st
         self.lane.update()
         if st is None:
@@ -1968,8 +1970,12 @@ class SheetView(QWidget):
                     cur = i
                     break
         changed = cur != self.current
-        self.current = cur
-        self.update()
+        old, self.current = self.current, cur
+        # only the bar heard now (its progress line) and the one before are painted again,
+        # not the whole sheet 30 times a second: that kept the main window from running smoothly
+        for i in {old, cur}:
+            if 0 <= i < len(self.items):
+                self.update(self.cell(i).adjusted(-3, -3, 3, 3).toAlignedRect())
         return changed
 
     def cell(self, i):
@@ -1984,12 +1990,13 @@ class SheetView(QWidget):
                 self.sheet.seek(self.items[i][0])
                 return
 
-    def paintEvent(self, _):
+    def paintEvent(self, ev):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         big = QFont(self.font()); big.setPixelSize(17); big.setBold(True)
         small = QFont(self.font()); small.setPixelSize(10); small.setBold(True)
         label = self.sheet.label
+        dirty = QRectF(ev.rect()).adjusted(-4, -4, 4, 4)
         if not self.items:
             p.setFont(big)
             p.setPen(QColor(MUTED))
@@ -1997,6 +2004,8 @@ class SheetView(QWidget):
             return
         for i, it in enumerate(self.items):
             box = self.cell(i)
+            if not box.intersects(dirty):
+                continue
             here = i == self.current
             p.setPen(QPen(QColor(ACCENT if here else LINE), 1.5 if here else 1))
             fill = QColor(ACCENT if here else CARD)
@@ -2468,7 +2477,11 @@ class ChordSheet(QWidget):
         self.notes = notes
         self.key_lbl.setText(("KEY  " + harmony.key_name(*key).upper()) if key else "")
         # the scales (only when the key or the chords change)
-        scales = harmony.solo_scales(tl, key)
+        sig = (len(tl), tl[-1][2] if tl else None, key)
+        if sig != getattr(self, "_scales_sig", None):
+            self._scales_sig = sig
+            self._scales_new = harmony.solo_scales(tl, key)
+        scales = self._scales_new
         if [s[:3] for s in scales] != [s[:3] for s in self.scales]:
             self.scales = scales
             if self.choice >= len(scales):
@@ -3304,8 +3317,9 @@ class MainWindow(QWidget):
         self._update_now_playing(now)
         self._sync_all_none()
         self.click_card.refresh()
-        if self.chord_panel.isVisible():
-            self.chord_panel.refresh()
+        sheet = self.chord_panel.sheet
+        if self.chord_panel.isVisible() or (sheet is not None and sheet.isVisible()):
+            self.chord_panel.refresh()  # (the chord sheet follows the music while open, panel or not)
         self._update_notice()
         lv = self.engine.levels
         for name, c in self.cards.items():
