@@ -884,7 +884,7 @@ def _verses(lead, lines, blanks, bar_at, nb, beat):
     return blocks
 
 
-def lyric_sections(lead):
+def lyric_sections(lead, named_only=False):
     """The parts of the song from its timed lyrics and its chords, or None when they don't tell.
     Parts named in the lyrics ("[Chorus]", "Verse 2:") are used as they are. Otherwise the lyrics
     are cut into stanzas (at their empty lines, or longer pauses), and the stanzas played over the
@@ -908,6 +908,8 @@ def lyric_sections(lead):
         return best
 
     marks = [(t, marker(w)) for t, w in timed if marker(w)]
+    if named_only and len(marks) < 2:  # only parts the lyrics name themselves
+        return None
     lines = [(t, w) for t, w in timed if not marker(w)]
     blocks = []  # (time, kind)
     by_lines = None if len(marks) >= 2 else _chorus_by_lines(lead, lines, bar_at)

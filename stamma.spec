@@ -23,6 +23,28 @@ hiddenimports = [
 hiddenimports += collect_submodules("librosa")
 WINDOWS = sys.platform == "win32"
 
+import importlib.util  # noqa: E402
+if importlib.util.find_spec("muq") is not None:
+    # the graphics-card build: SongFormer finds the song's parts. Its model code is downloaded
+    # with the model and imports these when it runs, so PyInstaller can't see them by itself.
+    from PyInstaller.utils.hooks import copy_metadata
+    hiddenimports += ["songform", "transformers.dynamic_module_utils", "transformers.models.auto",
+                      "transformers.models.wav2vec2_conformer.modeling_wav2vec2_conformer",
+                      "transformers.models.wav2vec2_conformer.configuration_wav2vec2_conformer",
+                      "transformers.modeling_outputs", "transformers.activations", "scipy.signal",
+                      "scipy.interpolate", "torchaudio", "torchaudio.transforms"]
+    for pkg in ("muq", "x_transformers", "omegaconf", "antlr4", "einx", "easydict", "nnAudio",
+                "huggingface_hub", "ema_pytorch", "beartype"):
+        if importlib.util.find_spec(pkg) is not None:
+            hiddenimports += collect_submodules(pkg)
+            datas += collect_data_files(pkg)
+    for pkg in ("transformers", "tokenizers", "huggingface-hub", "safetensors", "tqdm", "regex", "requests",
+                "packaging", "filelock", "numpy", "pyyaml", "torch", "accelerate"):
+        try:
+            datas += copy_metadata(pkg)
+        except Exception:
+            pass
+
 try:  # song names: Windows' media controls, or MPRIS over D-Bus on Linux (optional)
     hiddenimports += collect_submodules("winrt" if WINDOWS else "jeepney")
     hiddenimports += collect_submodules("mutagen")
@@ -34,8 +56,10 @@ a = Analysis(
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=["tkinter", "matplotlib", "IPython", "pandas", "notebook", "pytest",
-              "hf_xet"],
+              "hf_xet", "torchvision"],  # torchvision: pulled in by muq's packages, never used
     noarchive=False,
+    # as source files: Triton (where installed) reads the code of the functions it compiles
+    module_collection_mode={"x_transformers": "py"},
 )
 
 

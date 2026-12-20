@@ -44,6 +44,7 @@ import songexport
 import voice as voicemod
 import media
 import songfile
+import songform
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
                     APP_NAME, APP_VERSION, EXTRA_DELAY)
 
@@ -1070,7 +1071,8 @@ class ExportDialog(QDialog):
         shift = songexport.align_lyrics(self.lead, self.vocals_start)
         sung = sum(1 for _, w in lines if w and not songexport.marker(w))
         # the parts of the song from the lyrics: where they are named, or where the lines repeat
-        secs = songexport.lyric_sections(self.lead)
+        # (parts found with AI are kept, unless the lyrics name the parts themselves)
+        secs = songexport.lyric_sections(self.lead, named_only=getattr(self.lead, "parts_from", "") == "ai")
         if secs:
             self.lead.sections = secs
             self.issues = songexport.check_chords(self.lead)
@@ -1078,7 +1080,8 @@ class ExportDialog(QDialog):
             self._fill_parts()
         self.lyrics_lbl.setText(f"Found {sung} lines" + (", timed" if synced else ", not timed (they come after the chords)")
                                 + (f" · moved {shift:+.1f} s to the singing" if abs(shift) >= 0.3 else "")
-                                + (" · verse and chorus from the lyrics" if secs else ""))
+                                + (" · verse and chorus from the lyrics" if secs else
+                                   " · the parts found with AI" if getattr(self.lead, "parts_from", "") == "ai" else ""))
 
     def _go(self):
         fmts = [k for k, b in self.fmt_boxes.items() if b.isChecked()]
@@ -2712,6 +2715,7 @@ class ChordSheet(QWidget):
         self.scales = []
         self.choice = 0
         self.spell, self.key = harmony.MIXED, None
+        self.parts_from = "chords"  # where the song's parts come from: chords, ai or saved
         self._cur = self._follow_last = self._eff_shown = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -3246,6 +3250,7 @@ class ChordSheet(QWidget):
                 album = h_[4] if len(h_) > 4 else ""
         lead = songexport.Lead(title.strip(), artist.strip(), self.key, bpm, meter, bars,
                                list(getattr(self, "sections", [])), album=album.strip())
+        lead.parts_from = self.parts_from
         vocals = self._vocals(items) if e.file_mode else None
         vstart = None
         if vocals:
@@ -3267,7 +3272,12 @@ class ChordSheet(QWidget):
         paths = getattr(song, "paths", None)
         if not paths or not song_bars:
             return None
-        saved = songexport.load_parts(os.path.dirname(paths[0]))
+        folder = os.path.dirname(paths[0])
+        saved = songexport.load_parts(folder)  # the export's, perhaps corrected by hand
+        self.parts_from = "saved"
+        if not saved:
+            saved = songform.load(folder)  # found from the sound with AI
+            self.parts_from = "ai"
         if not saved:
             return None
         starts = [a / E.SR for a, _, _ in song_bars]
@@ -3335,14 +3345,24 @@ class ChordSheet(QWidget):
         song_bars = harmony.bars(clean, beats, grid.meter)
         secs = self._saved_parts(song_bars) if file_mode else None
         if not secs:
+            self.parts_from = "chords"
             secs = harmony.sections(song_bars, self._vocals(song_bars) if file_mode else None)
         self.sections = secs
         self.view.set_items(song_bars, True, grid.meter,
                             {b0: harmony.section_name(sec) for sec in secs for b0 in [sec[0]]})
         self._set_shapes(list(dict.fromkeys(c for it in self.view.items for c, _, _ in it[2] if c is not None)))
-        self.caption.setText(f"One box per bar of {grid.meter} beats, {SheetView.PER_ROW} bars to a row, the parts of the song in orange (a guess from where the chords repeat).  "
+        self.caption.setText(f"One box per bar of {grid.meter} beats, {SheetView.PER_ROW} bars to a row, the parts of the song in orange ("
+                             + {"ai": "found with AI", "saved": "as in the export"}.get(self.parts_from, "a guess from where the chords repeat")
+                             + ").  "
                              "Top left: the bar number  ·  ticks at the bottom: the beats  ·  "
                              "a line in a box: the chord changes there" + click)
+
+
+def form_tracks(song):
+    """The tracks that make up the song, for the AI that finds its parts (not the voice or click,
+    nor the original when the parts are there – it would count twice)."""
+    t = {i: x for i, x in song.tracks.items() if TRACKS[i] not in ("voice", "click", "original")}
+    return t or dict(song.tracks)
 
 
 class Bridge(QObject):
@@ -3352,6 +3372,7 @@ class Bridge(QObject):
     saved_paths = Signal(object)    # paths of a saved split song, to play it
     chords_ready = Signal(object, object)  # (the song, its chords and keys in seconds)
     chords_progress = Signal(object, str)  # (the song, a message)
+    form_ready = Signal(object)            # the song, whose parts the AI has found
     saved = Signal(str)
     status = Signal(str)
     started = Signal()
@@ -3382,6 +3403,7 @@ class MainWindow(QWidget):
         self.bridge.split_ready.connect(self._split_ready)
         self.bridge.chords_ready.connect(self._chords_ready)
         self.bridge.chords_progress.connect(self._chords_progress)
+        self.bridge.form_ready.connect(self._form_ready)
         self.bridge.saved_paths.connect(lambda paths: self._load_song_files(
             [p for p in paths if p.lower().endswith(songfile.AUDIO)]))
         self.settings = self._load_settings()
@@ -4359,6 +4381,7 @@ class MainWindow(QWidget):
         saved = harmony.load(folder) if folder else None
         if saved:
             self._chords_ready(song, saved)
+            self._find_song_form(song)
             return
         self.chord_panel.message = "Finding the chords…"
         tracks = {E.TRACKS[i]: data for i, data in song.tracks.items()}
@@ -4383,8 +4406,37 @@ class MainWindow(QWidget):
             except Exception:
                 E.log(traceback.format_exc())
                 self.bridge.chords_progress.emit(song, "Could not find the chords")
+                return
+            self._find_song_form(song, thread=False)
 
         threading.Thread(target=run, daemon=True).start()
+
+    def _find_song_form(self, song, thread=True):
+        """The parts of a saved song (verse, chorus, bridge …) found from its sound with AI, in
+        the build for graphics cards – once, then kept in its folder as form.json."""
+        folder = getattr(song, "folder", None)
+        if not folder or songform.load(folder) or songexport.load_parts(folder) or not songform.available():
+            return
+
+        def run():
+            try:
+                parts = songform.find(folder, form_tracks(song), E.SR,
+                                      progress=lambda m: self.bridge.chords_progress.emit(song, m), log=E.log)
+                self.bridge.chords_progress.emit(song, "")
+                if parts:
+                    self.bridge.form_ready.emit(song)
+            except Exception:
+                E.log(traceback.format_exc())
+                self.bridge.chords_progress.emit(song, "")
+
+        if thread:
+            threading.Thread(target=run, daemon=True).start()
+        else:
+            run()
+
+    def _form_ready(self, song):
+        if getattr(self.engine, "song", None) is song and self.chord_panel.sheet is not None:
+            self.chord_panel.sheet._look = None  # the sheet is built again, with the parts
 
     def _queue_chords(self, paths, labels):
         """A saved recording's chords are found in the background (not while listening live,
@@ -4410,6 +4462,8 @@ class MainWindow(QWidget):
                 song = songfile.load_song(files, labels)
                 tracks = {E.TRACKS[i]: x.astype(np.float32) / 32768 for i, x in song.tracks.items()}
                 harmony.save(folder, harmony.analyse(tracks, E.SR))
+                if songform.available():
+                    songform.find(folder, form_tracks(song), E.SR, log=E.log)
             except Exception:
                 E.log(traceback.format_exc())
 
@@ -4881,6 +4935,16 @@ def selftest(out_file):
         msg = (f"ok device={eng.device} shape={y.shape} finite={bool(np.isfinite(y).all())} "
                f"seconds={time.time() - t0:.1f}")
         msg += locals().get("msg_live", "")
+        # the song's parts: the naming, and in the graphics-card build what the AI model needs
+        assert [k for _, k, _ in songform.to_parts([(0, 0, "intro"), (5, 0, "verse"), (20, 0, "verse"),
+                                                    (40, 0, "chorus"), (60, 0, "silence")])] == ["Intro", "Verse", "Chorus"]
+        import importlib.util
+        if importlib.util.find_spec("muq") is not None:
+            import transformers.models.wav2vec2_conformer.modeling_wav2vec2_conformer  # noqa: F401
+            import x_transformers, omegaconf, einops, torchaudio, scipy.signal  # noqa: F401,E401
+            songform._light_imports()
+            songform._patch_attention()
+            msg += f" songform={'ready' if songform.available() else 'no-cuda'}"
         code = 0 if y.shape == (E.SR * 7, len(STEMS), 2) and np.isfinite(y).all() else 1
     except Exception:
         msg, code = "fail\n" + traceback.format_exc(), 1

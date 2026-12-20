@@ -7,6 +7,7 @@ echo  =======================================
 echo  Builds Stamma with CUDA support and installs it in
 echo  %LOCALAPPDATA%\Programs\Stamma GPU, with a Start menu shortcut.
 echo  The first build downloads about 3 GB and takes 10-20 minutes.
+echo  The model that finds the song's parts (2.7 GB) is downloaded the first time it's used.
 echo.
 
 where nvidia-smi >nul 2>nul
@@ -34,8 +35,8 @@ set "VPY=.venv-gpu\Scripts\python.exe"
 "%VPY%" -m pip install --upgrade pip || goto :fail
 echo.
 echo Installing PyTorch with CUDA support ...
-"%VPY%" -m pip install torch --index-url https://download.pytorch.org/whl/cu128 || goto :fail
-"%VPY%" -m pip install -r requirements.txt pyinstaller || goto :fail
+"%VPY%" -m pip install torch torchaudio torchvision --index-url https://download.pytorch.org/whl/cu128 || goto :fail
+"%VPY%" -m pip install -r requirements.txt -r requirements-gpu.txt pyinstaller || goto :fail
 
 echo.
 echo Downloading the AI model ...

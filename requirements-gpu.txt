@@ -1,0 +1,8 @@
+# Extra for the build for NVIDIA graphics cards (build-gpu.bat): SongFormer, which finds the
+# song's parts (verse, chorus, bridge …). Its model is downloaded the first time it's needed.
+transformers>=4.51,<4.60
+huggingface_hub
+muq
+x-transformers
+omegaconf
+scipy

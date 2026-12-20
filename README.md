@@ -80,6 +80,8 @@ With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/ta
 
 Too large to download, so you build it yourself: download this repo (*Code → Download ZIP*), unzip it and run **`build-gpu.bat`**. It adds **Stamma GPU** to the Start menu. The first build downloads about 3 GB.
 
+It also finds the parts of a song (verse, chorus, bridge…) from the sound with [SongFormer](https://github.com/ASLP-lab/SongFormer). Its model (2.7 GB) is downloaded the first time it's used.
+
 ## Building
 
 GitHub Actions builds the Windows installer, the Ubuntu package and the Android player on every push. To run from source on Windows, use `install.bat` and `Stamma.bat`.
@@ -91,6 +93,7 @@ GitHub Actions builds the Windows installer, the Ubuntu package and the Android 
 - [Beat This!](https://github.com/CPJKU/beat_this) by Francesco Foscarin, Jan Schlüter and Gerhard Widmer, JKU Linz (MIT License): the beat tracking model for the click
 - [VB-CABLE](https://vb-audio.com/Cable/) by VB-Audio: the virtual audio cable
 - [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/) (LGPL v3): the user interface
+- [SongFormer](https://github.com/ASLP-lab/SongFormer) by ASLP-lab (CC BY 4.0), with [MuQ](https://github.com/tencent-ailab/MuQ) by Tencent AI Lab (CC BY-NC 4.0) and [MusicFM](https://github.com/minzwon/musicfm): the parts of the song, in the graphics card version
 - [Piper](https://github.com/rhasspy/piper) voices (MIT): the voice that says the chords; [LRCLIB](https://lrclib.net): lyrics for the export
 - [Bravura](https://github.com/steinbergmedia/bravura) by Steinberg (SIL OFL 1.1): music symbols in the PDF; [PyGuitarPro](https://github.com/Perlence/PyGuitarPro) (LGPL v3): Guitar Pro files
 - [PyTorch](https://pytorch.org/), [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) and [NumPy](https://numpy.org/)

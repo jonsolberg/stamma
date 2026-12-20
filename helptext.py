@@ -57,7 +57,8 @@ def controls():
                    "key; <b>Simplify</b> leaves out the quick chords in between. Click the circle of fifths "
                    "to see it large."),
         ("Sheet", "The song bar by bar, with its parts, the chord shapes and scales to solo with on the "
-                  "guitar neck."),
+                  "guitar neck. In the graphics card version, AI finds the parts (verse, chorus, bridge…) "
+                  "from the sound; the first time, it downloads its model (2.7 GB)."),
         ("Export", "The song as a PDF lead sheet with the lyrics, or as MusicXML, Guitar Pro or ChordPro. With the lyrics, verse and chorus come from them: where they are named, or where the lines repeat. "
                    "The chords are checked first."),
         ("Original", "The music as it was, not split."),
@@ -121,6 +122,9 @@ Ke Chen, Wei Li and Gus Xia, as lv-chordia (MIT): the chords; librosa (ISC)</li>
 (MIT): the beat for the click</li>
 <li><a href="https://github.com/rhasspy/piper">Piper</a> voices (MIT; each voice has its own licence): the counting voice</li>
 <li><a href="https://lrclib.net">LRCLIB</a>: lyrics for the export</li>
+<li>Graphics card version: <a href="https://github.com/ASLP-lab/SongFormer">SongFormer</a> by ASLP-lab (CC BY 4.0),
+with <a href="https://github.com/tencent-ailab/MuQ">MuQ</a> by Tencent AI Lab (CC BY-NC 4.0) and
+<a href="https://github.com/minzwon/musicfm">MusicFM</a>: the parts of the song</li>
 <li><a href="https://vb-audio.com/Cable/">VB-CABLE</a> by VB-Audio: the virtual audio cable</li>
 <li><a href="https://github.com/steinbergmedia/bravura">Bravura</a> by Steinberg (SIL OFL 1.1): music symbols in the PDF; PyGuitarPro (LGPL v3): Guitar Pro files</li>
 <li>Qt for Python (LGPL v3), PyTorch, python-sounddevice, NumPy, PyInstaller and Inno Setup</li>
