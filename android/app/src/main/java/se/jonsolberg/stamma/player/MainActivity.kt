@@ -209,6 +209,7 @@ class MainActivity : Activity() {
             onNumbers = { prefs.edit().putBoolean("chord_numbers", it).apply() }
             onSeek = { t -> player.seek(t * player.rate) }
             onLoop = { seg -> loopChord(seg) }
+            instrument = prefs.getString("chord_instrument", "guitar") ?: "guitar"
         }
         transport.addView(chordView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(86)).apply { bottomMargin = dp(6) })
         val posRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -346,6 +347,9 @@ class MainActivity : Activity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     // ---------------- playing ----------------
+
+    /** Guitar, piano or both was chosen on the chord sheet. */
+    internal fun instrumentChanged(mode: String) { chordView.instrument = mode }
 
     internal fun togglePlay() {
         if (loaded == null) { openMenuHint(); return }

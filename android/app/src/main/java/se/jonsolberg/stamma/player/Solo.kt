@@ -5,6 +5,9 @@
  */
 package se.jonsolberg.stamma.player
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import org.json.JSONObject
 
 /**
@@ -86,6 +89,12 @@ object Solo {
         else if (name == FOLLOW) "Follow the chord" else name
 
     private fun why(en: String, sv: String, swedish: Boolean) = if (swedish) sv else en
+
+    /** The chord's notes as intervals from the root, as written (the root first). */
+    fun intervals(c: Chord): List<Int> {
+        val fam = Harmony.family(c.sfx)
+        return TONES[c.sfx] ?: if (fam == 'm') listOf(0, 3, 7) else if (fam == 'd') listOf(0, 3, 6) else listOf(0, 4, 7)
+    }
 
     fun chordTones(c: Chord?): Set<Int> {
         if (c == null) return emptySet()
@@ -317,6 +326,179 @@ object Solo {
             val diff = ((pc - NATURAL.getValue(l)) % 12 + 12) % 12
             val acc = when (diff) { 0 -> ""; 1 -> "♯"; 2 -> "𝄪"; 11 -> "♭"; 10 -> "𝄫"; else -> null }
             if (acc != null) out[pc] = l + acc
+        }
+        return out
+    }
+}
+
+/** A piano voicing of a chord, and a small keyboard to show it on (as in Stämma on the PC). */
+object Piano {
+    const val LOW = 48   // C3
+    const val HIGH = 76  // E5
+
+    /** MIDI notes, low to high: the bass (the root, or a slash chord's bass) in the left hand from C3
+     *  to B3, the chord in the right hand in close position around middle C. With prev, the right
+     *  hand takes the inversion that moves least from it; else the one nearest F♯4. */
+    fun voicing(c: Chord?, prev: List<Int>? = null): List<Int>? {
+        if (c == null) return null
+        val iv = Solo.intervals(c).toMutableList()
+        if (iv.size > 4 && 7 in iv) iv.remove(7)
+        val pcs = ArrayList<Int>()
+        for (i in iv) { val pc = (c.root + i) % 12; if (pc !in pcs) pcs += pc }
+        val bass = 48 + ((c.bass ?: c.root) % 12)
+        var best: Pair<Double, List<Int>>? = null
+        for (k in pcs.indices) {
+            val order = pcs.subList(k, pcs.size) + pcs.subList(0, k)
+            for (low in 55..64) {
+                if (low % 12 != order[0]) continue
+                val notes = arrayListOf(low)
+                for (pc in order.drop(1)) { var n = notes.last() + 1; while (n % 12 != pc) n++; notes += n }
+                var cost = if (prev != null && prev.size > 1) {
+                    val rh = prev.drop(1)
+                    notes.sumOf { n -> rh.minOf { kotlin.math.abs(n - it) }.toDouble() } + kotlin.math.abs(notes.size - rh.size)
+                } else kotlin.math.abs(notes.average() - 66.0)
+                cost += maxOf(0, notes.last() - 77) * 3.0
+                if (best == null || cost < best.first) best = cost to notes
+            }
+        }
+        return listOf(bass) + (best?.second ?: emptyList())
+    }
+
+    private fun white(n: Int) = n % 12 in intArrayOf(0, 2, 4, 5, 7, 9, 11)
+
+    /** The keyboard in [left, top, w, h]: the bass note blue, the right hand's notes in accent. */
+    fun draw(c: Canvas, p: Paint, left: Float, top: Float, w: Float, h: Float, notes: List<Int>?,
+             accent: Int, d: Float) {
+        val whites = (LOW..HIGH).filter { white(it) }
+        val kw = w / whites.size
+        val rects = HashMap<Int, RectF>()
+        whites.forEachIndexed { i, n -> rects[n] = RectF(left + i * kw, top, left + (i + 1) * kw, top + h) }
+        for (n in LOW..HIGH) if (!white(n)) {
+            val l = rects[n - 1]!!
+            rects[n] = RectF(l.right - kw * 0.32f, top, l.right + kw * 0.32f, top + h * 0.6f)
+        }
+        p.style = Paint.Style.FILL
+        for (n in whites) { p.color = 0xFFD9DCE2.toInt(); c.drawRect(rects[n]!!, p) }
+        p.style = Paint.Style.STROKE; p.strokeWidth = 0.6f * d; p.color = 0xFF9AA0AA.toInt()
+        for (n in whites) c.drawRect(rects[n]!!, p)
+        p.style = Paint.Style.FILL; p.color = 0xFF1A1D23.toInt()
+        for ((n, r) in rects) if (!white(n)) c.drawRect(r, p)
+        if (notes.isNullOrEmpty()) return
+        val rad = kw * 0.38f
+        for ((k, n) in notes.withIndex()) {
+            val r = rects[n] ?: continue
+            p.color = if (k == 0) 0xFF5AA9F0.toInt() else accent
+            c.drawCircle(r.centerX(), r.bottom - rad - (if (white(n)) 3 else 2) * d * 0.6f, rad, p)
+        }
+    }
+}
+
+/** A part of a song: from bar `first`, `count` bars; kind Intro, Verse, Chorus, Pre-chorus,
+ *  Bridge, Instrumental or Outro; num counts the verses and choruses. */
+data class Section(val first: Int, val count: Int, val kind: String, val num: Int)
+
+/** The parts of a song from where its chords repeat – as Stämma on the PC finds them. */
+object Sections {
+    private val SV = mapOf("Intro" to "Intro", "Verse" to "Vers", "Chorus" to "Refräng", "Pre-chorus" to "Brygga",
+        "Bridge" to "Stick", "Instrumental" to "Instrumentalt", "Outro" to "Outro", "Part" to "Del")
+
+    fun name(s: Section, sv: Boolean): String {
+        val n = if (sv) SV[s.kind] ?: s.kind else s.kind
+        return if (s.num > 0) "$n ${s.num}" else n
+    }
+
+    private fun basic(c: Chord?): Chord? = c?.let {
+        Chord(it.root, when (Harmony.family(it.sfx)) { 'm' -> "m"; 'd' -> "dim"; 'a' -> "aug"; else -> "" }, null)
+    }
+
+    private fun same(p: List<List<Chord?>>, q: List<List<Chord?>>): Boolean {
+        if (p.size != q.size || p.isEmpty()) return false
+        return p.indices.count { p[it] == q[it] } >= 0.75 * p.size
+    }
+
+    fun find(bars: List<Bar>, phrase: Int = 4): List<Section> {
+        val toks = bars.map { b -> b.parts.mapNotNull { basic(it.first) }.map { it as Chord? } }
+        val n = toks.size
+        if (n < phrase * 2) return if (n > 0) listOf(Section(0, n, "Verse", 1)) else emptyList()
+        var lead = 0
+        while (lead < n && toks[lead].isEmpty()) lead++
+        var bestScore = -1; var start = lead
+        for (off in lead until minOf(lead + phrase, n)) {
+            val ph = (off until n - phrase + 1 step phrase).map { toks.subList(it, it + phrase) }
+            var score = 0
+            for (i in ph.indices) for (j in i + 1 until ph.size) if (ph[i] == ph[j]) score++
+            if (score > bestScore) { bestScore = score; start = off }
+        }
+        val starts = (start until n step phrase).toList()
+        val phrases = starts.map { toks.subList(it, minOf(it + phrase, n)) }
+        val reps = ArrayList<List<List<Chord?>>>()
+        val ids = phrases.map { p ->
+            val k = reps.indexOfFirst { same(p, it) }
+            if (k >= 0) k else { reps += p; reps.size - 1 }
+        }
+        // runs: [letters, first phrase, count]
+        data class Run(var letters: List<Int>, val first: Int, var count: Int)
+        val runs = ArrayList<Run>()
+        ids.forEachIndexed { i, k ->
+            val last = runs.lastOrNull()
+            if (last != null && last.letters == listOf(k) && phrases[i].size == phrase) last.count++
+            else runs += Run(listOf(k), i, 1)
+        }
+        var merged = true
+        while (merged && runs.size > 2) {
+            merged = false
+            val sig = runs.map { it.letters }
+            for (a in sig.toSet()) {
+                val pos = sig.indices.filter { sig[it] == a }
+                if (pos.size < 2 || pos.last() == sig.size - 1) continue
+                if (pos.any { runs[it].count > runs[it].letters.size || runs[it + 1].count > runs[it + 1].letters.size ||
+                            runs[it].letters.size + runs[it + 1].letters.size > 4 }) continue
+                val nxt = pos.map { sig[it + 1] }.toSet()
+                if (nxt.size != 1) continue
+                val b = nxt.first()
+                if (b == a || sig.indices.filter { sig[it] == b } != pos.map { it + 1 }) continue
+                for (i in pos.reversed()) {
+                    runs[i] = Run(runs[i].letters + runs[i + 1].letters, runs[i].first, runs[i].count + runs[i + 1].count)
+                    runs.removeAt(i + 1)
+                }
+                merged = true
+                break
+            }
+        }
+        data class Part(val b0: Int, val nb: Int, val sig: List<Int>?)
+        val parts = ArrayList<Part>()
+        for (r in runs) {
+            val b0 = starts[r.first]
+            val b1 = if (r.first + r.count < starts.size) starts[r.first + r.count] else n
+            parts += Part(b0, b1 - b0, r.letters)
+        }
+        if (start > 0) parts.add(0, Part(0, start, null))
+        val seen = parts.groupBy { it.sig }
+        val repeated = parts.mapNotNull { it.sig }.distinct().filter { (seen[it]?.size ?: 0) > 1 }
+        val names = HashMap<List<Int>, String>()
+        if (repeated.isNotEmpty()) {
+            names[repeated[0]] = "Verse"
+            if (repeated.size > 1) names[repeated[1]] = "Chorus"
+            for (s in repeated.drop(2)) {
+                val between = seen[s]!!.all { p ->
+                    val i = parts.indexOf(p)
+                    i > 0 && i < parts.size - 1 && names[parts[i - 1].sig] == "Verse" && names[parts[i + 1].sig] == "Chorus"
+                }
+                names[s] = if (between) "Pre-chorus" else "Part"
+            }
+        }
+        val out = ArrayList<Section>()
+        val count = HashMap<String, Int>()
+        parts.forEachIndexed { i, p ->
+            val kind = p.sig?.let { names[it] } ?: if (i == 0) "Intro" else if (i == parts.size - 1) "Outro" else "Bridge"
+            val last = out.lastOrNull()
+            if (last != null && last.kind == kind && kind in setOf("Intro", "Outro", "Instrumental", "Bridge")) {
+                out[out.size - 1] = Section(last.first, last.count + p.nb, kind, 0)
+            } else {
+                var num = 0
+                if (kind == "Verse" || kind == "Chorus") { num = (count[kind] ?: 0) + 1; count[kind] = num }
+                out += Section(p.b0, p.nb, kind, num)
+            }
         }
         return out
     }

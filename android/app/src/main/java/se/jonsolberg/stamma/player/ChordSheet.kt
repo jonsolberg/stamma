@@ -69,6 +69,39 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
     private lateinit var shapesRow: LinearLayout
     private lateinit var shapesScroll: HorizontalScrollView
     private lateinit var caption: TextView
+    private lateinit var instrBtn: TextView
+    private var shapeChords: List<Chord> = emptyList()
+
+    /** Guitar, piano or both: which chord shapes show, here and under the chord on the main screen. */
+    var instrument = a.prefs.getString("chord_instrument", "guitar") ?: "guitar"
+        private set
+
+    private fun instrumentName() = when (instrument) {
+        "piano" -> tr("Piano", "Piano"); "both" -> tr("Guitar + piano", "Gitarr + piano"); else -> tr("Guitar", "Gitarr")
+    }
+
+    private fun nextInstrument() {
+        instrument = when (instrument) { "guitar" -> "piano"; "piano" -> "both"; else -> "guitar" }
+        a.prefs.edit().putString("chord_instrument", instrument).apply()
+        instrBtn.text = instrumentName()
+        a.instrumentChanged(instrument)
+        shapeCardsFor(shapeChords)
+        curChord = null
+    }
+
+    /** The song's chords as guitar shapes and/or piano voicings, in the order they first come. */
+    private fun shapeCardsFor(chords: List<Chord>) {
+        shapeChords = chords
+        shapesRow.removeAllViews()
+        shapeCards.clear()
+        val (w, h) = when (instrument) { "piano" -> 124 to 86; "both" -> 124 to 150; else -> 84 to 104 }
+        for (ch in chords) {
+            val card = ShapeCard(a, name(ch), if (instrument != "piano") Guitar.shape(ch) else null,
+                if (instrument != "guitar") Piano.voicing(ch) else null)
+            shapesRow.addView(card, LinearLayout.LayoutParams(a.dp(w), a.dp(h)).apply { rightMargin = a.dp(6) })
+            shapeCards += ch to card
+        }
+    }
     private lateinit var tabScales: android.widget.ImageView
     private lateinit var tabChords: android.widget.ImageView
     private lateinit var pageScales: View
@@ -219,7 +252,11 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
         shapesScroll = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(shapesRow) }
         col.addView(shapesScroll)
         caption = a.label("", 12f, a.MUTED)
-        col.addView(caption, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
+        val crow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL }
+        crow.addView(caption, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        instrBtn = a.button(instrumentName(), 12f) { nextInstrument() }
+        crow.addView(instrBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, a.dp(34)).apply { leftMargin = a.dp(8) })
+        col.addView(crow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
         barsView = BarsView(a)
         barsView.onSeek = { t -> onSeek(t) }
         barsScroll = object : ScrollView(a) {
@@ -252,9 +289,11 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
             val all = ArrayList<Double>(bt.toList())
             while (all.last() < end + period * meter) all += all.last() + period
             val bars = Solo.bars(Solo.simplify(tl, 0.6 * period), all.toDoubleArray(), meter)
-            barsView.set(bars.filter { it.start < end }, true, meter)
-            caption.text = tr("One box per bar of $meter beats. Tap a bar to play from there.",
-                "En ruta per takt om $meter slag. Tryck på en takt för att spela därifrån.")
+            val shown = bars.filter { it.start < end }
+            barsView.set(shown, true, meter)
+            barsView.sections = Sections.find(shown).associate { it.first to Sections.name(it, sv).uppercase() }
+            caption.text = tr("One box per bar of $meter beats, the parts of the song in orange. Tap a bar to play from there.",
+                "En ruta per takt om $meter slag, låtens delar i orange. Tryck på en takt för att spela därifrån.")
         } else {
             barsView.setChords(Solo.simplify(segs, 1.0))
             caption.text = tr("One box per chord (the bars show when the song has a beats.json from Stämma). " +
@@ -263,16 +302,9 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
                 "Tryck på ett ackord för att spela därifrån.")
         }
         barsView.label = { ch -> name(ch) }
-        // the song's chords as guitar shapes, in the order they first come
-        shapesRow.removeAllViews()
-        shapeCards.clear()
         val seen = LinkedHashSet<Chord>()
         segs.forEach { s -> s.chord?.let { seen += it } }
-        for (ch in seen) {
-            val card = ShapeCard(a, name(ch), Guitar.shape(ch))
-            shapesRow.addView(card, LinearLayout.LayoutParams(a.dp(84), a.dp(104)).apply { rightMargin = a.dp(6) })
-            shapeCards += ch to card
-        }
+        shapeCardsFor(seen.toList())
         numberingBtn.text = numberingName()
         keyShown = null
         effShown = null
@@ -447,7 +479,8 @@ class ChordSheet(private val a: MainActivity, private val sv: Boolean, private v
 }
 
 /** One chord as a small guitar box with its name. */
-class ShapeCard(ctx: Context, private val name: String, private val shape: GuitarShape?) : View(ctx) {
+class ShapeCard(ctx: Context, private val name: String, private val shape: GuitarShape?,
+                private val piano: List<Int>? = null) : View(ctx) {
     private val d = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var on = false
@@ -476,6 +509,10 @@ class ShapeCard(ctx: Context, private val name: String, private val shape: Guita
         var t = name
         while (paint.measureText(t) > width - 14 * d && paint.textSize > 9 * d) paint.textSize -= d
         c.drawText(t, 8 * d, 20 * d, paint)
+        if (piano != null) {
+            val top = if (shape != null) height - 54 * d else 30 * d
+            Piano.draw(c, paint, 8 * d, top, width - 16 * d, 46 * d, piano, accent, d)
+        }
         val s = shape ?: return
         val played = s.frets.filter { it > 0 }
         val base = s.barre ?: if (played.isEmpty() || played.max() <= 4) 1 else played.min()
@@ -517,6 +554,8 @@ class BarsView(private val a: MainActivity) : View(a) {
     var current = -1; private set
     var onSeek: ((Double) -> Unit)? = null
     var label: (Chord?) -> String = { Harmony.name(it) }
+    var sections: Map<Int, String> = emptyMap()
+        set(v) { field = v; invalidate() }
     private val perRow = 4
     private val rowH get() = 58 * d
     private val gap get() = 6 * d
@@ -525,8 +564,8 @@ class BarsView(private val a: MainActivity) : View(a) {
     private fun startOf(i: Int) = if (byBar) bars[i].start else segs[i].start
     private fun endOf(i: Int) = if (byBar) bars[i].end else segs[i].end
 
-    fun set(b: List<Bar>, byBar: Boolean, meter: Int) { bars = b; segs = emptyList(); this.byBar = byBar; this.meter = meter; current = -1; requestLayout(); invalidate() }
-    fun setChords(s: List<ChordSeg>) { segs = s; bars = emptyList(); byBar = false; current = -1; requestLayout(); invalidate() }
+    fun set(b: List<Bar>, byBar: Boolean, meter: Int) { bars = b; segs = emptyList(); this.byBar = byBar; this.meter = meter; current = -1; sections = emptyMap(); requestLayout(); invalidate() }
+    fun setChords(s: List<ChordSeg>) { segs = s; bars = emptyList(); byBar = false; current = -1; sections = emptyMap(); requestLayout(); invalidate() }
 
     /** Returns true when the bar heard now changed. */
     fun setNow(t: Double): Boolean {
@@ -584,6 +623,11 @@ class BarsView(private val a: MainActivity) : View(a) {
             paint.color = a.MUTED
             val corner = if (byBar) "${i + 1}" else { val s = startOf(i).toInt(); "${s / 60}:${"%02d".format(s % 60)}" }
             c.drawText(corner, box.left + 6 * d, box.top + 12 * d, paint)
+            sections[i]?.let { sec ->  // a part of the song starts here: its name, and an orange edge
+                paint.color = a.ACCENT
+                c.drawText(sec, box.left + 12 * d + paint.measureText(corner), box.top + 12 * d, paint)
+                c.drawRoundRect(RectF(box.left + 1.5f * d, box.top + 8 * d, box.left + 4 * d, box.bottom - 8 * d), d, d, paint)
+            }
             if (byBar) {
                 val bw = box.width() / meter
                 paint.strokeWidth = d

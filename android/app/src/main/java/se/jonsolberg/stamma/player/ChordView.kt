@@ -39,7 +39,12 @@ class ChordView(ctx: Context, private val colors: Colors) : View(ctx) {
     private val box = RectF()
     private val before = 2.0
     private val after = 6.0
-    private val laneLeft get() = 122 * d
+    /** Guitar, piano or both: what shows under the chord's name. */
+    var instrument = "guitar"
+        set(v) { field = v; invalidate() }
+    private var pianoChord: Chord? = null
+    private var pianoNotes: List<Int>? = null
+    private val laneLeft get() = when (instrument) { "piano" -> 168 * d; "both" -> 172 * d; else -> 122 * d }
 
     fun tick(seconds: Double) {
         if (seconds != now) { now = seconds; invalidate() }
@@ -147,8 +152,14 @@ class ChordView(ctx: Context, private val colors: Colors) : View(ctx) {
         val base = 30 * d
         c.drawText(big, 0f, base, paint)
         // under it: the guitar shape, with the next chord and the key beside it
-        val shape = Guitar.shape(cur?.chord)
-        val textX = if (shape != null) { drawShape(c, shape, 0f, base + 8 * d); 56 * d } else 0f
+        val shape = if (instrument != "piano") Guitar.shape(cur?.chord) else null
+        var textX = if (shape != null) { drawShape(c, shape, 0f, base + 8 * d); 56 * d } else 0f
+        if (instrument != "guitar" && cur?.chord != null) {
+            if (cur.chord != pianoChord) { pianoNotes = Piano.voicing(cur.chord, pianoNotes); pianoChord = cur.chord }
+            Piano.draw(c, paint, textX, base + 10 * d, 108 * d, 42 * d, pianoNotes, colors.accent, d)
+            textX += 116 * d
+        }
+        if (instrument == "both") textX = laneLeft  // no room for the text beside both shapes
         paint.style = Paint.Style.FILL
         paint.typeface = Typeface.DEFAULT
         paint.textAlign = Paint.Align.LEFT
