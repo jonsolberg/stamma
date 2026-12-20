@@ -2105,10 +2105,12 @@ class SheetView(QWidget):
         self.now = None
         self.current = -1
         self.time0 = 0
+        self.sections = {}  # first bar -> the name of the part of the song starting there
         self.setCursor(Qt.PointingHandCursor)
 
-    def set_items(self, items, by_bar, meter):
+    def set_items(self, items, by_bar, meter, sections=None):
         self.items, self.by_bar, self.meter = items, by_bar, meter
+        self.sections = sections or {}
         self.per_row = self.PER_ROW if by_bar else 8
         rows = (len(items) + self.per_row - 1) // self.per_row
         self.setMinimumHeight(max(rows, 1) * (self.ROW_H + self.GAP) + self.GAP)
@@ -2174,6 +2176,13 @@ class SheetView(QWidget):
                 t = max(int((it[0] - self.time0) / E.SR), 0)
                 corner = f"{t // 60}:{t % 60:02d}"
             p.drawText(box.adjusted(7, 4, -6, 0), Qt.AlignTop | Qt.AlignLeft, corner)
+            sec = self.sections.get(i) if self.by_bar else None
+            if sec:  # a new part of the song starts here: its name, and an orange edge on the left
+                p.setPen(QColor(ACCENT))
+                p.drawText(box.adjusted(7 + p.fontMetrics().horizontalAdvance(corner) + 8, 4, -6, 0),
+                           Qt.AlignTop | Qt.AlignLeft, sec.upper())
+                p.setPen(QPen(QColor(ACCENT), 3))
+                p.drawLine(QPointF(box.left() + 1.5, box.top() + 8), QPointF(box.left() + 1.5, box.bottom() - 8))
             if self.by_bar:
                 bw = box.width() / self.meter
                 for k in range(1, self.meter):  # the beats
@@ -2739,6 +2748,28 @@ class ChordSheet(QWidget):
         anim.setEndValue(target)
         anim.start()
 
+    def _vocals(self, song_bars):
+        """How loud the vocals are in each bar of a saved song (0–1), to tell a guitar solo over
+        the verse's chords from the verse itself."""
+        song = getattr(self.panel.engine, "song", None)
+        tracks = getattr(song, "tracks", None) or {}
+        vi = TRACKS.index("vocals")
+        if vi not in tracks:
+            return None
+        key = (id(song), len(song_bars))
+        if getattr(self, "_vocal_cache", (None,))[0] == key:
+            return self._vocal_cache[1]
+        v = tracks[vi]
+        lv = []
+        for a, b, _ in song_bars:
+            a, b = max(0, int(a)), min(len(v), int(b))
+            seg = v[a:b:64].astype(np.float32) if b > a else None
+            lv.append(float(np.sqrt(np.mean(seg * seg))) if seg is not None and len(seg) else 0.0)
+        top = float(np.percentile(lv, 90)) if lv else 0.0
+        out = [x / top if top > 0 else 0.0 for x in lv]
+        self._vocal_cache = (key, out)
+        return out
+
     def _build(self, tl, grid, file_mode):
         segs = [s for s in tl if s[2] is not None]
         if not segs:
@@ -2767,9 +2798,13 @@ class ChordSheet(QWidget):
             if b >= end and (k - grid.downbeat_k) % grid.meter == 0:
                 break
             k += 1
-        self.view.set_items(harmony.bars(clean, beats, grid.meter), True, grid.meter)
+        song_bars = harmony.bars(clean, beats, grid.meter)
+        secs = harmony.sections(song_bars, self._vocals(song_bars) if file_mode else None)
+        self.sections = secs
+        self.view.set_items(song_bars, True, grid.meter,
+                            {b0: harmony.section_name(sec) for sec in secs for b0 in [sec[0]]})
         self._set_shapes(list(dict.fromkeys(c for it in self.view.items for c, _, _ in it[2] if c is not None)))
-        self.caption.setText(f"One box per bar of {grid.meter} beats, {SheetView.PER_ROW} bars to a row.  "
+        self.caption.setText(f"One box per bar of {grid.meter} beats, {SheetView.PER_ROW} bars to a row, the parts of the song in orange (a guess from where the chords repeat).  "
                              "Top left: the bar number  ·  ticks at the bottom: the beats  ·  "
                              "a line in a box: the chord changes there" + click)
 

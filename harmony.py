@@ -1183,3 +1183,149 @@ def scale_names(root, ivs, base):
         if acc is not None:
             out[pc] = L + acc
     return out
+
+
+# -- the parts of a song: intro, verse, chorus … -------------------------------------------------
+
+SECTION_SV = {"Intro": "Intro", "Verse": "Vers", "Chorus": "Refräng", "Pre-chorus": "Brygga",
+              "Bridge": "Stick", "Instrumental": "Instrumentalt", "Outro": "Outro", "Part": "Del"}
+
+
+def _bar_token(bar):
+    return tuple(basic(c) for c, _, _ in bar[2]) if bar[2] else ()
+
+
+def _same_phrase(p, q):
+    """Two runs of bars alike: three bars in four with the same chords (or as near as that)."""
+    if len(p) != len(q) or not p:
+        return False
+    return sum(a == b for a, b in zip(p, q)) >= 0.75 * len(p)
+
+
+def sections(song_bars, vocals=None, lyric_chorus=None, phrase=4):
+    """The parts of a song from its bars (as bars() gives them): where the chords repeat.
+    Four-bar phrases alike are grouped; phrases that always come together make one part; a part
+    heard more than once is a verse or a chorus (the one heard first is the verse), a part heard
+    once is the intro (at the start), the outro (at the end) or a bridge. vocals: optional
+    loudness of the vocals per bar (0–1): a verse or chorus without singing is "Instrumental".
+    lyric_chorus: optional set of bar indices where the lyrics repeat (the chorus, from the lyrics).
+    Returns [(first bar, number of bars, kind, number)], kind one of Intro, Verse, Chorus,
+    Pre-chorus, Bridge, Instrumental, Outro; number counts the verses and choruses (else 0).
+    A guess from the chords (and the singing): good for most pop and rock songs, not for all."""
+    toks = [_bar_token(b) for b in song_bars]
+    n = len(toks)
+    if n < phrase * 2:
+        return [(0, n, "Verse", 1)] if n else []
+    # bars without chords at the start: the intro
+    lead = 0
+    while lead < n and not toks[lead]:
+        lead += 1
+    # where the phrases start: the offset (0–3 bars after the first chord) that repeats most
+    best = (-1, lead)
+    for off in range(lead, min(lead + phrase, n)):
+        ph = [tuple(toks[i:i + phrase]) for i in range(off, n - phrase + 1, phrase)]
+        score = sum(ph[i] == ph[j] for i in range(len(ph)) for j in range(i + 1, len(ph)))  # exact: a fair count
+        if score > best[0]:
+            best = (score, off)
+    start = best[1]
+    starts = list(range(start, n, phrase))
+    phrases = [tuple(toks[i:i + phrase]) for i in starts]
+    # alike phrases: one letter each
+    reps, ids = [], []
+    for p in phrases:
+        for k, r in enumerate(reps):
+            if _same_phrase(p, r):
+                ids.append(k)
+                break
+        else:
+            reps.append(p)
+            ids.append(len(reps) - 1)
+    # parts: runs of the same phrase, then runs that always come together are one part
+    runs = []  # [letters, first phrase, phrases]
+    for i, k in enumerate(ids):
+        if runs and runs[-1][0] == (k,) and len(phrases[i]) == phrase:
+            runs[-1][2] += 1
+        else:
+            runs.append([(k,), i, 1])
+    merged = True
+    while merged and len(runs) > 2:
+        merged = False
+        sig = [r[0] for r in runs]
+        for a in set(sig):
+            pos = [i for i, s in enumerate(sig) if s == a]
+            if len(pos) < 2 or pos[-1] == len(sig) - 1:
+                continue
+            # a phrase played twice or more in a row (as a chorus often is) stays a part of its
+            # own, and a part is at most four phrases (16 bars)
+            if any(runs[i][2] > len(runs[i][0]) or runs[i + 1][2] > len(runs[i + 1][0])
+                   or len(runs[i][0]) + len(runs[i + 1][0]) > 4 for i in pos):
+                continue
+            nxt = {sig[i + 1] for i in pos}
+            if len(nxt) != 1:
+                continue
+            b = nxt.pop()
+            if b == a or [i for i, s in enumerate(sig) if s == b] != [i + 1 for i in pos]:
+                continue
+            for i in reversed(pos):  # a is always followed by b, and b always follows a: one part
+                runs[i] = [runs[i][0] + runs[i + 1][0], runs[i][1], runs[i][2] + runs[i + 1][2]]
+                del runs[i + 1]
+            merged = True
+            break
+    parts = []
+    for letters, first, count in runs:
+        b0 = starts[first]
+        b1 = starts[first + count] if first + count < len(starts) else n
+        parts.append([b0, b1 - b0, letters])
+    if start > 0:
+        parts.insert(0, [0, start, None])
+    # names
+    seen = {}
+    for p in parts:
+        seen.setdefault(p[2], []).append(p)
+    repeated = [s for s in dict.fromkeys(p[2] for p in parts) if s is not None and len(seen[s]) > 1]
+    names = {}
+    if repeated:
+        names[repeated[0]] = "Verse"
+        if len(repeated) > 1:
+            names[repeated[1]] = "Chorus"
+        for s in repeated[2:]:
+            # a part always between a verse and a chorus: the pre-chorus
+            between = all(0 < parts.index(p) < len(parts) - 1
+                          and names.get(parts[parts.index(p) - 1][2]) == "Verse"
+                          and names.get(parts[parts.index(p) + 1][2]) == "Chorus" for p in seen[s])
+            names[s] = "Pre-chorus" if between else "Part"
+        # verse and chorus the other way round: the chorus is the part that ends the song,
+        # or the one the lyrics repeat
+        if len(repeated) > 1:
+            v, c = repeated[0], repeated[1]
+            def lyric_share(s):
+                if not lyric_chorus:
+                    return 0.0
+                bars_ = [i for p in seen[s] for i in range(p[0], p[0] + p[1])]
+                return sum(i in lyric_chorus for i in bars_) / max(1, len(bars_))
+            if lyric_chorus and lyric_share(v) > lyric_share(c) + 0.2:
+                names[v], names[c] = "Chorus", "Verse"
+    out, count = [], {}
+    for i, (b0, nb, s) in enumerate(parts):
+        kind = names.get(s)
+        if kind is None:
+            kind = "Intro" if i == 0 else "Outro" if i == len(parts) - 1 else "Bridge"
+        if vocals is not None and kind in ("Verse", "Chorus", "Pre-chorus", "Part", "Bridge"):
+            v = vocals[b0:b0 + nb]
+            if v and max(v) < 0.12:
+                kind = "Instrumental"
+        if out and out[-1][2] == kind and kind in ("Intro", "Outro", "Instrumental", "Bridge"):
+            out[-1] = (out[-1][0], out[-1][1] + nb, kind, 0)
+            continue
+        num = 0
+        if kind in ("Verse", "Chorus"):
+            count[kind] = count.get(kind, 0) + 1
+            num = count[kind]
+        out.append((b0, nb, kind, num))
+    return out
+
+
+def section_name(sec, sv=False):
+    kind, num = sec[2], sec[3]
+    name = SECTION_SV.get(kind, kind) if sv else kind
+    return f"{name} {num}" if num else name
