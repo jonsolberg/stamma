@@ -26,6 +26,7 @@ class Lead:
 
     def __init__(self, title, artist, key, bpm, meter, bars, sections, lyrics=None, synced=False, album=""):
         self.title, self.artist, self.album = title or "Untitled", artist or "", album or ""
+        self.length = None  # the song's length in seconds, when known (to find its lyrics)
         self.key, self.bpm, self.meter = key, bpm, meter
         self.bars, self.sections = bars, sections
         self.lyrics, self.synced = lyrics, synced
@@ -66,23 +67,43 @@ def lead_from(timeline, sr, beats, meter, key, title, artist, bpm=None, vocals=N
 
 # -- lyrics ----------------------------------------------------------------------------------
 
-def fetch_lyrics(artist, title, duration=None, timeout=8):
-    """The song's lyrics from LRCLIB: ([(time s or None, line)], synced) or (None, False)."""
-    q = {"artist_name": artist, "track_name": title}
+def clean_title(title):
+    """A title as LRCLIB knows it: without "- Remastered 2011", "(Live)", "[Official Video]", a BPM …"""
+    t = re.sub(r"\s*[\(\[][^\)\]]*(remaster|live|version|edit|mix|video|audio|mono|stereo|deluxe|bonus)[^\)\]]*[\)\]]",
+               "", title, flags=re.I)
+    t = re.sub(r"\s+-\s+.*(remaster|live|version|edit|mix|mono|stereo).*$", "", t, flags=re.I)
+    t = re.sub(r"\s*\d{2,3}(?:[.,]\d)?\s*BPM\b", "", t, flags=re.I)
+    return t.strip() or title
+
+
+def fetch_lyrics(artist, title, duration=None, album=None, timeout=20, log=None):
+    """The song's lyrics from LRCLIB: ([(time s or None, line)], synced) or (None, False).
+    First the exact song (when its length is known), then a search by title and artist, then a
+    free search. Well-known songs answer with long lists, so the wait is generous."""
+    title2 = clean_title(title)
+    urls = []
     if duration:
-        q["duration"] = str(int(round(duration)))
+        q = {"artist_name": artist, "track_name": title2, "duration": str(int(round(duration)))}
+        if album:
+            q["album_name"] = album
+        urls.append(f"{LRCLIB}/get?" + urllib.parse.urlencode(q))
+    if artist:
+        urls.append(f"{LRCLIB}/search?" + urllib.parse.urlencode({"track_name": title2, "artist_name": artist}))
+    urls.append(f"{LRCLIB}/search?" + urllib.parse.urlencode({"q": f"{artist} {title2}".strip()}))
     data = None
-    for url in (f"{LRCLIB}/get?" + urllib.parse.urlencode(q),
-                f"{LRCLIB}/search?" + urllib.parse.urlencode({"track_name": title, "artist_name": artist})):
+    for url in urls:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 got = json.loads(r.read().decode("utf-8"))
-        except Exception:
+        except Exception as ex:
+            if log:
+                log(f"LRCLIB {url}: {type(ex).__name__}: {ex}")
             continue
-        if isinstance(got, list):  # search: the best match, one with timestamps if there is one
+        if isinstance(got, list):  # a search: the best match, one with timestamps if there is one
+            got = [x for x in got if x.get("syncedLyrics") or x.get("plainLyrics")]
             got = sorted(got, key=lambda x: (not x.get("syncedLyrics"),
-                                             abs((x.get("duration") or 0) - (duration or 0))))
+                                             abs((x.get("duration") or 0) - (duration or 0)) if duration else 0))
             got = got[0] if got else None
         if got and (got.get("syncedLyrics") or got.get("plainLyrics")):
             data = got

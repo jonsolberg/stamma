@@ -915,13 +915,27 @@ class ExportDialog(QDialog):
             return
         self.find_btn.setEnabled(False)
         self.lyrics_lbl.setText("Looking on lrclib.net …")
-        QApplication.processEvents()
-        dur = self.lead.bars[-1][1] if self.lead.bars else None
-        lines, synced = songexport.fetch_lyrics(artist, title, dur)
+        album = self.album.text().strip()
+        result = {}
+
+        def run():  # on its own thread: a long answer doesn't freeze the window
+            result["got"] = songexport.fetch_lyrics(artist, title, self.lead.length, album, log=E.log)
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+
+        def check():
+            if t.is_alive():
+                QTimer.singleShot(150, check)
+                return
+            self._found(*result.get("got", (None, False)))
+        QTimer.singleShot(150, check)
+
+    def _found(self, lines, synced):
         self.find_btn.setEnabled(True)
         self.lead.lyrics, self.lead.synced = lines, synced
         if not lines:
-            self.lyrics_lbl.setText("Not found – the export works without them")
+            self.lyrics_lbl.setText("Not found – check the title and artist, or export without them")
             return
         shift = songexport.align_lyrics(self.lead, self.vocals_start)
         sung = sum(1 for _, w in lines if w)
@@ -3100,6 +3114,8 @@ class ChordSheet(QWidget):
         if vocals:
             k = next((i for i, v in enumerate(vocals) if v > 0.3), None)
             vstart = bars[k][0] if k is not None else None
+        if e.file_mode and getattr(e, "song", None) is not None:
+            lead.length = e.song.length / E.SR
         song_dir = None
         if e.file_mode and getattr(e.song, "paths", None):
             song_dir = os.path.dirname(e.song.paths[0])  # a saved song: its own folder
