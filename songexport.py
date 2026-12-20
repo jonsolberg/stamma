@@ -576,6 +576,105 @@ def _stanzas(lines, blanks):
     return out
 
 
+def _chorus_by_lines(lead, lines, bar_at):
+    """[(time, kind)] from runs of lines that come back, or None. A run of two lines or more
+    sung again in another place of the song is the chorus; a line at its start that is also sung
+    outside the chorus belongs to the verse before it. A run repeated back to back in one place
+    only is the outro (at the end) or a bridge. Lines sung once are verses – or the bridge, where
+    their chords are heard nowhere else."""
+    n = [_norm(w) for _, w in lines]
+    m = len(n)
+    if m < 6:
+        return None
+    count = {}
+    for x in n:
+        count[x] = count.get(x, 0) + 1
+    mark = [False] * m
+    for i in range(m):
+        for j in range(i + 1, m):
+            L = 0
+            while j + L < m and n[i + L] == n[j + L] and n[i + L]:
+                L += 1
+            if L >= 2:
+                for k in range(L):
+                    mark[i + k] = mark[j + k] = True
+    # blocks of marked lines, grouped when they share most of their lines
+    pairs = {}
+    for k in range(m - 1):
+        pairs[(n[k], n[k + 1])] = pairs.get((n[k], n[k + 1]), 0) + 1
+    blocks = []
+    i = 0
+    while i < m:
+        if mark[i]:
+            j = i + 1
+            # a block ends where two lines follow each other only here (the chorus, then the outro)
+            while j < m and mark[j] and pairs[(n[j - 1], n[j])] >= 2:
+                j += 1
+            blocks.append([i, j])
+            i = j
+        else:
+            i += 1
+    if not blocks:
+        return None
+    groups = []
+    for bl in blocks:
+        content = set(n[bl[0]:bl[1]])
+        for g in groups:
+            other = set(n[g[0][0]:g[0][1]])
+            if len(content & other) >= 0.5 * min(len(content), len(other)):
+                g.append(bl)
+                break
+        else:
+            groups.append([bl])
+    chorus = [g for g in groups if len(g) >= 2]
+    if not chorus:
+        return None
+    best = max(chorus, key=lambda g: sum(b_[1] - b_[0] for b_ in g))
+    inside = {}
+    for bl in best:
+        for k in range(bl[0], bl[1]):
+            inside[n[k]] = inside.get(n[k], 0) + 1
+    for bl in best:  # a first line that is also sung outside the chorus goes with the verse
+        while bl[1] - bl[0] > 2 and count[n[bl[0]]] > inside.get(n[bl[0]], 0):
+            bl[0] += 1
+    kind = ["Verse"] * m
+    for bl in best:
+        for k in range(bl[0], bl[1]):
+            kind[k] = "Chorus"
+    for g in groups:
+        if g is best or len(g) >= 2:
+            continue
+        bl = g[0]
+        kind_here = "Outro" if bl[1] >= m - 1 else "Bridge"
+        for k in range(bl[0], bl[1]):
+            if kind[k] != "Chorus":
+                kind[k] = kind_here
+    # verse lines over chords heard nowhere else: the bridge
+    runs = []
+    for k in range(m):
+        if runs and runs[-1][2] == kind[k]:
+            runs[-1][1] = k + 1
+        else:
+            runs.append([k, k + 1, kind[k]])
+    nb = len(lead.bars)
+
+    def chords(a_, b_):
+        b0 = bar_at(lines[a_][0])
+        b1 = bar_at(lines[b_][0]) if b_ < m else min(nb, bar_at(lines[-1][0]) + 2)
+        return set(harmony.basic(c) for i in range(b0, max(b0 + 1, b1)) if i < nb
+                   for c, _, _ in lead.bars[i][2] if c is not None)
+    for r in runs:
+        if r[2] == "Verse" and 0 < runs.index(r) < len(runs) - 1:
+            mine = chords(r[0], r[1])
+            rest = set()
+            for o in runs:
+                if o is not r:
+                    rest |= chords(o[0], o[1])
+            if mine and len(mine & rest) / len(mine) < 0.5:
+                r[2] = "Bridge"
+    return [(lines[r[0]][0], r[2]) for r in runs]
+
+
 def lyric_sections(lead):
     """The parts of the song from its timed lyrics and its chords, or None when they don't tell.
     Parts named in the lyrics ("[Chorus]", "Verse 2:") are used as they are. Otherwise the lyrics
@@ -602,9 +701,12 @@ def lyric_sections(lead):
     marks = [(t, marker(w)) for t, w in timed if marker(w)]
     lines = [(t, w) for t, w in timed if not marker(w)]
     blocks = []  # (time, kind)
+    by_lines = None if len(marks) >= 2 else _chorus_by_lines(lead, lines, bar_at)
     if len(marks) >= 2:  # 1. the parts named in the lyrics
         blocks = list(marks)
-    else:  # 2. stanzas, grouped by their chords, named by their words
+    elif by_lines:  # 2. runs of lines that come back: the chorus
+        blocks = by_lines
+    else:  # 3. stanzas, grouped by their chords, named by their words
         st = _stanzas(lines, blanks)
         if len(st) < 3:
             return None
