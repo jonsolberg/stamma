@@ -36,6 +36,8 @@ jobs:
 
       - name: Song forms (the parts of a song)
         run: python tests/test_sections.py
+      - name: Real songs (AI parts, lyrics on the singing, lead sheet)
+        run: QT_QPA_PLATFORM=offscreen python tests/test_ai_parts.py
       - name: Download the AI model
         run: |
           python tools/fetch_model.py model

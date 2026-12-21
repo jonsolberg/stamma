@@ -23,7 +23,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
 import collections
-import json
 import os
 import shutil
 import queue

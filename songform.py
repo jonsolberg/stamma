@@ -195,7 +195,6 @@ def download(progress=None):
 
 def _load(device):
     import sys
-    import torch
     from transformers import AutoModel
     d = download()
     os.environ["SONGFORMER_LOCAL_DIR"] = d

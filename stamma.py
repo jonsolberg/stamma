@@ -920,36 +920,6 @@ class ExportDialog(QDialog):
         self._page(1 if self.issues else 0)
         if self.lyrics_box.isChecked() and self.title.text().strip():
             QTimer.singleShot(50, self._find)
-        # opened while the AI is still finding the parts: they come into the list when it's done
-        if (song_dir and getattr(lead, "parts_from", "") == "chords" and songform.available()
-                and not songexport.firm_parts(song_dir)):
-            self._ai_wait = QTimer(self)
-            self._ai_wait.timeout.connect(self._ai_parts)
-            self._ai_wait.start(2000)
-            self.parts_lbl.setText("The AI is still finding the parts – they come here when it's done. "
-                                   "Until then: a guess from where the chords repeat.")
-
-    def _ai_parts(self):
-        saved = songform.load(self.song_dir)
-        if not saved:
-            return
-        self._ai_wait.stop()
-        if getattr(self.lead, "parts_from", "") == "named":
-            return  # the lyrics name the parts: those stay
-        if [r[:2] for r in self._rows()] != getattr(self, "_filled", None):
-            return  # corrected by hand meanwhile: those stay
-        times = {}
-        secs = songexport.sections_from_times(saved, [b[0] for b in self.lead.bars], len(self.lead.bars), times)
-        if not secs:
-            return
-        self.lead.sections, self.lead.parts_from, self.lead.part_times = secs, "ai", times
-        if self.lead.lyrics and self.lead.synced:  # the lyrics found already: to their first lines
-            self.lead.sections = songexport.snap_to_lines(self.lead)
-        self.issues = songexport.check_chords(self.lead)
-        self._fill()
-        self._fill_parts()
-        self.lyrics_lbl.setText(self.lyrics_lbl.text().replace(" · verse and chorus from the lyrics", "")
-                                + ("" if "found with AI" in self.lyrics_lbl.text() else " · the parts found with AI"))
 
     def _start_dir(self):
         if self.song_dir and os.path.isdir(self.song_dir):
@@ -1806,7 +1776,6 @@ class PianoKeys(QWidget):
         notes = harmony.piano_voicing(chord, self.notes if follow else None)
         if notes != self.notes:
             self.notes = notes
-            names = "CDEFGAB"
             sp = harmony.MIXED
             self.setToolTip("" if not notes else
                             "Piano – blue: the bass note, for the left hand (" + sp[notes[0] % 12] +
@@ -2391,7 +2360,6 @@ class Fretboard(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        h = self.height()
         left, top, fw, dy = self._geometry()
         sx = lambda f: left + (0.3 if f == 0 else f + 0.1) * fw  # where a note on fret f sits
         sy = lambda s: top + s * dy  # s = 0: high e at the top, as in tab
@@ -2456,7 +2424,6 @@ class Fretboard(QWidget):
             p.setBrush(bar)
             p.drawRoundedRect(QRectF(x0 + 2, y, x1 - x0 - 4, 12), 6, 6)
             p.setPen(QColor(BG) if on else QColor(DIM))
-            lo, hi = min(fr for _, fr in cells), max(fr for _, fr in cells)
             p.drawText(QRectF(x0, y - 1, x1 - x0, 14), Qt.AlignCenter,
                        self.label(k) + (" shape" if not self.label(k).isdigit() else ""))
         root, ivs = self.scale
@@ -3427,7 +3394,6 @@ class Bridge(QObject):
     saved_paths = Signal(object)    # paths of a saved split song, to play it
     chords_ready = Signal(object, object)  # (the song, its chords and keys in seconds)
     chords_progress = Signal(object, str)  # (the song, a message)
-    form_ready = Signal(object)            # the song, whose parts the AI has found
     song_prepared = Signal(object)         # the song, its chords and parts found: it can play
     saved = Signal(str)
     status = Signal(str)
@@ -3459,7 +3425,6 @@ class MainWindow(QWidget):
         self.bridge.split_ready.connect(self._split_ready)
         self.bridge.chords_ready.connect(self._chords_ready)
         self.bridge.chords_progress.connect(self._chords_progress)
-        self.bridge.form_ready.connect(self._form_ready)
         self.bridge.song_prepared.connect(self._song_prepared)
         self.bridge.saved_paths.connect(lambda paths: self._load_song_files(
             [p for p in paths if p.lower().endswith(songfile.AUDIO)]))
@@ -4542,7 +4507,6 @@ class MainWindow(QWidget):
         """A saved song's chords: from its chords.json, or found now (first quickly, then with
         the AI model) and saved there for next time."""
         folder = getattr(song, "folder", None)
-        self._find_song_form(song)  # the parts, found alongside the chords
         saved = harmony.load(folder) if folder else None
         if saved:
             self._chords_ready(song, saved)
@@ -4572,30 +4536,6 @@ class MainWindow(QWidget):
                 self.bridge.chords_progress.emit(song, "Could not find the chords")
 
         threading.Thread(target=run, daemon=True).start()
-
-    def _find_song_form(self, song):
-        """The parts of a saved song (verse, chorus, bridge …) found from its sound with AI, in
-        the build for graphics cards – once, then kept in its folder as form.json."""
-        folder = getattr(song, "folder", None)
-        if not folder or songform.load(folder) or songexport.firm_parts(folder) or not songform.available():
-            return
-
-        def run():
-            try:
-                parts = songform.find(folder, form_tracks(song), E.SR,
-                                      progress=lambda m: self.bridge.chords_progress.emit(song, m), log=E.log)
-                self.bridge.chords_progress.emit(song, "")
-                if parts:
-                    self.bridge.form_ready.emit(song)
-            except Exception:
-                E.log(traceback.format_exc())
-                self.bridge.chords_progress.emit(song, "")
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _form_ready(self, song):
-        if getattr(self.engine, "song", None) is song and self.chord_panel.sheet is not None:
-            self.chord_panel.sheet._look = None  # the sheet is built again, with the parts
 
     # -- the lead sheet written when a song is saved ------------------------------------------
     def _request_sheet(self, paths, choices, artist, title, album):
@@ -4909,7 +4849,6 @@ class MainWindow(QWidget):
         """Show the save dialog for a stopped recording. It doesn't block: Stämma keeps
         playing (and Auto record keeps recording the next song) while it is open. If the
         next recording stops before it is answered, the open one is saved as it stands."""
-        e = self.engine
         known = [b for b in getattr(rec, "bpms", []) if b]
         # the tempo while it was recorded, if the click knew it for at least a third of it
         bpm = float(np.median(known)) if known and len(known) >= len(rec.bpms) / 3 else None

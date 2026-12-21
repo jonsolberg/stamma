@@ -112,9 +112,10 @@ def bar_vocals(bars, vocal, sr):
 
 
 def make(folder, tracks, sr, title, artist="", album="", length=None, fmts=("pdf",), lyrics=True,
-         instrument="guitar", font=None, simple=False, vocal=None, log=None, progress=None):
-    """Write the lead sheet of the song in folder. tracks: not needed beyond vocal (the lead
-    vocal, for placing the lyrics and telling a solo from a verse). Returns (made, failed, note)."""
+         instrument="guitar", font=None, simple=False, vocal=None, log=None, progress=None, env=None):
+    """Write the lead sheet of the song in folder. vocal: the lead vocal, for placing the lyrics
+    and telling a solo from a verse (or env: its loudness, as songexport.vocal_envelope gives
+    it). tracks isn't used. Returns (made, failed, note)."""
     def say(m):
         if progress:
             progress(m)
@@ -151,7 +152,8 @@ def make(folder, tracks, sr, title, artist="", album="", length=None, fmts=("pdf
         lines, synced = songexport.fetch_lyrics(artist, title, length, album, log=log)
         if lines:
             lead.lyrics, lead.synced = lines, synced
-            env = songexport.vocal_envelope(vocal, sr) if vocal is not None else None
+            if env is None and vocal is not None:  # how loud the singing is (given, in the tests)
+                env = songexport.vocal_envelope(vocal, sr)
             songexport.align_lyrics(lead, env)
             if parts_from not in ("hand", "named"):
                 found = songexport.lyric_sections(lead, named_only=parts_from == "ai")

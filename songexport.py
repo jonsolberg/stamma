@@ -308,10 +308,14 @@ def lyric_shift(lead, env, hop=0.05, most=12.0):
         return float(env[m].mean() - env[~m].mean())
 
     shifts = np.arange(-most, most + hop / 2, hop)
-    # each second of shift costs 4 %: with evenly spaced lines, moving them a whole line also
-    # fits the singing, and a recording is seldom more than a second or two off LRCLIB's
-    scores = np.array([score(s_) for s_ in shifts]) * (1 - 0.04 * np.abs(shifts))
-    best = int(np.argmax(scores))
+    scores = np.array([score(s_) for s_ in shifts])
+    top = float(scores.max())
+    # with evenly spaced lines, moving them a whole line also fits the singing (now and then a
+    # little better): of the places that fit nearly as well as the best (within 6 %), the
+    # smallest move – a recording is seldom more than a second or two off LRCLIB's timing
+    near = [i for i in range(len(shifts)) if scores[i] >= 0.94 * top
+            and (i == 0 or scores[i] >= scores[i - 1]) and (i == len(shifts) - 1 or scores[i] >= scores[i + 1])]
+    best = min(near, key=lambda i: abs(shifts[i])) if near else int(np.argmax(scores))
     if scores[best] - score(0.0) < 0.03:  # no better than where LRCLIB put them
         return 0.0
     return float(shifts[best])
