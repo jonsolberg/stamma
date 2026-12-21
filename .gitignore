@@ -12,3 +12,4 @@ selftest-gpu.txt
 .gradle/
 local.properties
 *.jks
+build-gpu-result.txt

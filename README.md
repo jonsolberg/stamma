@@ -18,8 +18,8 @@
 - **Chord sheet:** the song bar by bar with its parts (verse, chorus …), and scales to solo with on the guitar neck
 - **Voice** that says the next chord and counts down to it – English or Swedish, female or male
 - **Click** that follows the band, or tap or type a BPM
-- **Export** a song as a PDF lead sheet with the lyrics, MusicXML, Guitar Pro or ChordPro
-- **Record** each song as WAV, FLAC or MP3, with a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig
+- **Lead sheet** with the lyrics as PDF, MusicXML, Guitar Pro or ChordPro – written by itself when a song is saved
+- **Record** each song as WAV, FLAC or MP3, with the click and the voice if you like, and a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig
 - **Split a music file** without playing it
 - **Practise on the phone** in Stämma Player (mute, solo, loop, slow down, with the chords) or [Side B](https://github.com/jonsolberg/Side-B)
 - Runs on the processor, or faster on an NVIDIA graphics card ([see below](#graphics-card-version-nvidia))
@@ -59,7 +59,7 @@ With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/ta
 | **Chords** | Click a chord in a saved song to play from there. **I – IV – V**: numbers in the key. **Simplify**: without the quick chords in between. **Guitar / Piano**: which shapes show (on the piano, blue is the bass note) |
 | **Sheet** | The song bar by bar with its parts, the chord shapes and scales on the guitar neck. **Export…** saves it as PDF, MusicXML, Guitar Pro or ChordPro, with lyrics from [LRCLIB](https://lrclib.net); the chords are checked first |
 | **Original** | The unprocessed music |
-| **Record** | Name it and choose what to keep when you stop. Saved in *Music\\Stämma* |
+| **Record** | Name it and choose what to keep when you stop – the click and the voice too, and the lead sheet. Saved in *Music\\Stämma* |
 | **Open…** | Play a saved song, or split a music file |
 | **Delay** | 3, 5, 8 or 15 s – shorter needs a faster computer; longer shows the chords earlier |
 | **Quality** | High: a little less bleed, for the graphics card version |

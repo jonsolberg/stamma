@@ -1,6 +1,11 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+rem build-gpu.bat /nopause: never waits for a key (to be run for you); the result goes to
+rem build-gpu-result.txt - "ok <version>" or "failed"
+set "NOPAUSE="
+if /i "%~1"=="/nopause" set "NOPAUSE=1"
+if exist build-gpu-result.txt del build-gpu-result.txt
 echo.
 echo  Stamma - build for NVIDIA graphics cards
 echo  =======================================
@@ -13,7 +18,8 @@ echo.
 where nvidia-smi >nul 2>nul
 if errorlevel 1 (
   echo No NVIDIA graphics card driver was found. Install the NVIDIA driver first.
-  pause
+  echo failed: no NVIDIA driver> build-gpu-result.txt
+  if not defined NOPAUSE pause
   exit /b 1
 )
 
@@ -60,8 +66,13 @@ echo.
 echo Installing ...
 set "DEST=%LOCALAPPDATA%\Programs\Stamma GPU"
 tasklist /fi "imagename eq Stamma.exe" | find /i "Stamma.exe" >nul && (
-  echo Stamma is open. Close it, then press a key to continue.
-  pause >nul
+  if defined NOPAUSE (
+    echo Stamma is open. Waiting for it to be closed ...
+    call :waitclosed
+  ) else (
+    echo Stamma is open. Close it, then press a key to continue.
+    pause >nul
+  )
 )
 robocopy "dist-gpu\Stamma" "%DEST%" /MIR /R:5 /W:3 /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 goto :fail
@@ -72,7 +83,13 @@ echo Done. Start "Stamma GPU" from the Start menu.
 echo To rebuild after an update, run build-gpu.bat again.
 echo To uninstall, delete "%DEST%" and the Start menu shortcut.
 echo.
-pause
+for /f "tokens=3 delims= " %%V in ('findstr /b "APP_VERSION" engine.py') do echo ok %%~V> build-gpu-result.txt
+if not defined NOPAUSE pause
+exit /b 0
+
+:waitclosed
+timeout /t 3 /nobreak >nul
+tasklist /fi "imagename eq Stamma.exe" | find /i "Stamma.exe" >nul && goto :waitclosed
 exit /b 0
 
 :findpython
@@ -90,11 +107,13 @@ exit /b 0
 echo.
 echo Python could not be installed automatically. Install Python 3.12 from
 echo https://www.python.org/downloads/ - tick "Add python.exe to PATH" - and run this again.
-pause
+echo failed: no Python> build-gpu-result.txt
+if not defined NOPAUSE pause
 exit /b 1
 
 :fail
 echo.
 echo The build failed. See the messages above.
-pause
+echo failed> build-gpu-result.txt
+if not defined NOPAUSE pause
 exit /b 1
