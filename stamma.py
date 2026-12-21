@@ -45,9 +45,9 @@ import leadsheet
 import beats as beatfind
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
                     APP_NAME, APP_VERSION, EXTRA_DELAY)
-from ui_theme import (ACCENT, AUTO_MIN_SONG, AUTO_STOP_LONG, AUTO_STOP_SILENCE, AUX, DELAY_LABELS, GREEN, LA_ANY, LINE_HI, MUTED, ON_LINUX,
-                     RED, TEXT, VBCABLE_URL, apply_theme, choose_path, make_icon, media_icon,
-                     open_sound_settings)
+from ui_theme import (ACCENT, AUTO_MIN_SONG, AUTO_STOP_LONG, AUTO_STOP_PLAYER, AUTO_STOP_SILENCE, AUX,
+                      DELAY_LABELS, GREEN, LA_ANY, LINE_HI, MUTED, ON_LINUX, RED, TEXT, VBCABLE_URL,
+                      apply_theme, choose_path, make_icon, media_icon, open_sound_settings)
 from ui_mixer import ClickCard, DeviceCombo, LoadBar, Logo, Notice, StemCard, VoiceCard
 from ui_dialogs import HelpDialog, SaveDialog
 from ui_panel import ChordPanel
@@ -1638,8 +1638,12 @@ class MainWindow(QWidget):
         elif rec is not None and self._auto_recording:
             secs = rec.frames / E.SR
             hush = now - e.last_output_loud
-            # a pause: the song has ended – not a short break early on, as in a quiet intro
-            if hush > AUTO_STOP_SILENCE and (secs >= AUTO_MIN_SONG or hush > AUTO_STOP_LONG):
+            # a pause: the song has ended – not a short break early on, as in a quiet intro. When
+            # the player tells which song plays, it tells when the song changes, so a quiet part
+            # of a song isn't taken for its end: only a longer pause ends the recording
+            told = self.now_playing.available and getattr(rec, "song", None) is not None
+            if told and hush > AUTO_STOP_PLAYER or not told and hush > AUTO_STOP_SILENCE and (
+                    secs >= AUTO_MIN_SONG or hush > AUTO_STOP_LONG):
                 E.log(f"Auto record: stopped after {secs:.1f} s, quiet for {hush:.1f} s")
                 self.rec_btn.setChecked(False)
                 return
