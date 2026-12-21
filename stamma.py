@@ -3380,6 +3380,35 @@ class ChordSheet(QWidget):
                              "a line in a box: the chord changes there" + click)
 
 
+def media_icon(kind, color, size=18):
+    """The usual media control symbols, drawn (a font's ▶ ⏸ differ between Windows and Ubuntu):
+    play, pause, stop, back (⏪) and forward (⏩)."""
+    pm = QPixmap(size * 2, size * 2)  # drawn at twice the size: sharp on a high-DPI screen
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    s = size * 2
+    if kind == "play":
+        p.drawPolygon(QPolygonF([QPointF(s * 0.28, s * 0.18), QPointF(s * 0.28, s * 0.82), QPointF(s * 0.84, s * 0.5)]))
+    elif kind == "pause":
+        p.drawRoundedRect(QRectF(s * 0.24, s * 0.18, s * 0.18, s * 0.64), s * 0.04, s * 0.04)
+        p.drawRoundedRect(QRectF(s * 0.58, s * 0.18, s * 0.18, s * 0.64), s * 0.04, s * 0.04)
+    elif kind == "stop":
+        p.drawRoundedRect(QRectF(s * 0.22, s * 0.22, s * 0.56, s * 0.56), s * 0.06, s * 0.06)
+    else:  # back / forward: two triangles
+        for x in (0.08, 0.46):
+            if kind == "forward":
+                pts = [QPointF(s * x, s * 0.22), QPointF(s * x, s * 0.78), QPointF(s * (x + 0.44), s * 0.5)]
+            else:
+                pts = [QPointF(s * (x + 0.44), s * 0.22), QPointF(s * (x + 0.44), s * 0.78), QPointF(s * x, s * 0.5)]
+            p.drawPolygon(QPolygonF(pts))
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return QIcon(pm)
+
+
 def form_tracks(song):
     """The tracks that make up the song, for the AI that finds its parts (not the voice or click,
     nor the original when the parts are there – it would count twice)."""
@@ -3706,19 +3735,34 @@ class MainWindow(QWidget):
         self.song_title = QLabel()
         self.song_title.setObjectName("dlgTitle")
         self.song_title.setMaximumWidth(320)
-        back = QPushButton("−5 s")
-        fwd = QPushButton("+5 s")
-        self.play_btn = QPushButton("Play")
+        back, fwd, stop = QPushButton(), QPushButton(), QPushButton()
+        back.setIcon(media_icon("back", TEXT))
+        back.setToolTip("Back 5 s")
+        fwd.setIcon(media_icon("forward", TEXT))
+        fwd.setToolTip("Forward 5 s")
+        stop.setIcon(media_icon("stop", TEXT))
+        stop.setToolTip("Stop – back to the start")
+        self.play_btn = QPushButton()
         self.play_btn.setObjectName("primary")
-        self.play_btn.setMinimumWidth(80)
+        self._play_icons = {k: media_icon(k, "#1A1306", 20) for k in ("play", "pause")}
+        self.play_btn.setIcon(self._play_icons["play"])
+        self.play_btn.setIconSize(QSize(20, 20))
+        self.play_btn.setToolTip("Play / pause (space)")
+        self._play_shown = "play"
+        for b in (back, fwd, stop):
+            b.setIconSize(QSize(18, 18))
+            b.setFixedSize(40, 34)
+        self.play_btn.setFixedSize(52, 34)
+        self.play_btn.setStyleSheet("padding: 0;")
         self.pos_slider = QSlider(Qt.Horizontal)
         self.pos_slider.setRange(0, 1000)
         self.pos_time = QLabel("0:00 / 0:00")
         self.pos_time.setObjectName("status")
         close_song = QPushButton("Close")
         close_song.setToolTip("Stop playing the song and go back to listening live")
-        for b in (back, fwd, self.play_btn, close_song):
+        for b in (back, fwd, stop, self.play_btn, close_song):
             b.setCursor(Qt.PointingHandCursor)
+        stop.clicked.connect(self._stop_song)
         back.clicked.connect(lambda: self.engine.seek(self.engine.song_pos - 5))
         fwd.clicked.connect(lambda: self.engine.seek(self.engine.song_pos + 5))
         self.play_btn.clicked.connect(self._play_pause)
@@ -3728,6 +3772,7 @@ class MainWindow(QWidget):
         pb.addWidget(self.song_title)
         pb.addWidget(back)
         pb.addWidget(self.play_btn)
+        pb.addWidget(stop)
         pb.addWidget(fwd)
         pb.addWidget(self.pos_slider, 1)
         pb.addWidget(self.pos_time)
@@ -4630,6 +4675,12 @@ class MainWindow(QWidget):
         if e.file_mode:
             e.play(e.paused)
 
+    def _stop_song(self):
+        e = self.engine
+        if e.file_mode:
+            e.play(False)
+            e.seek(0)
+
     def _close_song(self):
         if self.engine.file_mode:
             self.rec_btn.setChecked(False)
@@ -4666,7 +4717,10 @@ class MainWindow(QWidget):
             self.pos_slider.setValue(int(pos / length * 1000) if length else 0)
         fmt = lambda t: f"{int(t) // 60}:{int(t) % 60:02d}"
         self.pos_time.setText(f"{fmt(pos)} / {fmt(length)}")
-        self.play_btn.setText("Play" if e.paused else "Pause")
+        shown = "play" if e.paused else "pause"
+        if shown != self._play_shown:
+            self._play_shown = shown
+            self.play_btn.setIcon(self._play_icons[shown])
 
     def _split_file(self):
         path = choose_path(self, "Split a music file into parts",
