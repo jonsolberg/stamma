@@ -183,6 +183,41 @@ def add_parts(dest_dir, parts, sample_rate, fmt="WAV", convert=None, log=print):
     return out
 
 
+def rewrite_projects(dest_dir, keys, sample_rate, frames, ableton_template=None, log=print):
+    """The DAW projects in a saved song's folder written again with all its part files – after
+    parts were added (the click, the voice). keys: {lower-case label: track key}, for colours.
+    Returns the projects written."""
+    import re
+    files = sorted(f for f in os.listdir(dest_dir) if re.match(r"^\d{2} .+\.(wav|flac|mp3)$", f, re.I))
+    tracks, bpm = [], None
+    for f in files:
+        m = re.match(r"^\d{2} (.+?)(?: ([\d.]+) BPM)?\.\w+$", f)
+        label = m.group(1)
+        if m.group(2):
+            bpm = float(m.group(2))
+        tracks.append((keys.get(label.lower(), "original" if label.lower() == "mix" else ""),
+                       label, os.path.join(dest_dir, f)))
+    done = []
+    for proj in sorted(os.listdir(dest_dir)):
+        kind = {".als": "ableton", ".rpp": "reaper", ".dawproject": "dawproject"}.get(
+            os.path.splitext(proj)[1].lower())
+        if not kind or not tracks:
+            continue
+        path = os.path.join(dest_dir, proj)
+        try:
+            if kind == "ableton":
+                import ableton
+                ableton.write_set(ableton_template, path, tracks, sample_rate, frames)
+            elif kind == "reaper":
+                write_reaper(path, tracks, frames / sample_rate, bpm)
+            else:
+                write_dawproject(path, tracks, frames / sample_rate, sample_rate, bpm)
+            done.append(path)
+        except Exception:
+            log(traceback.format_exc())
+    return done
+
+
 def write_reaper(path, tracks, seconds, bpm=None):
     """A Reaper project: one track per file, all starting at 0. Paths are relative."""
     kinds = {".wav": "WAVE", ".flac": "FLAC", ".mp3": "MP3"}

@@ -1306,6 +1306,9 @@ class MainWindow(QWidget):
         if not parts:
             return []
         paths = export.add_parts(song.folder, parts, E.SR, fmt, E.convert_wav, E.log)
+        # the DAW project gets them too (it was written with the other parts)
+        paths += export.rewrite_projects(song.folder, self._labels(), E.SR, song.length,
+                                         E.resource_path("assets", "ableton-live11-template.als"), E.log)
         for p in paths:  # also in the .zip for the phone, if there is one
             try:
                 harmony._add_to_zip(song.folder, p, os.path.basename(p))
