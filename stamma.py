@@ -350,11 +350,11 @@ class MainWindow(QWidget):
                                       self.settings.get("chord_instrument", "guitar"))
         self.chord_panel.now_playing = self.now_playing  # the chord sheet starts over when the song changes
         self.chord_panel.settings_ref = self.settings  # the export remembers its folder and formats
+        root.addWidget(self.chord_panel)  # in the window before it's shown, or it flashes up as a window of its own
         self.chord_panel.setVisible(bool(self.settings.get("show_chords", False)))
         self.chords_btn.setChecked(not self.chord_panel.isHidden())
         self.engine.chords_on = self.chords_btn.isChecked()
         self.chords_btn.toggled.connect(self._show_chords)
-        root.addWidget(self.chord_panel)
         # 1–9 follow the channels from left to right, split channels included;
         # Shift + the number solos that channel
         for i in range(9):

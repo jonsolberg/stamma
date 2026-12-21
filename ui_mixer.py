@@ -241,7 +241,7 @@ class StemCard(QFrame):
         head.setSpacing(6)
         self.title = QLabel(label)
         self.label = label
-        keyl = QLabel(key)
+        keyl = QLabel(key, self)  # a parent from the start: shown without one, it would flash up as a window
         keyl.setObjectName("keychip")
         self.keychip = keyl
         self.set_key(key)
