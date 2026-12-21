@@ -61,7 +61,8 @@ def controls():
                   "from the sound; the first time, it downloads its model (2.7 GB)."),
         ("Export", "The song as a PDF lead sheet with the lyrics, or as MusicXML, Guitar Pro or ChordPro – to "
                    "correct the parts and chords. A split or recorded song gets its lead sheet by itself: choose "
-                   "it under <i>Lead sheet</i> when you save. The chords are checked first."),
+                   "it under <i>Lead sheet</i> when you save. A recording's is written when you pause the music, "
+                   "with a Stop button if you'd rather skip it. The chords are checked first."),
         ("Original", "The music as it was, not split."),
         ("Record", "Name it and choose what to keep when you stop. Saved in <i>Music/Stämma</i>. "
                    "<b>Auto</b> records a whole set, one song at a time."),

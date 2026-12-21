@@ -61,6 +61,11 @@ def form_tracks(song):
 
 
 SHEET_REQUEST = ".leadsheet.json"  # in a saved song's folder: the lead sheet still to be written
+SHEET_PAUSE = 4  # seconds of silence (music paused) before saved songs' lead sheets are made
+
+
+class _Stopped(BaseException):
+    """The Stop button: making the lead sheets ends here."""
 
 class Bridge(QObject):
     save_progress = Signal(str, float)  # (song name, 0..1, or -1 when done)
@@ -801,6 +806,19 @@ class MainWindow(QWidget):
             self.notice.show_message(f"Getting “{songexport.clean_title(name)}” ready…",
                                      "  ·  ".join(bits) + "\nIt plays when they're found – only the first time.", fr)
             return
+        bg = getattr(self, "_bg_state", None)
+        if bg:  # saved songs' chords and lead sheets, made while the music is paused
+            more = f" ({bg['i']} of {bg['n']})" if bg["n"] > 1 else ""
+            what = "the lead sheet" if bg["sheet"] else "the chords"
+            if getattr(self, "_bg_cancel", False):
+                text = "Stopping…"
+            else:
+                frac = bg["frac"]
+                text = bg["step"] + (f": {int(frac * 100)} %" if frac is not None else " …")
+                text += "\nMade while the music is paused. Stop if you'd rather skip them."
+            self.notice.show_message(f"Writing {what} for “{bg['name']}”{more}", text, bg["frac"],
+                                     button=("Stop", self._stop_sheets))
+            return
         if not e.running or e.file_mode:
             self.notice.hide()
             return
@@ -1351,30 +1369,87 @@ class MainWindow(QWidget):
         if getattr(self, "_chord_queue", None) is None:
             import queue
             self._chord_queue = queue.Queue()
+            self._bg_cancel = False
             threading.Thread(target=self._chord_worker, daemon=True).start()
         self._chord_queue.put((files, labels))
 
+    def _computer_free(self):
+        """True when saved songs' chords and lead sheets can be made: not listening, playing a
+        song from a file, or the music paused for a moment (and nothing being recorded)."""
+        e = self.engine
+        if not e.running or e.file_mode:
+            return True
+        if e.recorder is not None or getattr(self, "_pending", None):
+            return False  # a song still to be saved (Auto record): it comes with the others
+        now = time.monotonic()
+        return now - e.last_input_sound > SHEET_PAUSE and now - e.last_output_sound > SHEET_PAUSE
+
+    def _stop_sheets(self):
+        """Stop button on the notice: no more chords and lead sheets for the songs waiting."""
+        self._bg_cancel = True
+
+    def _drop_sheet(self, folder):
+        self._take_sheet(folder)
+        try:
+            os.remove(os.path.join(folder, SHEET_REQUEST))
+        except OSError:
+            pass
+
     def _chord_worker(self):
+        import queue
+        done = 0
         while True:
             files, labels = self._chord_queue.get()
             folder = os.path.dirname(files[0])
-            while self.engine.running and not self.engine.file_mode:
-                time.sleep(5)
-            sheet = self._take_sheet(folder)
-            if harmony.load(folder) and not sheet:
-                continue
-            try:
-                song = songfile.load_song(files, labels)
-                if not harmony.load(folder):
-                    tracks = {E.TRACKS[i]: x.astype(np.float32) / 32768 for i, x in song.tracks.items()}
-                    harmony.save(folder, harmony.analyse(tracks, E.SR))
-                if songform.available():
-                    songform.find(folder, form_tracks(song), E.SR, log=E.log)
-                if sheet:  # the lead sheet asked for when it was saved
-                    self.engine.find_song_beats(song)
-                    self._make_sheet(song, sheet)
-            except Exception:
-                E.log(traceback.format_exc())
+            while not self._computer_free() and not self._bg_cancel:
+                time.sleep(1)
+            sheet = None if self._bg_cancel else self._take_sheet(folder)
+            if not self._bg_cancel and (sheet or not harmony.load(folder)):
+                done += 1
+                name = songexport.clean_title(os.path.basename(os.path.normpath(folder)))
+                st = self._bg_state = {"name": name, "i": done, "n": done + self._chord_queue.qsize(),
+                                       "sheet": bool(sheet), "step": "Finding the chords", "frac": 0.0}
+
+                def step(text=None, frac=None):  # progress, and where Stop takes effect
+                    if self._bg_cancel:
+                        raise _Stopped()
+                    if text is not None:
+                        st["step"] = text
+                    st["frac"] = frac
+                try:
+                    song = songfile.load_song(files, labels)
+                    if not harmony.load(folder):
+                        tracks = {E.TRACKS[i]: x.astype(np.float32) / 32768 for i, x in song.tracks.items()}
+                        harmony.save(folder, harmony.analyse(tracks, E.SR,
+                                                             progress=lambda f: step("Finding the chords", f)))
+                    if songform.available():
+                        step("Finding the verse, chorus …")
+                        songform.find(folder, form_tracks(song), E.SR, log=E.log,
+                                      progress=lambda m: step("Downloading the AI model for verse, chorus … "
+                                                              "(2.7 GB, once)" if "Download" in m else None))
+                    if sheet:  # the lead sheet asked for when it was saved
+                        step("Finding the beat")
+                        self.engine.find_song_beats(song)
+                        step("Writing the lead sheet")
+                        self._make_sheet(song, sheet, progress=lambda m: step(m.rstrip(" …")))
+                except _Stopped:
+                    pass
+                except Exception:
+                    E.log(traceback.format_exc())
+            if self._bg_cancel:  # Stop: the rest are skipped, and not made after a restart either
+                if sheet:
+                    self._drop_sheet(folder)
+                while True:
+                    try:
+                        f, _ = self._chord_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    self._drop_sheet(os.path.dirname(f[0]))
+                self.bridge.saved.emit("Stopped – no more lead sheets for the songs saved so far.")
+            if self._chord_queue.empty():
+                self._bg_state = None
+                self._bg_cancel = False
+                done = 0
 
     def _chords_ready(self, song, result):
         e = self.engine

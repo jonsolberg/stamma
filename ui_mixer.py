@@ -361,21 +361,33 @@ class Notice(QFrame):
         self.text.setAlignment(Qt.AlignCenter)
         self.text.setWordWrap(True)
         self.bar = ProgressBar()
+        self.button = QPushButton(self)
+        self.button.setCursor(Qt.PointingHandCursor)
+        self.button.clicked.connect(lambda: self._on_button and self._on_button())
+        self._on_button = None
         lay.addWidget(self.title)
         lay.addWidget(self.text)
         lay.addSpacing(4)
         lay.addWidget(self.bar)
+        lay.addWidget(self.button, 0, Qt.AlignCenter)
+        self.button.hide()
         self.setFixedWidth(420)
         self.hide()
 
-    def show_message(self, title, text, progress=None):
-        """progress: 0..1, or None for a moving 'busy' bar."""
+    def show_message(self, title, text, progress=None, button=None):
+        """progress: 0..1, or None for a moving 'busy' bar. button: (label, function) or None."""
         if self.title.text() != title:
             self.title.setText(title)
         if self.text.text() != text:
             self.text.setText(text)
             self.text.setVisible(bool(text))
         self.bar.set_value(progress)
+        self._on_button = button[1] if button else None
+        if button and self.button.text() != button[0]:
+            self.button.setText(button[0])
+        if self.button.isHidden() == bool(button):
+            self.button.setVisible(bool(button))
+            self.setAttribute(Qt.WA_TransparentForMouseEvents, not button)  # clicks go through it, except with a button
         self.adjustSize()
         self.reposition()
         if not self.isVisible():

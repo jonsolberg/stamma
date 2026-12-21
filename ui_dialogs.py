@@ -564,7 +564,7 @@ class SaveDialog(QDialog):
         self.sheet_lyrics.setChecked(settings.get("rec_sheet_lyrics", True))
         v.addWidget(self.sheet_lyrics)
         sh = QLabel("The chords, the parts of the song and the lyrics, written next to the song when "
-                    "they're found – for a recording, once you stop listening (until then the "
+                    "they're found – for a recording, when you pause the music (until then the "
                     "music needs the computer). To correct them: Export on the chord sheet.")
         sh.setObjectName("hint")
         sh.setWordWrap(True)
