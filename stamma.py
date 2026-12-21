@@ -45,7 +45,7 @@ import leadsheet
 import beats as beatfind
 from engine import (Engine, STEMS, GUITAR_SPLIT, VOCAL_SPLIT, TRACKS, LATENCY_PRESETS, QUALITY_PRESETS,
                     APP_NAME, APP_VERSION, EXTRA_DELAY)
-from ui_theme import (ACCENT, AUTO_STOP_SILENCE, AUX, DELAY_LABELS, GREEN, LA_ANY, LINE_HI, MUTED, ON_LINUX,
+from ui_theme import (ACCENT, AUTO_MIN_SONG, AUTO_STOP_LONG, AUTO_STOP_SILENCE, AUX, DELAY_LABELS, GREEN, LA_ANY, LINE_HI, MUTED, ON_LINUX,
                      RED, TEXT, VBCABLE_URL, apply_theme, choose_path, make_icon, media_icon,
                      open_sound_settings)
 from ui_mixer import ClickCard, DeviceCombo, LoadBar, Logo, Notice, StemCard, VoiceCard
@@ -59,6 +59,8 @@ def form_tracks(song):
     t = {i: x for i, x in song.tracks.items() if TRACKS[i] not in ("voice", "click", "original")}
     return t or dict(song.tracks)
 
+
+SHEET_REQUEST = ".leadsheet.json"  # in a saved song's folder: the lead sheet still to be written
 
 class Bridge(QObject):
     save_progress = Signal(str, float)  # (song name, 0..1, or -1 when done)
@@ -520,6 +522,7 @@ class MainWindow(QWidget):
             scr = self.screen().availableGeometry().height() if self.screen() else 900
             self.resize(1040, min(720 + self.chord_panel.sizeHint().height() + 14, scr - 40))
         self._show_split()
+        QTimer.singleShot(5000, self._resume_sheets)
 
     # -- devices --------------------------------------------------------------------
     def _watch_apps(self):
@@ -1252,9 +1255,15 @@ class MainWindow(QWidget):
         req = getattr(self, "_sheet_requests", None)
         if req is None:
             req = self._sheet_requests = {}
-        req[os.path.normcase(os.path.normpath(os.path.dirname(files[0])))] = {
-            "fmts": fmts, "lyrics": bool(choices.get("rec_sheet_lyrics", True)),
-            "artist": artist or "", "title": title or "", "album": album or ""}
+        folder = os.path.dirname(files[0])
+        sheet = {"fmts": fmts, "lyrics": bool(choices.get("rec_sheet_lyrics", True)),
+                 "artist": artist or "", "title": title or "", "album": album or ""}
+        req[os.path.normcase(os.path.normpath(folder))] = sheet
+        try:  # also in the folder: made later even if Stämma is closed before that
+            with open(os.path.join(folder, SHEET_REQUEST), "w", encoding="utf-8") as f:
+                json.dump(sheet, f)
+        except OSError:
+            E.log(traceback.format_exc())
 
     def _request_aux(self, paths, choices):
         """A split song to be saved with its click and/or voice: they're made from its beats and
@@ -1287,8 +1296,27 @@ class MainWindow(QWidget):
         return paths
 
     def _take_sheet(self, folder):
+        if not folder:
+            return None
         req = getattr(self, "_sheet_requests", None) or {}
-        return req.pop(os.path.normcase(os.path.normpath(folder)), None) if folder else None
+        sheet = req.pop(os.path.normcase(os.path.normpath(folder)), None)
+        if sheet is None:  # asked for before Stämma was last closed
+            try:
+                with open(os.path.join(folder, SHEET_REQUEST), encoding="utf-8") as f:
+                    sheet = json.load(f)
+            except (OSError, ValueError):
+                return None
+        return sheet
+
+    def _resume_sheets(self):
+        """Lead sheets asked for when songs were saved but not written yet (Stämma closed
+        before): found again in the recordings folder and made when the computer is free."""
+        root = self.rec_folder()
+        for folder, dirs, names in os.walk(root):
+            dirs[:] = [] if folder[len(root):].count(os.sep) >= 2 else [d for d in dirs if not d.startswith(".")]
+            if SHEET_REQUEST in names:
+                files = sorted(os.path.join(folder, n) for n in names if n.lower().endswith(songfile.AUDIO))
+                self._queue_chords(files, self._labels())
 
     def _make_sheet(self, song, sheet, progress=None):
         """Write the lead sheet asked for (in a worker thread); its result goes to the status line."""
@@ -1303,6 +1331,10 @@ class MainWindow(QWidget):
             sheet["fmts"], sheet["lyrics"], instrument=self.chord_panel.instrument,
             font=QApplication.font().family(), simple=bool(self.settings.get("chord_simple", False)),
             vocal=vocal, log=E.log, progress=progress)
+        try:
+            os.remove(os.path.join(folder, SHEET_REQUEST))
+        except OSError:
+            pass
         name = songexport.clean_title(os.path.basename(os.path.normpath(folder)))
         if made:
             msg = f"Lead sheet for “{name}”: " + ", ".join(made) + (f" ({note})" if note else "")
@@ -1529,7 +1561,11 @@ class MainWindow(QWidget):
             self._auto_recording = True
             self.rec_btn.setChecked(True)
         elif rec is not None and self._auto_recording:
-            if now - e.last_output_loud > AUTO_STOP_SILENCE:  # a pause: the song has ended
+            secs = rec.frames / E.SR
+            hush = now - e.last_output_loud
+            # a pause: the song has ended – not a short break early on, as in a quiet intro
+            if hush > AUTO_STOP_SILENCE and (secs >= AUTO_MIN_SONG or hush > AUTO_STOP_LONG):
+                E.log(f"Auto record: stopped after {secs:.1f} s, quiet for {hush:.1f} s")
                 self.rec_btn.setChecked(False)
                 return
             # the player says another song started (no pause between them): split there,
@@ -1540,6 +1576,9 @@ class MainWindow(QWidget):
             changes = np_.changes_between(since, now - lat) if np_.available else []
             if changes:
                 self._split_change = max(changes)  # each change splits only once
+                if secs < AUTO_MIN_SONG:
+                    return  # the song just changed as this recording began: it's this song
+                E.log(f"Auto record: the player changed song after {secs:.1f} s")
                 self.rec_btn.setChecked(False)
                 self._auto_recording = True
                 self.rec_btn.setChecked(True)
@@ -1569,6 +1608,7 @@ class MainWindow(QWidget):
             self._set_pill("Recording 0:00", RED)
         else:
             rec, e.recorder = e.recorder, None
+            auto = self._auto_recording
             self._auto_recording = False
             self.rec_btn.setText("Record")
             self.rec_btn.setIcon(make_icon("rec", RED, 13))
@@ -1576,6 +1616,9 @@ class MainWindow(QWidget):
             if rec is None:
                 return
             rec.stop()
+            if auto and rec.frames / E.SR < AUTO_MIN_SONG:  # a sound between songs, not a song
+                rec.discard()
+                return
             self._save_recording(rec)
 
     def rec_choices(self):

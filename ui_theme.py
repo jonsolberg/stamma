@@ -56,6 +56,8 @@ DELAY_LABELS = {  # short label -> preset key in engine
 }
 
 AUTO_STOP_SILENCE = 0.6  # seconds of (near) silence that end a song in an automatic recording
+AUTO_MIN_SONG = 10      # seconds: an automatic recording shorter than this is not a song
+AUTO_STOP_LONG = 3      # seconds of silence that end even a short one
 VBCABLE_URL = "https://vb-audio.com/Cable/"
 LA_ANY = "Apps sent to Stämma"  # = linux_audio.ANY_APP
 MIXER_URI = "ms-settings:apps-volume"
