@@ -17,7 +17,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-import quiet  # first: programs the libraries start in the background get no window (Windows)
+import quiet  # noqa: F401 -- first: programs the libraries start in the background get no window (Windows)
 import json
 import os
 import sys
@@ -1893,11 +1893,6 @@ def main():
         QMessageBox.critical(None, APP_NAME, f"{type(e).__name__}: {e}")
         return 1
     w.show()
-
-    def log_started():  # which programs the libraries started in the background
-        if quiet.started:
-            E.log("Started in the background (without a window): " + "; ".join(dict.fromkeys(quiet.started)))
-    QTimer.singleShot(30000, log_started)
     return app.exec()
 
 
