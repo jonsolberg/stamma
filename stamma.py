@@ -625,6 +625,7 @@ class MainWindow(QWidget):
             "split_guitar": self.split_btn.isChecked(),
             "split_vocals": self.vsplit_btn.isChecked(),
             **{k: self.settings[k] for k in ("rec_mix", "rec_parts", "rec_format", "rec_project", "rec_zip",
+                                                   "rec_click", "rec_voice", "rec_sheet", "rec_sheet_lyrics",
                                                    "last_song_dir", "last_split_dir", "export_dir", "export_formats",
                                                    "export_lyrics")
                if k in self.settings},
@@ -785,7 +786,10 @@ class MainWindow(QWidget):
                             .get(st["parts"], "finding them"))
                 if st["chords"] is None or fr >= 1:
                     fr = None if st["parts"] != "done" else 1.0  # only the parts left: a busy bar
-            if st.get("sheet") not in (None, "waiting"):
+            if str(st.get("sheet")).startswith(("Writing the click", "Writing the voice")):
+                bits = ["Chords and parts: done", st["sheet"].rstrip(" …").replace("Writing", "writing")]
+                fr = None
+            elif st.get("sheet") not in (None, "waiting"):
                 bits = ["Chords and parts: done", "Lead sheet: " + {"done": "done", "working": "starting"}
                         .get(st["sheet"], "writing the files" if st["sheet"].startswith("Writing")
                              else st["sheet"].rstrip(" …").replace("Looking for", "looking for"))]
@@ -1093,16 +1097,17 @@ class MainWindow(QWidget):
         if not folder:
             return False
         sheet = self._take_sheet(folder)
-        need_chords = (e.chords_on or sheet) and harmony.model_available() and not harmony.load(folder)
+        aux = self._take_aux(folder)
+        need_chords = (e.chords_on or sheet or aux) and harmony.model_available() and not harmony.load(folder)
         need_parts = (songform.available() and not songform.load(folder)
                       and not songexport.firm_parts(folder))
-        need_beats = bool(sheet) and beatfind.load(folder) is None
-        if not (need_chords or need_parts or sheet):
+        need_beats = bool(sheet or aux) and beatfind.load(folder) is None
+        if not (need_chords or need_parts or sheet or aux):
             return False
         token = object()
         self._prep_token = token
         state = {"chords": 0.0 if need_chords else None, "parts": "working" if need_parts else None,
-                 "sheet": "waiting" if sheet else None}
+                 "sheet": "waiting" if (sheet or aux) else None}
         self._prep = (song.name, state)
         self.start_btn.setEnabled(False)
         self.open_btn.setEnabled(False)
@@ -1139,6 +1144,16 @@ class MainWindow(QWidget):
                 j.start()
             for j in jobs:
                 j.join()
+            if aux and getattr(self, "_prep_token", None) is token:
+                state["sheet"] = "Writing the click and the voice …" if len(aux[0]) == 2 else \
+                    f"Writing the {aux[0][0]} …"
+                try:
+                    made = self._make_aux(song, *aux)
+                    if made:
+                        self.bridge.saved.emit("Saved " + ", ".join(os.path.basename(p) for p in made))
+                except Exception:
+                    E.log(traceback.format_exc())
+                state["sheet"] = "waiting" if sheet else "done"
             if sheet and harmony.load(folder) and getattr(self, "_prep_token", None) is token:
                 state["sheet"] = "working"
                 try:
@@ -1239,6 +1254,36 @@ class MainWindow(QWidget):
         req[os.path.normcase(os.path.normpath(os.path.dirname(files[0])))] = {
             "fmts": fmts, "lyrics": bool(choices.get("rec_sheet_lyrics", True)),
             "artist": artist or "", "title": title or "", "album": album or ""}
+
+    def _request_aux(self, paths, choices):
+        """A split song to be saved with its click and/or voice: they're made from its beats and
+        chords when it gets ready (whether they're on or not)."""
+        files = [p for p in paths if p.lower().endswith(songfile.AUDIO)]
+        which = self._keep_aux(choices)
+        if files and which:
+            req = getattr(self, "_aux_requests", None)
+            if req is None:
+                req = self._aux_requests = {}
+            req[os.path.normcase(os.path.normpath(os.path.dirname(files[0])))] = (which, choices.get("rec_format", "WAV"))
+
+    def _take_aux(self, folder):
+        req = getattr(self, "_aux_requests", None) or {}
+        return req.pop(os.path.normcase(os.path.normpath(folder)), None) if folder else None
+
+    def _make_aux(self, song, which, fmt):
+        """Write the click and/or voice of a saved song next to its parts."""
+        made = self.engine.render_aux(song, which)
+        labels = {"click": self.cards["click"].label, "voice": self.cards["voice"].label}
+        parts = [(labels[n], made[n]) for n in which if n in made]
+        if not parts:
+            return []
+        paths = export.add_parts(song.folder, parts, E.SR, fmt, E.convert_wav, E.log)
+        for p in paths:  # also in the .zip for the phone, if there is one
+            try:
+                harmony._add_to_zip(song.folder, p, os.path.basename(p))
+            except Exception:
+                E.log(traceback.format_exc())
+        return paths
 
     def _take_sheet(self, folder):
         req = getattr(self, "_sheet_requests", None) or {}
@@ -1440,6 +1485,7 @@ class MainWindow(QWidget):
             self.bridge.saved.emit(f"Saved “{export.safe_name(name)}” ({len(paths)} files) in {folder}"
                                    + (f" · {error}" if error else ""))
             self._request_sheet(paths, choices, *meta)
+            self._request_aux(paths, choices)
             if paths:
                 self.bridge.saved_paths.emit(paths)
 
@@ -1503,8 +1549,9 @@ class MainWindow(QWidget):
             if not e.running:
                 self.rec_btn.setChecked(False)
                 return
-            # everything is recorded; what to keep is chosen when it stops
-            names = self.parts() + [n for n in AUX if self.cards[n].is_on()]
+            # everything is recorded – the click and the voice too, on or not; what to keep is
+            # chosen when it stops
+            names = self.parts() + list(AUX)
             parts = [(TRACKS.index(n), self.cards[n].label, n) for n in names]
             try:
                 rec = e.start_recording(self.rec_folder(), parts=parts, preroll=self._auto_recording)
@@ -1540,7 +1587,13 @@ class MainWindow(QWidget):
         return {"rec_mix": st.get("rec_mix", True), "rec_parts": st.get("rec_parts", False),
                 "rec_format": st.get("rec_format", "WAV"), "rec_project": st.get("rec_project", ""),
                 "rec_zip": st.get("rec_zip", False), "rec_sheet": st.get("rec_sheet", ["pdf"]),
-                "rec_sheet_lyrics": st.get("rec_sheet_lyrics", True)}
+                "rec_sheet_lyrics": st.get("rec_sheet_lyrics", True),
+                "rec_click": st.get("rec_click", False), "rec_voice": st.get("rec_voice", False)}
+
+    @staticmethod
+    def _keep_aux(choices):
+        """Which of the click and the voice to save (whether they were on or not)."""
+        return [n for n in export.AUX_PARTS if choices.get("rec_" + n)]
 
     def _save_recording(self, rec, ask=True):
         """Show the save dialog for a stopped recording. It doesn't block: Stämma keeps
@@ -1557,8 +1610,8 @@ class MainWindow(QWidget):
             artist = ""  # the album folder already says who it is (kept on compilations)
         name = export.default_name(rec.stamp, bpm, artist, title)
         self._settle_pending()
-        dlg = SaveDialog(self, name, rec.frames / E.SR, len(rec.parts), self.rec_choices(),
-                         auto=self.auto_btn.isChecked(), album=rec.album)
+        dlg = SaveDialog(self, name, rec.frames / E.SR, sum(1 for p in rec.parts if p[2] not in export.AUX_PARTS),
+                         self.rec_choices(), auto=self.auto_btn.isChecked(), album=rec.album)
         dlg.auto_saved = False
         dlg.setWindowModality(Qt.NonModal)
         self._pending = (dlg, rec, name, bpm)
@@ -1603,6 +1656,7 @@ class MainWindow(QWidget):
         def finish():
             paths, error = export.save(
                 rec, folder, name, keep_mix=choices["rec_mix"], keep_parts=choices["rec_parts"],
+                keep_aux=self._keep_aux(choices),
                 fmt=choices["rec_format"], project=choices["rec_project"], sample_rate=E.SR, bpm=bpm,
                 convert=E.convert_wav, ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
                 log=E.log, zip_copy=choices.get("rec_zip", False),
@@ -1644,7 +1698,7 @@ class MainWindow(QWidget):
                             dlg.name.text().strip() or pname, c["rec_mix"],
                             c["rec_parts"], "WAV", c["rec_project"], E.SR, bpm=pbpm,
                             ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
-                            log=E.log)
+                            log=E.log, keep_aux=self._keep_aux(c))
             except Exception:
                 E.log(traceback.format_exc())
             dlg.blockSignals(True)
@@ -1657,7 +1711,7 @@ class MainWindow(QWidget):
                 export.save(rec, self.rec_folder(), export.default_name(rec.stamp), choices["rec_mix"],
                             choices["rec_parts"], "WAV", choices["rec_project"], E.SR,
                             ableton_template=E.resource_path("assets", "ableton-live11-template.als"),
-                            log=E.log)
+                            log=E.log, keep_aux=self._keep_aux(choices))
             except Exception:
                 E.log(traceback.format_exc())
         self._save_settings()

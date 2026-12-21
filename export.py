@@ -76,18 +76,22 @@ def default_name(stamp, bpm=None, artist="", title=""):
     return safe_name(base + (f" {bpm_text(bpm)}" if bpm else ""))
 
 
+AUX_PARTS = ("click", "voice")  # recorded with the parts, kept only when asked for
+
+
 def save(rec, folder, name, keep_mix=True, keep_parts=True, fmt="WAV", project="",
          sample_rate=44100, bpm=None, convert=None, ableton_template=None, log=print, zip_copy=False,
-         progress=lambda f: None):
+         progress=lambda f: None, keep_aux=()):
     """rec: a stopped Recorder. Returns (list of saved paths, error text or None).
-    The tempo (bpm), when known, is added to the name of every part."""
+    The tempo (bpm), when known, is added to the name of every part. keep_parts: the instruments;
+    keep_aux: which of the click and the voice to keep (whether they were on or not)."""
     error = None
     name = safe_name(name)
     files = []  # (key, label, wav path)
     if keep_mix and rec.mix_path:
         files.append(("original", "Mix", rec.mix_path))
-    if keep_parts:
-        files += [(n, label, p) for (_, label, n), p in zip(rec.parts, rec.part_paths)]
+    files += [(n, label, p) for (_, label, n), p in zip(rec.parts, rec.part_paths)
+              if (n in keep_aux if n in AUX_PARTS else keep_parts)]
     if not files:
         rec.discard()
         return [], None
@@ -143,6 +147,40 @@ def save(rec, folder, name, keep_mix=True, keep_parts=True, fmt="WAV", project="
             log(traceback.format_exc())
             error = f"Could not make the zip: {e}"
     return paths, error
+
+
+def add_parts(dest_dir, parts, sample_rate, fmt="WAV", convert=None, log=print):
+    """More parts for a song already saved: [(label, mono float audio)] written as the next
+    numbered files, named like the others ('10 Click 95 BPM.wav'). Returns the paths."""
+    import re
+    import wave
+    import numpy as np
+    names = [f for f in os.listdir(dest_dir) if re.match(r"^\d{2} .+\.(wav|flac|mp3)$", f, re.I)]
+    nums = [int(f[:2]) for f in names]
+    tag = ""
+    for f in names:  # the tempo, as the other parts are named
+        m = re.search(r"( [\d.]+ BPM)\.\w+$", f)
+        if m:
+            tag = m.group(1)
+            break
+    out = []
+    for k, (label, audio) in enumerate(parts):
+        dst = os.path.join(dest_dir, f"{max(nums or [0]) + 1 + k:02d} {safe_name(label)}{tag}.wav")
+        pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2")
+        with wave.open(dst, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(sample_rate)
+            w.writeframes(np.repeat(pcm[:, None], 2, axis=1).tobytes())
+        if fmt != "WAV" and convert is not None:
+            try:
+                new = convert(dst, fmt, lambda f: None)
+                os.remove(dst)
+                dst = new
+            except Exception:
+                log(traceback.format_exc())
+        out.append(dst)
+    return out
 
 
 def write_reaper(path, tracks, seconds, bpm=None):

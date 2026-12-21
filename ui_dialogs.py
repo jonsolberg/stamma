@@ -505,6 +505,17 @@ class SaveDialog(QDialog):
         self.parts.setEnabled(nparts > 0)
         v.addWidget(self.mix)
         v.addWidget(self.parts)
+        aux = QHBoxLayout()  # whether they were on or not
+        aux.setSpacing(14)
+        self.click = QCheckBox("The click track")
+        self.voice = QCheckBox("The voice saying the chords")
+        self.click.setChecked(settings.get("rec_click", False))
+        self.voice.setChecked(settings.get("rec_voice", False))
+        for b in (self.click, self.voice):
+            b.setToolTip("Saved as a file of its own, whether it was on or not")
+            aux.addWidget(b)
+        aux.addStretch(1)
+        v.addLayout(aux)
         v.addWidget(self.zip)
 
         row = QHBoxLayout()
@@ -579,7 +590,7 @@ class SaveDialog(QDialog):
         v.addLayout(buttons)
         self.discard.clicked.connect(self._discard)
         self.save.clicked.connect(self.accept)
-        for w in (self.mix, self.parts):
+        for w in (self.mix, self.parts, self.click, self.voice):
             w.toggled.connect(self._update)
         self.proj.currentIndexChanged.connect(self._update)
         self._update()
@@ -593,7 +604,8 @@ class SaveDialog(QDialog):
             super().reject()
 
     def _update(self):
-        self.save.setEnabled(self.mix.isChecked() or self.parts.isChecked())
+        self.save.setEnabled(self.mix.isChecked() or self.parts.isChecked() or self.click.isChecked()
+                             or self.voice.isChecked())
         if self.proj.currentData():
             self.hint.setText("One track per file, all starting at the same point. "
                               "Stämma keeps playing while this is open.")
@@ -604,5 +616,6 @@ class SaveDialog(QDialog):
         return {"rec_mix": self.mix.isChecked(), "rec_parts": self.parts.isChecked(),
                 "rec_format": self.fmt.currentText(), "rec_project": self.proj.currentData(),
                 "rec_zip": self.zip.isChecked(),
+                "rec_click": self.click.isChecked(), "rec_voice": self.voice.isChecked(),
                 "rec_sheet": [k for k, b in self.sheet_boxes.items() if b.isChecked()],
                 "rec_sheet_lyrics": self.sheet_lyrics.isChecked()}

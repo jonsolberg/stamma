@@ -793,6 +793,48 @@ class Engine:
         else:  # the last half second, so an automatic recording can include the very start
             self.preroll.append((mix.copy(), blk.copy()))
 
+    def render_aux(self, song, which=("click", "voice")):
+        """The click and the voice for a whole saved song, from its beats and chords (beats.json,
+        chords.json), as they sound when it plays – for a song saved with them, whether they're on
+        or not. {"click" / "voice": mono float32 audio}."""
+        folder = getattr(song, "folder", None)
+        saved_b = beatfind.load(folder) if folder else None
+        if saved_b is None:
+            return {}
+        g = beatfind.SongGrid(SR, saved_b[0] * SR, saved_b[1] * SR)
+        n, step = song.length, SR // 2
+        out = {}
+        if "click" in which:
+            if E_ORIGINAL in song.tracks:
+                music = song.tracks[E_ORIGINAL].mean(axis=1).astype(np.float32) / 32768
+            else:
+                music = np.zeros(n, np.float32)
+                for t, data in song.tracks.items():
+                    if t < len(STEMS):
+                        music[:len(data)] += data.mean(axis=1) / 32768
+            click = np.zeros(n, np.float32)
+            for i in range(0, n, step):
+                k = min(step, n - i)
+                click[i:i + k] = g.render(i, k, self.tick, self.accent)[:k]
+            for i in range(0, n, 1024):  # no click where the music has stopped
+                if float(np.sqrt(np.mean(music[i:i + 1024] ** 2))) < self.SILENT:
+                    click[i:i + 1024] = 0
+            out["click"] = click
+        saved_c = harmony.load(folder)
+        if "voice" in which and saved_c:
+            v = voicemod.Voice(SR)
+            v.configure(self.voice.lang, self.voice.gender, self.voice.level)
+            tl = [(a * SR, b * SR, harmony.parse(lab)) for a, b, lab in saved_c["chords"]]
+            keys = [(a * SR, t, m) for a, t, m in saved_c["keys"]]
+            said = np.zeros(n, np.float32)
+            for i in range(0, n, step):
+                k = min(step, n - i)
+                key = harmony.key_at(keys, i)
+                spell = harmony.key_spell(*key) if key else harmony.MIXED
+                said[i:i + k] = v.render(i, k, tl, g, spell)[:k]
+            out["voice"] = said
+        return out
+
     # -- the voice -------------------------------------------------------------------
     def _voice_block(self, pos, n):
         """The voice for positions [pos, pos + n): the next chords said ahead of time, in time with
