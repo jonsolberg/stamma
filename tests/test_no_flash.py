@@ -1,6 +1,6 @@
 """Starts the main window and checks that nothing but the window itself is shown as a window.
 A widget shown before it's put in its place becomes a window of its own for a moment – on
-Windows a little box flashing up as Stämma starts. Run with chords off and on.
+Windows a little box flashing up as Stämma starts. Run with chords off and on, and as on Windows.
 
     QT_QPA_PLATFORM=offscreen python tests/test_no_flash.py    (exit code 1 if something flashes)
 """
@@ -27,7 +27,8 @@ class Watch(QObject):
 watch = Watch()
 app.installEventFilter(watch)
 bad = 0
-for chords in (False, True):
+for chords, linux in ((False, True), (True, True), (False, False)):  # the last as on Windows
+    stamma.ON_LINUX = linux
     stamma.MainWindow._load_settings = lambda self, c=chords: {"show_chords": c}
     stamma.MainWindow._save_settings = lambda self: None
     shown.clear()
@@ -35,7 +36,7 @@ for chords in (False, True):
     w.show()
     app.processEvents()
     extra = [s for s in shown if not s.startswith("MainWindow")]
-    print(f"chords {'on ' if chords else 'off'}: " + ("ok" if not extra else "flashed: " + ", ".join(extra)))
+    print(f"chords {'on ' if chords else 'off'}{'' if linux else ', Windows'}: " + ("ok" if not extra else "flashed: " + ", ".join(extra)))
     bad += bool(extra)
     w.close()
     w.deleteLater()

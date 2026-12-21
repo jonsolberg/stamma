@@ -178,11 +178,11 @@ class MainWindow(QWidget):
         btxt.setObjectName("bannerText")
         btxt.setWordWrap(True)
         bget = QPushButton("Get VB-CABLE")
-        bget.setVisible(not ON_LINUX)
         bget.setCursor(Qt.PointingHandCursor)
         bget.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(VBCABLE_URL)))
         bl.addWidget(btxt, 1)
         bl.addWidget(bget)
+        bget.setVisible(not ON_LINUX)  # after it's in the banner, or it flashes up as a window
         root.addWidget(self.banner)
 
         # -- mixer ---------------------------------------------------------------
