@@ -5,8 +5,9 @@ Copyright (C) 2026 Jon Solberg. GNU GPL v3 or later; see LICENSE.
 """
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (QWidget, QLabel, QPushButton, QHBoxLayout, QVBoxLayout,
-                               QFrame, QSizePolicy)
+                               QFrame, QSizePolicy, QMenu)
 
 import engine as E
 import harmony
@@ -19,7 +20,8 @@ class ChordPanel(QFrame):
 
     INSTRUMENTS = {"guitar": "Guitar", "piano": "Piano", "both": "Guitar + piano"}
 
-    def __init__(self, engine, numbers=False, simple=False, pos_numbering="root", instrument="guitar"):
+    def __init__(self, engine, numbers=False, simple=False, pos_numbering="root", instrument="guitar",
+                 capo="auto"):
         super().__init__()
         self.setObjectName("panel")
         self.engine = engine
@@ -99,6 +101,24 @@ class ChordPanel(QFrame):
         self.instr_btn.setToolTip("The chord shapes for guitar, piano or both – click to change")
         self.instr_btn.clicked.connect(self._next_instrument)
         side.addWidget(self.instr_btn)
+        # the capo: on "Easiest" the fret that turns the song's barre chords into open ones
+        self.capo_mode = capo if capo in ("auto", "off") or capo in range(1, harmony.CAPO_MAX + 1) else "auto"
+        self.capo = 0  # the capo fret used now (0: none)
+        self._capo_sig = None
+        self.capo_menu = QMenu(self)
+        group = QActionGroup(self.capo_menu)
+        choices = [("auto", "Easiest – open chords, with a capo where it helps"),
+                   ("off", "No capo – barre chords")] + [(n, f"Capo {n}") for n in range(1, harmony.CAPO_MAX + 1)]
+        for mode, text in choices:
+            act = self.capo_menu.addAction(text)
+            act.setCheckable(True)
+            act.setChecked(mode == self.capo_mode)
+            act.triggered.connect(lambda _=False, m=mode: self.set_capo_mode(m))
+            group.addAction(act)
+            if mode == "off":
+                self.capo_menu.addSeparator()
+        self.capo_buttons = []
+        side.addWidget(self.capo_button())
         side.addStretch()
         self._simple_cache = (None, None)
         self.pos_numbering = pos_numbering  # how the chord sheet names scale positions
@@ -110,10 +130,60 @@ class ChordPanel(QFrame):
         lay.addLayout(side)
         self.set_instrument(instrument if instrument in self.INSTRUMENTS else "guitar")
 
+    def capo_button(self):
+        """A button for the capo choice (here, and the same one on the chord sheet)."""
+        b = QPushButton()
+        b.setCursor(Qt.PointingHandCursor)
+        b.setMenu(self.capo_menu)
+        self.capo_buttons.append(b)
+        self._show_capo()
+        return b
+
+    def set_capo_mode(self, mode):
+        self.capo_mode = mode
+        self._capo_sig = None
+        if mode != "auto":
+            self.capo = 0 if mode == "off" else mode
+        self._show_capo()
+        self.refresh()
+
+    def _update_capo(self, st):
+        """On Easiest: the capo for the song's chords – so far, when the song is heard live."""
+        if self.capo_mode != "auto":
+            return
+        e = self.engine
+        lc = getattr(e, "live_chords", None)
+        start = getattr(lc, "song_start", 0) if lc is not None and not e.file_mode else 0  # this song's
+        tl = [x for x in st["timeline"] if x[1] > start] if st else []
+        sig = (len(tl), start, tl[0][:2] if tl else None)
+        if sig == self._capo_sig:
+            return
+        self._capo_sig = sig
+        capo = harmony.best_capo([(c, b - a) for a, b, c in tl])
+        if capo != self.capo:
+            self.capo = capo
+            self._show_capo()
+
+    def _show_capo(self):
+        auto = self.capo_mode == "auto"
+        text = f"Capo {self.capo}" if self.capo else ("Capo: none" if auto else "No capo")
+        tip = ((f"Capo on fret {self.capo}: the guitar shapes are the chords played above it"
+                if self.capo else "No capo needed: the song's chords are open chords, or barre chords "
+                "either way") + " – chosen for the song, to play it with as many open chords as it can. "
+               "Click to choose the capo yourself, or no capo." if auto else
+               f"Capo on fret {self.capo}: the guitar shapes are the chords played above it. Click to change."
+               if self.capo else "No capo: barre chords where there's no open chord. Click to change.")
+        for b in self.capo_buttons:
+            b.setText(text)
+            b.setToolTip(tip)
+            if b.parentWidget() is not None:  # once placed: shown before that, it would be a window
+                b.setVisible(self.instrument != "piano" if hasattr(self, "instrument") else True)
+
     def set_instrument(self, mode):
         """Guitar, piano or both: which chord shapes show, here and on the chord sheet."""
         self.instrument = mode
         self.instr_btn.setText(self.INSTRUMENTS[mode])
+        self._show_capo()  # no capo on the piano
         self.shape.setVisible(mode != "piano")
         self.piano.setVisible(mode != "guitar")
         # both shapes side by side need more room; the width stays fixed per choice, so the
@@ -196,6 +266,7 @@ class ChordPanel(QFrame):
             return
         self.lane.state = st
         self.lane.update()
+        self._update_capo(st)
         if st is None:
             self.shape.set_chord(None)
             self.piano.set_chord(None)
@@ -209,7 +280,7 @@ class ChordPanel(QFrame):
         spell, key = self.spelling(st)
         cur, nxt = harmony.chord_at(st["timeline"], st["now"]) if st["now"] is not None else (None, None)
         self.now.setText(self.label(cur[2], spell, key) if cur else "–")
-        self.shape.set_chord(cur[2] if cur else None)
+        self.shape.set_chord(cur[2] if cur else None, self.capo)
         if self.piano.isVisible():
             self.piano.set_chord(cur[2] if cur else None)
         self.circle.set(key, cur[2] if cur else None, spell)

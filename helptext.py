@@ -54,8 +54,10 @@ def controls():
                   "chorus…). Choose the voice, the language and how much it says."),
         ("Chords", "The chord now and next, its guitar or piano shape (the button under Simplify chooses guitar, piano or both; on the piano, blue is the bass note for the left hand and orange the chord for the right), the key and the circle of fifths. "
                    "Click a chord in a saved song to play from there. <b>I – IV – V</b> shows numbers in the "
-                   "key; <b>Simplify</b> leaves out the quick chords in between. Click the circle of fifths "
-                   "to see it large."),
+                   "key; <b>Simplify</b> leaves out the quick chords in between. <b>Capo</b>: on "
+                   "<i>Easiest</i>, a capo where it lets you play the song with open chords instead of barre "
+                   "chords (B♭ with capo 3 is played as G); the names stay as they sound. Or choose no capo, or "
+                   "a fret yourself. Click the circle of fifths to see it large."),
         ("Sheet", "The song bar by bar, with its parts, the chord shapes and scales to solo with on the "
                   "guitar neck. In the graphics card version, AI finds the parts (verse, chorus, bridge…) "
                   "from the sound; the first time, it downloads its model (2.7 GB)."),

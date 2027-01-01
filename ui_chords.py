@@ -143,20 +143,27 @@ class ChordLane(QWidget):
 
 class ChordShape(QWidget):
     """A small guitar chord box: six strings, the frets to hold, x for strings not played,
-    o for open strings, and the barre."""
+    o for open strings, and the barre. With a capo: the shape played above it, the capo drawn
+    as the nut and its fret written beside the box."""
     W, H = 106, 80
 
     def __init__(self):
         super().__init__()
         self.shape = None
+        self.capo = 0
         self.setFixedSize(self.W, self.H)
 
-    def set_chord(self, chord):
-        shape = harmony.guitar_shape(chord)
-        if shape != self.shape:
-            self.shape = shape
-            self.setToolTip("" if shape is None else
-                            "Guitar, low E to high E: " + " ".join("x" if f < 0 else str(f) for f in shape[0]))
+    def set_chord(self, chord, capo=0):
+        shape = harmony.guitar_shape(chord, capo)
+        capo = capo if shape else 0
+        if shape != self.shape or capo != self.capo:
+            self.shape, self.capo = shape, capo
+            frets = "" if shape is None else " ".join("x" if f < 0 else str(f) for f in shape[0])
+            tip = "" if shape is None else f"Guitar, low E to high E: {frets}"
+            if shape is not None and capo:
+                tip = (f"With a capo on fret {capo}: play it as {harmony.name(harmony.capo_chord(chord, capo))} "
+                       f"(frets counted from the capo, low E to high E: {frets})")
+            self.setToolTip(tip)
             self.update()
 
     def paintEvent(self, ev):
@@ -175,13 +182,19 @@ class ChordShape(QWidget):
             p.drawLine(QPointF(x, y0), QPointF(x, y1))
         for r in range(rows + 1):
             p.drawLine(QPointF(xs[0], y0 + r * dy), QPointF(xs[-1], y0 + r * dy))
-        if base == 1:  # the nut
-            p.setPen(QPen(QColor(MUTED), 3))
-            p.drawLine(QPointF(xs[0], y0 - 1.5), QPointF(xs[-1], y0 - 1.5))
+        right = QRectF(xs[-1] + 9, y0, self.W - xs[-1] - 9, dy)  # beside the box
+        if base == 1:  # the nut – or the capo, a thicker bar in the accent colour
+            p.setPen(QPen(QColor(ACCENT if self.capo else MUTED), 5 if self.capo else 3))
+            p.drawLine(QPointF(xs[0] - (3 if self.capo else 0), y0 - 1.5),
+                       QPointF(xs[-1] + (3 if self.capo else 0), y0 - 1.5))
         else:
             p.setPen(QColor(TEXT))
             f = p.font(); f.setPixelSize(13); f.setBold(True); p.setFont(f)
-            p.drawText(QRectF(xs[-1] + 9, y0, self.W - xs[-1] - 9, dy), Qt.AlignLeft | Qt.AlignVCenter, f"{base}fr")
+            p.drawText(right.translated(0, dy if self.capo else 0), Qt.AlignLeft | Qt.AlignVCenter, f"{base}fr")
+        if self.capo:
+            p.setPen(QColor(ACCENT))
+            f = p.font(); f.setPixelSize(11); f.setBold(True); p.setFont(f)
+            p.drawText(right.adjusted(0, -dy * 0.35, 0, dy * 0.35), Qt.AlignLeft | Qt.AlignTop, f"Capo\n{self.capo}")
         f = p.font(); f.setPixelSize(12); f.setBold(True); p.setFont(f)
         for x, fr in zip(xs, frets):  # x and o above the nut
             if fr <= 0:

@@ -31,6 +31,14 @@ class Lead:
         self.bars, self.sections = bars, sections
         self.lyrics, self.synced = lyrics, synced
         self.spell = harmony.key_spell(*key) if key else harmony.MIXED
+        self.capo = 0  # the guitar shapes are played above a capo on this fret (0: no capo)
+
+    def choose_capo(self, mode):
+        """mode: "auto" (the capo that turns the most barre chords into open ones), "off", or a fret."""
+        if mode == "auto":
+            self.capo = harmony.best_capo([(c, k) for _, _, parts in self.bars for c, _, k in parts])
+        else:
+            self.capo = mode if isinstance(mode, int) else 0
 
     def name(self, chord):
         return harmony.name(chord, self.spell) if chord is not None else ""
@@ -556,6 +564,8 @@ def to_chordpro(lead):
         out.append(f"{{key: {lead.name((lead.key[0], 'm' if lead.key[1] else '', None))}}}")
     if lead.bpm:
         out.append(f"{{tempo: {round(lead.bpm)}}}")
+    if lead.capo:
+        out.append(f"{{capo: {lead.capo}}}")
     out.append(f"{{time: {lead.meter}/4}}")
     out.append("")
     lines = lyric_lines(lead)
@@ -726,7 +736,10 @@ def to_gp5(lead, path):
         voice = track.measures[i].voices[0]
         voice.beats = []
         for c, first, k in parts:
-            shape = harmony.guitar_shape(c) if c is not None else None
+            shape = harmony.guitar_shape(c, lead.capo) if c is not None else None
+            if shape and lead.capo:  # frets on the neck: the shape above the capo
+                shape = ([f + lead.capo if f >= 0 else -1 for f in shape[0]],
+                         shape[1] + lead.capo if shape[1] else None)
             for j in range(k):
                 beat = gp.Beat(voice)
                 beat.duration = gp.Duration(value=4)

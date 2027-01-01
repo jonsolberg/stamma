@@ -99,7 +99,9 @@ class Sheet:
         who = "  ·  ".join(x for x in (l.artist, l.album) if x)
         if who:
             self.y += self.text(M, self.y, who, 13, GREY)
-        info = [f"Key {l.key_text()}" if l.key else "", f"{round(l.bpm)} BPM" if l.bpm else "", f"{l.meter}/4"]
+        info = [f"Key {l.key_text()}" if l.key else "", f"{round(l.bpm)} BPM" if l.bpm else "", f"{l.meter}/4",
+                f"Capo {l.capo} – the guitar shapes are played above it"
+                if getattr(l, "capo", 0) and self.instrument != "piano" else ""]
         self.y += 4 + self.text(M, self.y + 4, "  ·  ".join(i for i in info if i), 9.5, GREY)
         self.p.setPen(QPen(LIGHT, 0.8))
         self.p.drawLine(QPointF(M, self.y + 8), QPointF(W - M, self.y + 8))
@@ -123,13 +125,18 @@ class Sheet:
             self.text(x + cw / 2, y, self.lead.name(c), 10, INK, bold=True, align=Qt.AlignHCenter, width=cw)
             yy = y + 15
             if guitar:
-                self.guitar_box(x + (cw - 46) / 2, yy, harmony.guitar_shape(c))
+                capo = getattr(self.lead, "capo", 0)
+                shape = harmony.guitar_shape(c, capo)
+                self.guitar_box(x + (cw - 46) / 2, yy, shape, capo)
+                if capo and shape:  # the chord played above the capo
+                    self.text(x + cw / 2, yy + 50, "as " + self.lead.name(harmony.capo_chord(c, capo)), 7, GREY,
+                              align=Qt.AlignHCenter, width=cw)
                 yy += 62
             if piano:
                 self.piano(x + (cw - 66) / 2, yy, 66, 28, harmony.piano_voicing(c))
         self.y += rows * (ch + 8) + 6
 
-    def guitar_box(self, x, y, shape):
+    def guitar_box(self, x, y, shape, capo=0):
         p = self.p
         if not shape:
             self.text(x, y + 20, "no shape", 7, GREY)
@@ -144,9 +151,9 @@ class Sheet:
             p.drawLine(QPointF(xx, top), QPointF(xx, top + rows * dy))
         for r in range(rows + 1):
             p.drawLine(QPointF(xs[0], top + r * dy), QPointF(xs[-1], top + r * dy))
-        if base == 1:
-            p.setPen(QPen(INK, 2.2))
-            p.drawLine(QPointF(xs[0], top - 0.8), QPointF(xs[-1], top - 0.8))
+        if base == 1:  # the nut – or the capo, a thicker bar
+            p.setPen(QPen(INK, 3.6 if capo else 2.2))
+            p.drawLine(QPointF(xs[0] - (1.5 if capo else 0), top - 0.8), QPointF(xs[-1] + (1.5 if capo else 0), top - 0.8))
         else:
             self.text(xs[-1] + 3, top, f"{base}fr", 6.5, INK)
         f = self.font(6.5)

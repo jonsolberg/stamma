@@ -657,12 +657,14 @@ class ChordSheet(QWidget):
         self.simple_btn.setToolTip(panel.simple.toolTip())
         self.simple_btn.toggled.connect(panel.simple.setChecked)  # one setting, shown in both places
         crow.addWidget(self.simple_btn)
+        crow.addWidget(panel.capo_button())  # the capo: one setting, shown in both places
         self.export_btn = QPushButton("Export…")
         self.export_btn.setCursor(Qt.PointingHandCursor)
         self.export_btn.setToolTip("The song as a PDF lead sheet with the lyrics, MusicXML, Guitar Pro or ChordPro")
         self.export_btn.clicked.connect(self._export)
         crow.addWidget(self.export_btn)
         cl.addLayout(crow)
+        panel._show_capo()  # the capo button shown or not, now that it's placed
         self._simple_shown = panel.simple.isChecked()
         self.caption = QLabel()
         self.caption.setObjectName("status")
@@ -741,16 +743,17 @@ class ChordSheet(QWidget):
         self._fresh_shapes = False
         chords = known + [c for c in chords if c not in known]
         mode = self.panel.instrument
+        capo = self.panel.capo if mode != "piano" else 0
         groups = {}  # shape -> chords, in the order they first come (on the piano, each chord its own)
         for c in chords:
-            shape = harmony.guitar_shape(c) if mode == "guitar" else None
+            shape = harmony.guitar_shape(c, capo) if mode == "guitar" else None
             key = ("shape", tuple(shape[0]), shape[1]) if shape else ("chord", c)
             groups.setdefault(key, []).append(c)
         sig = [(tuple(cs), "  ·  ".join(self.label(c) for c in cs)) for cs in groups.values()]
-        if sig == [(tuple(cs), n.text()) for cs, _, n in self.cards] and mode == self._cards_mode:
+        if sig == [(tuple(cs), n.text()) for cs, _, n in self.cards] and (mode, capo) == self._cards_mode:
             return
-        self._cards_mode = mode
-        self.shapes.CH = {"guitar": 124, "piano": 112, "both": 204}[mode]
+        self._cards_mode = (mode, capo)
+        self.shapes.CH = {"guitar": 124, "piano": 112, "both": 204}[mode] + (18 if capo else 0)  # + "play as"
         self.shapes.CW = 132 if mode == "guitar" else 180
         self.shapes.min_cols = 1
         for _, fr, _ in self.cards:
@@ -767,7 +770,12 @@ class ChordSheet(QWidget):
             v.addWidget(name)
             if mode != "piano":
                 shape = ChordShape()
-                shape.set_chord(cs[0])
+                shape.set_chord(cs[0], capo)
+                if capo and shape.shape is not None:  # the chord played above the capo
+                    played = QLabel("play as " + harmony.name(harmony.capo_chord(cs[0], capo), self.spell))
+                    played.setObjectName("status")
+                    played.setStyleSheet("background: transparent; border: none;")
+                    v.addWidget(played)
                 shape.setStyleSheet("background: transparent; border: none;")
                 if shape.shape is None:
                     shape.hide()
@@ -984,7 +992,7 @@ class ChordSheet(QWidget):
             self._simple_shown = simple
             self._fresh_shapes = True
             self.shapes.min_cols = 1
-        look = (spell, key, self.panel.numbers.isChecked(), simple, grid is not None,
+        look = (spell, key, self.panel.numbers.isChecked(), simple, self.panel.capo, grid is not None,
                 (grid.meter, grid.downbeat_k % grid.meter) if grid else None)
         t = time.monotonic()
         now = st["now"] if st else None
@@ -1063,6 +1071,7 @@ class ChordSheet(QWidget):
                                list(getattr(self, "sections", [])), album=album.strip())
         lead.parts_from = self.parts_from
         lead.part_times = getattr(self, "part_times", None) if self.parts_from == "ai" else None
+        lead.capo = self.panel.capo if self.panel.instrument != "piano" else 0  # as the sheet shows it
         venv = None  # how loud the singing is, to place the lyrics on (a saved song only)
         tracks = (getattr(getattr(e, "song", None), "tracks", None) or {}) if e.file_mode else {}
         for name in ("vocals_lead", "vocals"):

@@ -794,18 +794,58 @@ _MOVABLE = {  # kind -> (string the root is on, shape relative to the root's fre
 }
 
 
-def guitar_shape(chord):
+def guitar_shape(chord, capo=0):
     """(root, suffix, bass) -> a simple guitar shape: (frets low E..high e, barre fret or None),
     or None. Open chords where there is one, else an E- or A-shape barre as low as it goes.
     A slash chord gets its bass note on the low E or A string where the hand can reach it
-    (D/F♯: 2x0232, C/G: 332010, F/A: x03211); where it can't, the chord's own shape."""
+    (D/F♯: 2x0232, C/G: 332010, F/A: x03211); where it can't, the chord's own shape.
+    With a capo, the shape played above it, frets counted from the capo (B♭ with capo 3: G)."""
     if chord is None:
         return None
-    root, sfx, bass = chord
+    root, sfx, bass = capo_chord(chord, capo)
     shape = _chord_shape(root, sfx)
     if shape is None or bass is None or bass % 12 == root % 12:
         return shape
     return _with_bass(shape, bass % 12) or shape
+
+
+CAPO_MAX = 7  # the highest capo suggested: above it, the guitar sounds thin
+
+
+def capo_chord(chord, capo):
+    """The chord as played with the capo on fret `capo`: B♭ with capo 3 is played as a G."""
+    if chord is None or not capo:
+        return chord
+    root, sfx, bass = chord
+    return (root - capo) % 12, sfx, None if bass is None else (bass - capo) % 12
+
+
+def shape_effort(shape):
+    """How hard a shape is to play: 0 an open chord, 2 a barre or high up the neck, 3 no shape."""
+    if shape is None:
+        return 3
+    frets, barre = shape
+    return 2 if barre or max(frets) > 4 else 0
+
+
+def best_capo(chords):
+    """[(chord, seconds)] -> the capo fret (0 = none) that lets the most of the song be played
+    with open ("cowboy") chords instead of barre chords. A capo only when it clearly helps, and
+    as low as it does; every chord counts, the long ones more."""
+    weight = {}
+    for c, secs in chords:
+        if c is not None:
+            weight[c] = weight.get(c, 0.0) + secs
+    if not weight:
+        return 0
+    total = sum(weight.values())
+    floor = 0.05 * total / len(weight)  # a short chord still has to be played
+    cost = {}
+    for capo in range(CAPO_MAX + 1):
+        cost[capo] = sum((w + floor) * shape_effort(guitar_shape(c, capo)) for c, w in weight.items())
+        cost[capo] += capo * 0.05 * total  # the lower, the better: higher up, the guitar sounds thinner
+    best = min(cost, key=cost.get)
+    return best if cost[0] - cost[best] > 0.3 * total else 0  # one barre chord in a song is fine
 
 
 def _with_bass(shape, bass):

@@ -56,7 +56,7 @@ With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/ta
 | **Split guitar / vocals** | Guitar L, C, R or Lead and Backing vocals – works best when the lead is in the centre |
 | **Click** | *Auto tempo* finds the beat; type a BPM, **Tap** or use **½×** / **2×** |
 | **Voice** | Says the next chord before it comes; female or male, English or Swedish, *Quiet*, *Normal* or *Chatty* |
-| **Chords** | Click a chord in a saved song to play from there. **I – IV – V**: numbers in the key. **Simplify**: without the quick chords in between. **Guitar / Piano**: which shapes show (on the piano, blue is the bass note) |
+| **Chords** | Click a chord in a saved song to play from there. **I – IV – V**: numbers in the key. **Simplify**: without the quick chords in between. **Capo**: open chords instead of barre chords, with a capo where it helps. **Guitar / Piano**: which shapes show (on the piano, blue is the bass note) |
 | **Sheet** | The song bar by bar with its parts, the chord shapes and scales on the guitar neck. **Export…** saves it as PDF, MusicXML, Guitar Pro or ChordPro, with lyrics from [LRCLIB](https://lrclib.net); the chords are checked first |
 | **Original** | The unprocessed music |
 | **Record** | Name it and choose what to keep when you stop – the click and the voice too, and the lead sheet. Saved in *Music\\Stämma* |

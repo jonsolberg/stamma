@@ -354,7 +354,8 @@ class MainWindow(QWidget):
         self.chord_panel = ChordPanel(self.engine, bool(self.settings.get("chord_numbers", False)),
                                       bool(self.settings.get("chord_simple", False)),
                                       self.settings.get("pos_numbering", "root"),
-                                      self.settings.get("chord_instrument", "guitar"))
+                                      self.settings.get("chord_instrument", "guitar"),
+                                      self.settings.get("guitar_capo", "auto"))
         self.chord_panel.now_playing = self.now_playing  # the chord sheet starts over when the song changes
         self.chord_panel.settings_ref = self.settings  # the export remembers its folder and formats
         root.addWidget(self.chord_panel)  # in the window before it's shown, or it flashes up as a window of its own
@@ -645,6 +646,7 @@ class MainWindow(QWidget):
             "pos_numbering": self.chord_panel.pos_numbering,
             **self.voice_card.settings(),
             "chord_instrument": self.chord_panel.instrument,
+            "guitar_capo": self.chord_panel.capo_mode,
 
             "quality": self.quality_box.currentText(),
         }
@@ -1351,7 +1353,7 @@ class MainWindow(QWidget):
             folder, None, E.SR, sheet["title"], sheet["artist"], sheet["album"], song.length / E.SR,
             sheet["fmts"], sheet["lyrics"], instrument=self.chord_panel.instrument,
             font=QApplication.font().family(), simple=bool(self.settings.get("chord_simple", False)),
-            vocal=vocal, log=E.log, progress=progress)
+            vocal=vocal, log=E.log, progress=progress, capo=self.chord_panel.capo_mode)
         try:
             os.remove(os.path.join(folder, SHEET_REQUEST))
         except OSError:

@@ -112,7 +112,8 @@ def bar_vocals(bars, vocal, sr):
 
 
 def make(folder, tracks, sr, title, artist="", album="", length=None, fmts=("pdf",), lyrics=True,
-         instrument="guitar", font=None, simple=False, vocal=None, log=None, progress=None, env=None):
+         instrument="guitar", font=None, simple=False, vocal=None, log=None, progress=None, env=None,
+         capo="auto"):
     """Write the lead sheet of the song in folder. vocal: the lead vocal, for placing the lyrics
     and telling a solo from a verse (or env: its loudness, as songexport.vocal_envelope gives
     it). tracks isn't used. Returns (made, failed, note)."""
@@ -144,6 +145,7 @@ def make(folder, tracks, sr, title, artist="", album="", length=None, fmts=("pdf
                            list(secs), album=album or "")
     lead.parts_from = parts_from
     lead.part_times = times if parts_from == "ai" else None
+    lead.choose_capo(capo if instrument != "piano" else "off")  # "auto", "off" or a fret
     if length:
         lead.length = length
     note = ""
