@@ -6,15 +6,16 @@
 
 *Stämma* is Swedish for one part in a piece of music, as in *basstämma* (the bass part).
 
-<p align="center"><img src="docs/screenshot-song.png" width="418" alt="Stämma on Windows: a channel per part, and the chords"> <img src="docs/chord-sheet.png" width="326" alt="The chord sheet: the song bar by bar, and scales to solo with"> <img src="docs/android-mixer.png" width="131" alt="Stämma Player on Android"></p>
+<p align="center"><img src="docs/screenshot-song.png" width="418" alt="Stämma on Windows: a channel per part, and the chords with a capo"> <img src="docs/chord-sheet.png" width="326" alt="The chord sheet: the song bar by bar, the shapes to play with a capo, and scales to solo with"> <img src="docs/android-mixer.png" width="131" alt="Stämma Player on Android"></p>
 
-> **Download:** **[Windows](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** (10/11, 64-bit) · **[Ubuntu](https://github.com/jonsolberg/stamma/releases/latest/download/stamma_amd64.deb)** (22.04 or later) · **[Stämma Player for Android](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** (8 or later)
+> **Download:** **[Windows](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe)** (10/11, 64-bit) · **[Windows with an NVIDIA graphics card](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-GPU-source.zip)** ([built at home](#windows-nvidia-graphics-card)) · **[Ubuntu](https://github.com/jonsolberg/stamma/releases/latest/download/stamma_amd64.deb)** (22.04 or later) · **[Stämma Player for Android](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk)** (8 or later)
 
 ## Features
 
 - **Listen** to Spotify, YouTube or any app and hear it split as it plays, a few seconds behind
 - **Mixer:** volume, on/off and solo per part; lead and backing vocals, guitar left/centre/right
 - **Chords** found before you hear them: the chord now and next with its guitar or piano shape, the key and the circle of fifths
+- **Capo** where it turns barre chords into open ones – B♭ with capo 3 is played as G
 - **Chord sheet:** the song bar by bar with its parts (verse, chorus …), and scales to solo with on the guitar neck
 - **Voice** that says the next chord and counts down to it – English or Swedish, female or male
 - **Click** that follows the band, or tap or type a BPM
@@ -22,11 +23,11 @@
 - **Record** each song as WAV, FLAC or MP3, with the click and the voice if you like, and a project for Ableton Live, Reaper or Cubase/Studio One/Bitwig
 - **Split a music file** without playing it
 - **Practise on the phone** in Stämma Player (mute, solo, loop, slow down, with the chords) or [Side B](https://github.com/jonsolberg/Side-B)
-- Runs on the processor, or faster on an NVIDIA graphics card ([see below](#graphics-card-version-nvidia))
+- Runs on the processor, or faster on an NVIDIA graphics card ([see below](#windows-nvidia-graphics-card))
 
 ## Installation
 
-**Windows**
+#### Windows
 
 1. Install [VB-CABLE](https://vb-audio.com/Cable/) (free): unzip, right-click `VBCABLE_Setup_x64.exe` → *Run as administrator* → *Install Driver*, and restart Windows.
 2. Install Stämma with [Stamma-Setup.exe](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-Setup.exe). If Windows warns, click *More info* → *Run anyway*.
@@ -35,12 +36,20 @@
 
 To listen normally again, set the app's output back to *Default*. With Bluetooth headphones, set Windows' input device to something else, or they switch to call mode.
 
-**Ubuntu**
+#### Windows, NVIDIA graphics card
+
+Faster, with better quality, and it finds the parts of a song (verse, chorus, bridge…) from the sound with [SongFormer](https://github.com/ASLP-lab/SongFormer). Too large to download ready-made, so you build it yourself:
+
+1. Install VB-CABLE as above, and an up-to-date NVIDIA driver. The build installs Python if it's missing.
+2. Download [Stamma-GPU-source.zip](https://github.com/jonsolberg/stamma/releases/latest/download/Stamma-GPU-source.zip), unzip it and run **`build-gpu.bat`**. The first build downloads about 3 GB; it adds **Stamma GPU** to the Start menu.
+3. Set it up as in steps 3–4 above. The SongFormer model (2.7 GB) is downloaded the first time it's used.
+
+#### Ubuntu
 
 1. Download [stamma_amd64.deb](https://github.com/jonsolberg/stamma/releases/latest/download/stamma_amd64.deb) and install it with `sudo apt install ./stamma_amd64.deb`.
 2. Play music, pick the app under **Listen to** and press **Start**. No cable needed.
 
-**Android**
+#### Android
 
 1. Install [StammaPlayer.apk](https://github.com/jonsolberg/stamma/releases/latest/download/StammaPlayer.apk).
 2. Open a song folder, album folder or zip (in Stämma, save with *Also as one .zip*).
@@ -75,12 +84,6 @@ With a Garmin watch, the tempo goes to [Tactus](https://github.com/jonsolberg/ta
 | Sound stutters | Choose a longer *Delay*. |
 | The voice says few chords | Choose a longer *Delay*: the chords must be found before they are said. |
 | Something else | See the log in `%APPDATA%\Stamma\stamma.log`. |
-
-## Graphics card version (NVIDIA)
-
-Too large to download, so you build it yourself: download this repo (*Code → Download ZIP*), unzip it and run **`build-gpu.bat`**. It adds **Stamma GPU** to the Start menu. The first build downloads about 3 GB.
-
-It also finds the parts of a song (verse, chorus, bridge…) from the sound with [SongFormer](https://github.com/ASLP-lab/SongFormer). Its model (2.7 GB) is downloaded the first time it's used.
 
 ## Building
 

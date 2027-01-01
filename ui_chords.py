@@ -184,7 +184,7 @@ class ChordShape(QWidget):
             p.drawLine(QPointF(xs[0], y0 + r * dy), QPointF(xs[-1], y0 + r * dy))
         right = QRectF(xs[-1] + 9, y0, self.W - xs[-1] - 9, dy)  # beside the box
         if base == 1:  # the nut – or the capo, a thicker bar in the accent colour
-            p.setPen(QPen(QColor(ACCENT if self.capo else MUTED), 5 if self.capo else 3))
+            p.setPen(QPen(QColor(TEXT if self.capo else MUTED), 5 if self.capo else 3))  # not the barre's colour
             p.drawLine(QPointF(xs[0] - (3 if self.capo else 0), y0 - 1.5),
                        QPointF(xs[-1] + (3 if self.capo else 0), y0 - 1.5))
         else:

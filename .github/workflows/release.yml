@@ -25,4 +25,9 @@ jobs:
           V=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' engine.py)
           TAG="v$V"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Stämma $V" --notes "$NOTES"
+          # the source for the graphics card version, built at home with build-gpu.bat
+          git archive --format=tar --prefix=stamma/ HEAD | tar -x -C /tmp
+          find /tmp/stamma -name '*.bat' -exec sed -i 's/\r$//; s/$/\r/' {} +   # Windows line endings
+          (cd /tmp && zip -qr Stamma-GPU-source.zip stamma -x 'stamma/android/*' 'stamma/.github/*' 'stamma/docs/*' 'stamma/tests/*')
+          gh release upload "$TAG" /tmp/Stamma-GPU-source.zip --clobber
           for w in build.yml build-linux.yml android.yml; do gh workflow run "$w" --ref main -f tag="$TAG"; done
